@@ -2,7 +2,7 @@
 name = "layout-scale-s0"
 command = "tar xf $DATA/diagnostic/scenes.tar -C $DATA/diagnostic && OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python scripts/layout_scale_train.py $DATA/diagnostic $DATA/reference $RUN_DIR"
 setup = ["pip install -q webdataset scikit-learn pyarrow pydantic pyyaml"]
-progress_regex = 'updates (\d+)'
+progress_regex = '(?:updates|features) (\d+)'
 
 [[data]]
 remote = "data/site-choice-s0-v1/plain0"

@@ -5,8 +5,8 @@ setup = ["pip install -q webdataset scikit-learn pyarrow pydantic pyyaml"]
 progress_regex = 'updates (\d+)'
 
 [[data]]
-remote = "data/site-choice-s0-v1"
-local = "reference"
+remote = "data/site-choice-s0-v1/plain0"
+local = "reference/plain0"
 
 [[data]]
 remote = "data/paired-future-s0-v1"

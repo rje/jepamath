@@ -28,7 +28,7 @@ min_ram_gb = 16
 min_cpu_cores = 4
 min_inet_down_mbps = 300
 min_cuda = 12.6
-episode_hours = 0.5
+episode_hours = 0.32
 upload_gb = 0.04
 
 [budget]

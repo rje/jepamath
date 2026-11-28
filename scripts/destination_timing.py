@@ -26,7 +26,11 @@ def forecast_windows(masked):
         yield f"still_{last}", np.repeat(movie[:, -1:], CONTEXT, axis=1)
 
 
-def extract(data, out, manifest, rows, arm, device, resume):
+def timing_scene(z, enc, tgt, pred):
+    return scene(z, "", enc, tgt, pred, False, windows=forecast_windows)
+
+
+def extract(data, out, manifest, rows, arm, device, resume, score_scene=timing_scene):
     for name in ("weights_100000.pt", "args.json"):
         if digest(data / arm / name) != manifest["models"][arm][name]:
             raise ValueError(f"{arm} {name} changed")
@@ -53,9 +57,7 @@ def extract(data, out, manifest, rows, arm, device, resume):
                 if digest(p) != r["sha256"]:
                     raise ValueError(f"scene changed: {p}")
                 with np.load(p) as z:
-                    scores = scene(
-                        z, "", enc, tgt, pred, False, windows=forecast_windows
-                    )
+                    scores = score_scene(z, enc, tgt, pred)
                 scored.append({"seed": r["seed"], "distances": scores})
             saved = dict(manifest=stamp, rows=scored)
             tmp = path.with_suffix(".tmp")

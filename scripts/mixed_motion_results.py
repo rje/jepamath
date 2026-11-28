@@ -1,0 +1,138 @@
+"""Apply the original ordinary transfer gate and the newly prespecified trajectory tests."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+import numpy as np
+from direction_pair_results import metrics as pair_metrics
+from jepatrain.placement_eval import intervals
+from mixed_motion_train import TEST_COUNTS, validate
+from parent_crosscheck import sha
+from position_direction_results import contrast as crossed_metrics, ROUTES
+from site_choice_score import trial_measures
+
+
+def measure(ds, family):
+    d = np.asarray(ds)
+    expected_shape = {
+        "ordinary": (256, 3, 3),
+        "exact": (128, 2, 2),
+        "crossed": (128, 6, 2),
+    }
+    if d.shape != expected_shape[family] or not np.isfinite(d).all():
+        raise ValueError((family, d.shape))
+    if family == "ordinary":
+        stats = trial_measures(d)
+        stats["balanced"] = (stats["incoming"] + stats["return_correct"]) / 2
+        return stats
+    if family == "exact":
+        return pair_metrics(d)
+    return crossed_metrics(d[:, :, 0] - d[:, :, 1])
+
+
+def summarize(path, out, arm, k):
+    m = json.loads(path.read_text())
+    validate(m)
+    stamp = hashlib.sha256((sha(path) + arm).encode()).hexdigest()
+    raw, stats = {}, {}
+    for method in ("original", "shuffled", "intact"):
+        name = "original.json" if method == "original" else f"{method}-{k:06d}.json"
+        rec = json.loads((out / name).read_text())
+        assert rec["stamp"] == stamp
+        raw[method] = {}
+        stats[method] = {}
+        for family in TEST_COUNTS:
+            for light in ("lit", "unshadowed"):
+                modes = rec["scenes"][family][light]
+                st = {mode: measure(ds, family) for mode, ds in modes.items()}
+                if family == "ordinary":
+                    for key in ("balanced", "site"):
+                        assert abs(st["pre"][key].mean() - 0.5) < 1e-7
+                elif family == "exact":
+                    ds = np.array(modes["still"])
+                    assert np.allclose(ds[:, 0], ds[:, 1], rtol=0, atol=2e-7)
+                elif family == "crossed":
+                    ds = np.array(modes["still"])
+                    assert np.allclose(ds[:, 1], ds[:, 2], rtol=0, atol=2e-7)
+                st["movie_minus_still"] = {
+                    key: v.astype(float) - st["still"][key].astype(float)
+                    for key, v in st["movie"].items()
+                }
+                raw[method][family, light] = st["movie"]
+                stats[method][f"{family}/{light}"] = {
+                    mode: {key: intervals(v) for key, v in vdict.items()}
+                    for mode, vdict in st.items()
+                }
+    deltas = {}
+    for base in ("original", "shuffled"):
+        dct = deltas["intact_minus_" + base] = {}
+        for f, l in raw["intact"]:
+            dct[f"{f}/{l}"] = {
+                m: intervals(v.astype(float) - raw[base][f, l][m].astype(float))
+                for m, v in raw["intact"][f, l].items()
+            }
+    criteria = {}
+    for light in ("lit", "unshadowed"):
+        ordinary = stats["intact"][f"ordinary/{light}"]
+        om = ordinary["movie"]
+        retained = deltas["intact_minus_original"][f"ordinary/{light}"]
+        exact = stats["intact"][f"exact/{light}"]
+        crossed = stats["intact"][f"crossed/{light}"]
+        cm = crossed["movie"]
+        criteria[light] = dict(
+            ordinary_revealed=min(x[1] for x in ordinary["visible"]["site_by_route"])
+            > 0.75,
+            ordinary_site=min(x[1] for x in om["site_by_route"]) > 0.60,
+            ordinary_incoming=om["incoming"][1] > 0.60,
+            ordinary_return=om["return_correct"][1] > 0.60,
+            ordinary_retention=min(retained["site"][1], retained["incoming"][1])
+            > -0.05,
+            exact_revealed=min(
+                exact["visible"][q][1] for q in ("correct_return", "incoming")
+            )
+            > 0.75,
+            exact_order=exact["movie"]["order"][1] > 0.60,
+            exact_incoming=exact["movie"]["incoming"][1] > 0.60,
+            exact_return=exact["movie"]["correct_return"][1] > 0.60,
+            crossed_revealed=min(crossed["visible"][q + "_accuracy"][1] for q in ROUTES)
+            > 0.75,
+            crossed_fixed_order=min(cm[q + "_dir_order"][1] for q in ("hopper", "box"))
+            > 0.60,
+            crossed_incoming=min(cm[q + "_in_accuracy"][1] for q in ("hopper", "box"))
+            > 0.60,
+            crossed_return=min(cm[q + "_return_accuracy"][1] for q in ("hopper", "box"))
+            > 0.60,
+            crossed_diagonal=cm["diagonal_order"][1] > 0.60,
+            exact_vs_shuffled=deltas["intact_minus_shuffled"][f"exact/{light}"][
+                "order"
+            ][1]
+            > 0,
+            crossed_vs_shuffled=deltas["intact_minus_shuffled"][f"crossed/{light}"][
+                "diagonal_order"
+            ][1]
+            > 0,
+        )
+    return dict(
+        parent=arm,
+        steps=k,
+        by_method=stats,
+        contrasts=deltas,
+        criteria=criteria,
+        advance=all(all(v.values()) for v in criteria.values()),
+    )
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("manifest", type=Path)
+    p.add_argument("root", type=Path)
+    p.add_argument("arm")
+    p.add_argument("step", type=int)
+    a = p.parse_args()
+    print(
+        json.dumps(
+            summarize(a.manifest, a.root, a.arm, a.step), allow_nan=False, indent=1
+        )
+    )

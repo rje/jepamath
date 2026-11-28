@@ -14,9 +14,14 @@ def intervals(values):
     values = np.asarray(values)
     rng = np.random.default_rng(111)
     sampled = np.concatenate(
-        [values[rng.integers(len(values), size=(200, len(values)))].mean(1) for _ in range(50)]
+        [
+            values[rng.integers(len(values), size=(200, len(values)))].mean(1)
+            for _ in range(50)
+        ]
     )
-    return np.stack([values.mean(0), *np.percentile(sampled, (2.5, 97.5), axis=0)], axis=-1).tolist()
+    return np.stack(
+        [values.mean(0), *np.percentile(sampled, (2.5, 97.5), axis=0)], axis=-1
+    ).tolist()
 
 
 def readouts(scores):
@@ -26,8 +31,23 @@ def readouts(scores):
     return (m > 1e-12) + 0.5 * (np.abs(m) <= 1e-12)
 
 
+def default_windows(masked, controls):
+    timings = [("prefix", 4), ("carry", 16), ("landed", 24)]
+    if controls:
+        timings.extend([("still", 16), ("delayed", 24)])
+    for name, ctx in timings:
+        fr = masked[:, :ctx]
+        if name == "still":
+            fr = np.repeat(fr[:, -1:], ctx, axis=1)
+        if name == "delayed":
+            fr = np.concatenate(
+                [masked[:, np.arange(7) % 4], masked[:, : ctx - 7]], axis=1
+            )
+        yield name, fr
+
+
 @torch.inference_mode()
-def scene(z, prefix, enc, tgt, pred, controls, collect_features=None):
+def scene(z, prefix, enc, tgt, pred, controls, collect_features=None, *, windows=None):
     q = z[prefix + "queries"]
     alts = z[prefix + "alternatives"]
     tok = np.flatnonzero(z[prefix + "box"])
@@ -57,15 +77,9 @@ def scene(z, prefix, enc, tgt, pred, controls, collect_features=None):
     masked = q.copy()
     masked[:, :, hopper] = np.median(q[0, 0][ring], axis=0).astype(q.dtype)
     out = {"visible": compare(rep[: len(q)])}
-    timings = [("prefix", 4), ("carry", 16), ("landed", 24)]
-    if controls:
-        timings.extend([("still", 16), ("delayed", 24)])
-    for name, ctx in timings:
-        fr = masked[:, :ctx]
-        if name == "still":
-            fr = np.repeat(fr[:, -1:], ctx, axis=1)
-        if name == "delayed":
-            fr = np.concatenate([masked[:, np.arange(7) % 4], masked[:, : ctx - 7]], axis=1)
+    inputs = default_windows(masked, controls) if windows is None else windows(masked)
+    for name, fr in inputs:
+        ctx = fr.shape[1]
         n = ctx // 4 * g
         encoded = enc(tensor(fr))
         if collect_features is not None:
@@ -90,7 +104,10 @@ def score(root, split, out, step, enc, tgt, pred):
     try:
         for seed in manifest["seeds"]:
             path = folder / f"{seed}.npz"
-            if hashlib.sha256(path.read_bytes()).hexdigest() != manifest["files"][path.name]:
+            if (
+                hashlib.sha256(path.read_bytes()).hexdigest()
+                != manifest["files"][path.name]
+            ):
                 raise RuntimeError("evaluation input changed")
             with np.load(path) as z:
                 rows.append(
@@ -127,7 +144,11 @@ def score(root, split, out, step, enc, tgt, pred):
     tmp.write_text(json.dumps(result, allow_nan=False))
     tmp.replace(p)
     print(f"[placement {split} {step}] {summary['main']['carry']['pairs']}", flush=True)
-    if split == "dev" and step == 0 and min(x[1] for x in summary["main"]["visible"]["cells"]) <= 0.75:
+    if (
+        split == "dev"
+        and step == 0
+        and min(x[1] for x in summary["main"]["visible"]["cells"]) <= 0.75
+    ):
         raise RuntimeError("frozen parent failed development visible control")
 
 
@@ -142,7 +163,9 @@ def compare_runs(control, treatment):
             for a, b in zip(c["rows"], t["rows"], strict=True):
                 if a["seed"] != b["seed"]:
                     raise ValueError("unpaired seeds")
-                delta = (readouts(b[exp][stage]) - readouts(a[exp][stage])).reshape(-1, 2)
+                delta = (readouts(b[exp][stage]) - readouts(a[exp][stage])).reshape(
+                    -1, 2
+                )
                 diffs.append(delta.mean(1))
             out[f"{exp}_{stage}"] = intervals(diffs)
     return out

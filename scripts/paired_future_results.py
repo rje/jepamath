@@ -99,8 +99,16 @@ def evaluate(data, root, step, arms=("regression", "contrast")):
         steps=step,
         by_model=stages,
         contrasts=contrasts,
-        advance_contrast=advances,
+        advance=advances,
+        **(
+            {"advance_contrast": advances}
+            if intervention == "contrast"
+            else {"advance_context": advances}
+        ),
         fit_rank={k: r.get("fit_win") for k, r in records.items() if "fit_win" in r},
+        exact_test={
+            k: r["exact_test"] for k, r in records.items() if "exact_test" in r
+        },
     )
 
 

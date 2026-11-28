@@ -13,13 +13,19 @@ CUTS = (15, 16, 19, 23)
 MODELS = ("control", "treatment", "plain0", "plain1", "id0", "id1", "motion0")
 
 
-def windows(q):
+def windows(q, box=None):
     yield "preaction", q[:, np.arange(20) % 4]
     for last in CUTS:
         ix = np.arange(last - 19, last + 1)
         x = q[:, np.where(ix < 0, ix % 4, ix)]
         yield f"movie_{last}", x
         yield f"still_{last}", np.repeat(x[:, -1:], 20, axis=1)
+        if box is not None and last == 16:
+            # Keep each airborne path, exchange the lower image between the two incoming routes.
+            split = max(0, int(np.nonzero(box)[0].min()) * 8 - 8)
+            hybrid = x.copy()
+            hybrid[1:, :, split:] = x[[2, 1], :, split:]
+            yield "upper_original_lower_exchanged_16", hybrid
 
 
 def score_scene(z, enc, tgt, pred):
@@ -36,7 +42,7 @@ def score_scene(z, enc, tgt, pred):
         )
 
     return scene(
-        z, "", enc, tgt, pred, False, windows=windows, compare_candidates=compare
+        z, "", enc, tgt, pred, False, windows=lambda q: windows(q, z["box"]), compare_candidates=compare
     )
 
 
@@ -87,6 +93,12 @@ def summarize(rows, meta):
         contrasts[f"{name}_local_minus_box_approach"] = intervals(
             metrics["movie_16"]["sites"][name] - metrics["movie_16"]["box"][name]
         )
+    hybrid = "upper_original_lower_exchanged_16"
+    if hybrid in metrics:
+        for view in ("box", "sites"):
+            contrasts[f"{view}_intact_minus_exchanged_floor_site"] = intervals(
+                metrics["movie_16"][view]["site"] - metrics[hybrid][view]["site"]
+            )
     by_group = {}
     for field in ("start", "hopper"):
         by_group[field] = {

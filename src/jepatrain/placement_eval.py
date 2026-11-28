@@ -47,7 +47,18 @@ def default_windows(masked, controls):
 
 
 @torch.inference_mode()
-def scene(z, prefix, enc, tgt, pred, controls, collect_features=None, *, windows=None):
+def scene(
+    z,
+    prefix,
+    enc,
+    tgt,
+    pred,
+    controls,
+    collect_features=None,
+    *,
+    windows=None,
+    compare_candidates=None,
+):
     q = z[prefix + "queries"]
     alts = z[prefix + "alternatives"]
     tok = np.flatnonzero(z[prefix + "box"])
@@ -71,6 +82,8 @@ def scene(z, prefix, enc, tgt, pred, controls, collect_features=None, *, windows
     bank = rep[len(q) :]
 
     def compare(x):
+        if compare_candidates is not None:
+            return compare_candidates(x, bank)
         ds = (x[:, None] - bank[None]).abs().mean((-1, -2))
         return torch.stack([ds[:, :4].mean(1), ds[:, 4:].mean(1)], 1).cpu().tolist()
 

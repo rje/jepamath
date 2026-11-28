@@ -30,7 +30,17 @@ def timing_scene(z, enc, tgt, pred):
     return scene(z, "", enc, tgt, pred, False, windows=forecast_windows)
 
 
-def extract(data, out, manifest, rows, arm, device, resume, score_scene=timing_scene):
+def extract(
+    data,
+    out,
+    manifest,
+    rows,
+    arm,
+    device,
+    resume,
+    score_scene=timing_scene,
+    progress_offset=None,
+):
     for name in ("weights_100000.pt", "args.json"):
         if digest(data / arm / name) != manifest["models"][arm][name]:
             raise ValueError(f"{arm} {name} changed")
@@ -66,7 +76,12 @@ def extract(data, out, manifest, rows, arm, device, resume, score_scene=timing_s
         results.extend(saved["rows"])
         print(
             "scenes_done",
-            len(results) + (len(rows) if arm == "treatment" else 0),
+            len(results)
+            + (
+                (len(rows) if arm == "treatment" else 0)
+                if progress_offset is None
+                else progress_offset
+            ),
             flush=True,
         )
     return results

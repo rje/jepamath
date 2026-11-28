@@ -26,7 +26,7 @@ def extract(z, light, models, head, ordinary):
 
     scene(
         z,
-        light + "_",
+        light + "_" if light else "",
         *models,
         False,
         windows=ordinary_windows if ordinary else crossed_windows,
@@ -52,7 +52,7 @@ def extract(z, light, models, head, ordinary):
     )
 
 
-def solve(train):
+def solve(train, rehearsal):
     # Weight each patch equation by the inverse patch count for that layout.
     mean_x, delta_x, mean_y, delta_y, base_delta, signs, weights = (
         [],
@@ -94,11 +94,22 @@ def solve(train):
     lhs = xm.T @ (w * xm) + weight_delta * (xd.T @ (w * xd))
     lhs.diagonal().add_(0.01)
     chol = torch.linalg.cholesky(lhs)
+    # Enforce zero residual on old ordinary forecasts as a secondary retention control.
+    replay = [(x.reshape(-1, x.shape[-1]).double() - center) / scale for x in rehearsal]
+    rw = torch.cat(
+        [z.new_full((len(z), 1), 1 / (len(replay) * len(z))) for z in replay]
+    )
+    rx = torch.cat(replay)
+    replay_chol = torch.linalg.cholesky(lhs + rx.T @ (rw * rx))
+    replay_rhs = -(rx.T @ rw) @ bias[None, :]
     common = xm.T @ (w * ym)
     fits = {}
     for arm, targets in (("paired", yd), ("shuffled", sgn * yd)):
         rhs = common + weight_delta * (xd.T @ (w * (targets - bd)))
         fits[arm] = torch.cholesky_solve(rhs, chol).float()
+        fits[arm + "_retain"] = torch.cholesky_solve(
+            rhs + replay_rhs, replay_chol
+        ).float()
     return dict(
         center=center.float(),
         bias=bias.float(),
@@ -165,6 +176,19 @@ def run(data, refs, out):
             .eval()
         )
         head.load_state_dict(saved["head"])
+        rehearsal = []
+        if len(m["rehearsal"]) != 128 or set(r["seed"] for r in rows) & {
+            r["seed"] for r in m["rehearsal"]
+        }:
+            raise ValueError("invalid ordinary rehearsal split")
+        for r in m["rehearsal"]:
+            path = data / r["file"]
+            if sha(path) != r["sha256"]:
+                raise ValueError("rehearsal hash")
+            with np.load(path) as z:
+                data_row = {k: z[k] for k in ("box", "hopper", "ring", "queries")}
+                data_row["alternatives"] = np.empty((0, 4, 128, 128, 3), dtype=np.uint8)
+                rehearsal.append(extract(data_row, "", models, head, True)["x"])
         train = []
         result = []
         for j, r in enumerate(rows):
@@ -178,9 +202,9 @@ def run(data, refs, out):
                     ({k: features[k] for k in ("x", "baseline", "target")}, r["swap"])
                 )
                 if len(train) == 256:
-                    solution = solve(train)
+                    solution = solve(train, rehearsal)
                     torch.save(solution, out / f"linear-{arm}.pt")
-                    del train
+                    del train, rehearsal
             else:
                 record = dict(seed=r["seed"], split=r["set"])
                 ordinary = r["set"] == "ordinary"

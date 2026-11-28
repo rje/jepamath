@@ -32,7 +32,13 @@ def summarize(manifest, results):
             for light in ("lit", "unshadowed"):
                 for mode in ("movie", "still"):
                     by_arm = {}
-                    for arm in ("original", "paired", "shuffled"):
+                    for arm in (
+                        "original",
+                        "paired",
+                        "shuffled",
+                        "paired_retain",
+                        "shuffled_retain",
+                    ):
                         d = np.array([r[light][mode][arm] for r in rows])
                         if d.shape != (96, n, n) or not np.isfinite(d).all():
                             raise ValueError("invalid dimensions or distances")
@@ -65,12 +71,18 @@ def summarize(manifest, results):
                         summary[f"{parent}/{split}/{light}/{mode}/{arm}"] = {
                             k: intervals(a) for k, a in v.items()
                         }
-                    for ref in ("shuffled", "original"):
+                    for arm, ref in (
+                        ("paired", "shuffled"),
+                        ("paired", "original"),
+                        ("paired_retain", "shuffled_retain"),
+                        ("paired_retain", "original"),
+                        ("paired_retain", "paired"),
+                    ):
                         summary[
-                            f"{parent}/{split}/{light}/{mode}/paired_minus_{ref}"
+                            f"{parent}/{split}/{light}/{mode}/{arm}_minus_{ref}"
                         ] = {
                             k: intervals(v - by_arm[ref][k])
-                            for k, v in by_arm["paired"].items()
+                            for k, v in by_arm[arm].items()
                         }
     return summary
 

@@ -15,23 +15,35 @@ from parent_crosscheck import sha
 STEPS = (5000, 30000, 100000)
 
 
-def windows(q):
+def windows(q, penultimate=False):
     yield "movie", q[:, 1:21]
     yield "still", np.repeat(q[:, 20:21], 20, axis=1)
     yield "pre", q[:, np.arange(20) % 4]
+    if penultimate:
+        yield "penultimate", np.repeat(q[:, 19:20], 20, axis=1)
 
 
 @torch.inference_mode()
-def score_one(z, light, models, heads):
+def score_one(z, light, models, heads, penultimate=False):
     reps = {}
-    keys = iter(("visible", "movie", "still", "pre"))
+    modes = ("visible", "movie", "still", "pre") + (
+        ("penultimate",) if penultimate else ()
+    )
+    keys = iter(modes)
 
     def capture(x, bank):
         reps[next(keys)] = x
         reps["bank"] = bank
         return []
 
-    scene(z, light + "_", *models, False, windows=windows, compare_candidates=capture)
+    scene(
+        z,
+        light + "_",
+        *models,
+        False,
+        windows=lambda q: windows(q, penultimate),
+        compare_candidates=capture,
+    )
     old = torch.get_float32_matmul_precision()
     try:
         if reps["movie"].is_cuda:
@@ -39,23 +51,27 @@ def score_one(z, light, models, heads):
         stages = {}
         for name, head in heads.items():
             scores = {}
-            for k in ("visible", "movie", "still"):
+            for k in (mode for mode in modes if mode != "pre"):
                 x = reps[k]
                 if head is not None and k != "visible":
-                    x = head(pack(x, reps["still"], reps["pre"], True))
+                    last = x if k == "penultimate" else reps["still"]
+                    x = head(pack(x, last, reps["pre"], True))
                 d = (x[:, None] - reps["bank"][None]).abs().mean(-1).mean(-1)
-                scores[k] = d.reshape(2, 2, 4).mean(-1).cpu().tolist()
+                scores[k] = d.reshape(len(x), 2, 4).mean(-1).cpu().tolist()
             stages[name] = scores
         return stages
     finally:
         torch.set_float32_matmul_precision(old)
 
 
-def run(data, refs, out):
+def run(data, refs, out, expected_layouts=128, penultimate=False):
     manifest = json.loads((data / "manifest.json").read_text())
     stamp = sha(data / "manifest.json")
     rows = manifest["rows"]
-    if len(rows) != 128 or len({r["seed"] for r in rows}) != 128:
+    if (
+        len(rows) != expected_layouts
+        or len({r["seed"] for r in rows}) != expected_layouts
+    ):
         raise ValueError("incomplete panel")
     for i in (0, 1):
         arm = f"plain{i}"
@@ -85,7 +101,7 @@ def run(data, refs, out):
             )
             head.load_state_dict(state["head"])
             heads[str(k)] = head
-        for begin in range(0, 128, 16):
+        for begin in range(0, len(rows), 16):
             chunk = rows[begin : begin + 16]
             f = out / f"{arm}-{begin:03}.json"
             if f.exists():
@@ -105,19 +121,21 @@ def run(data, refs, out):
                             dict(
                                 seed=r["seed"],
                                 **{
-                                    l: score_one(z, l, models, heads)
+                                    l: score_one(z, l, models, heads, penultimate)
                                     for l in ("lit", "unshadowed")
                                 },
                             )
                         )
                 atomic_json(f, dict(stamp=stamp, rows=result))
-            print("scenes_done", i * 128 + begin + len(chunk), flush=True)
-    atomic_json(out / "complete.json", dict(stamp=stamp, rows=128))
+            print("scenes_done", i * len(rows) + begin + len(chunk), flush=True)
+    atomic_json(out / "complete.json", dict(stamp=stamp, rows=len(rows)))
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     for k in ("data", "refs", "out"):
         p.add_argument(k, type=Path)
+    p.add_argument("--panel-size", type=int, default=128)
+    p.add_argument("--penultimate", action="store_true")
     a = p.parse_args()
-    run(a.data, a.refs, a.out)
+    run(a.data, a.refs, a.out, a.panel_size, a.penultimate)

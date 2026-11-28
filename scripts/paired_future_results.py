@@ -68,6 +68,18 @@ def evaluate(data, root, step, arms=("regression", "contrast")):
                 )
                 > 0.60
             )
+            s["by_start_and_side"] = {}
+            for start in (1, 2):
+                for side in ("left", "right"):
+                    mask = np.array(
+                        [r["start"] == start and r["hopper"] == side for r in rows]
+                    )
+                    if mask.sum() != n_test // 4:
+                        raise ValueError("unbalanced test cell")
+                    s["by_start_and_side"][f"{start}_{side}"] = {
+                        k: intervals(raw["movie"][k][mask])
+                        for k in ("site", "incoming", "return_correct")
+                    }
             stages.setdefault(name, {})[lighting] = s
     contrasts = {}
     for a, b in (

@@ -120,7 +120,29 @@ def summarize(path, out, arm, k):
         by_method=stats,
         contrasts=deltas,
         criteria=criteria,
-        advance=all(all(v.values()) for v in criteria.values()),
+        ordinary_visible_pass=all(
+            c[name]
+            for c in criteria.values()
+            for name in (
+                "ordinary_revealed",
+                "ordinary_site",
+                "ordinary_incoming",
+                "ordinary_return",
+            )
+        ),
+        ordinary_retention_pass=all(c["ordinary_retention"] for c in criteria.values()),
+        trajectory_generalization_pass=all(
+            value
+            for c in criteria.values()
+            for name, value in c.items()
+            if name.startswith(("exact_", "crossed_"))
+            and not name.endswith("_vs_shuffled")
+        ),
+        matched_training_advantage_pass=all(
+            c[name]
+            for c in criteria.values()
+            for name in ("exact_vs_shuffled", "crossed_vs_shuffled")
+        ),
     )
 
 

@@ -20,7 +20,7 @@ def fit_ridge(features, labels):
 
 def predict(x, solution):
     center, scale, weights = solution
-    return ((x - center) / scale) @ weights
+    return np.sum(((x - center) / scale) * weights, axis=-1)
 
 
 def readout(x, fit_side, y, test_side):

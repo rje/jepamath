@@ -196,6 +196,7 @@ def train_arm(
     *,
     head_factory=Residual,
     contrast_loss=None,
+    report_fit=None,
 ):
     fit = sets["fit"]
     torch.manual_seed(830451)
@@ -236,7 +237,7 @@ def train_arm(
                 out / f"{arm}-{step:06}.json",
                 dict(
                     stamp=stamp,
-                    fit_win=fit_report(head, fit),
+                    fit_win=fit_report(head, fit if report_fit is None else report_fit),
                     scenes=scenes,
                     exact_test={
                         k: fit_report(head, sets[k]) for k in ("lit", "unshadowed")

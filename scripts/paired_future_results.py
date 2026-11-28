@@ -16,7 +16,9 @@ def evaluate(data, root, step, arms=("regression", "contrast")):
     manifest = data / "manifest.json"
     stamp = hashlib.sha256(manifest.read_bytes()).hexdigest()
     rows = [r for r in json.loads(manifest.read_text())["rows"] if r["split"] == "test"]
-    assert len({r["seed"] for r in rows}) == 128
+    n_test = len(rows)
+    if n_test not in (128, 256) or len({r["seed"] for r in rows}) != n_test:
+        raise ValueError("invalid test inventory")
     stages = {}
     hits = {}
     records = {}
@@ -31,7 +33,7 @@ def evaluate(data, root, step, arms=("regression", "contrast")):
             raw = {}
             for k, ds in st.items():
                 d = np.asarray(ds)
-                if d.shape != (128, 3, 3) or not np.isfinite(d).all():
+                if d.shape != (n_test, 3, 3) or not np.isfinite(d).all():
                     raise ValueError("invalid test results")
                 h = trial_measures(d)
                 h["balanced_presence"] = (h["return_correct"] + h["incoming"]) / 2
@@ -95,6 +97,15 @@ def evaluate(data, root, step, arms=("regression", "contrast")):
         > 0
         for l in ("lit", "unshadowed")
     )
+    if intervention == "expanded":
+        # Site choice already passed in the preceding study. Protect it while testing occupancy.
+        gains = contrasts["expanded_minus_small"]
+        advances = all(
+            stages[intervention][l]["passes"]
+            and gains[l]["incoming"][1] > 0
+            and gains[l]["site"][1] > -0.05
+            for l in ("lit", "unshadowed")
+        )
     return dict(
         steps=step,
         by_model=stages,
@@ -103,7 +114,7 @@ def evaluate(data, root, step, arms=("regression", "contrast")):
         **(
             {"advance_contrast": advances}
             if intervention == "contrast"
-            else {"advance_context": advances}
+            else {f"advance_{intervention}": advances}
         ),
         fit_rank={k: r.get("fit_win") for k, r in records.items() if "fit_win" in r},
         exact_test={

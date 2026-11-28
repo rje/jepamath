@@ -11,7 +11,8 @@ from jepatrain.placement_eval import intervals
 from site_choice_score import trial_measures
 
 
-def evaluate(data, root, step):
+def evaluate(data, root, step, arms=("regression", "contrast")):
+    baseline, intervention = arms
     manifest = data / "manifest.json"
     stamp = hashlib.sha256(manifest.read_bytes()).hexdigest()
     rows = [r for r in json.loads(manifest.read_text())["rows"] if r["split"] == "test"]
@@ -19,7 +20,7 @@ def evaluate(data, root, step):
     stages = {}
     hits = {}
     records = {}
-    for name in ("untouched", "regression", "contrast"):
+    for name in ("untouched", baseline, intervention):
         f = "untouched.json" if name == "untouched" else f"{name}-{step:06}.json"
         rec = json.loads((root / f).read_text())
         if rec["stamp"] != stamp:
@@ -68,9 +69,9 @@ def evaluate(data, root, step):
             stages.setdefault(name, {})[lighting] = s
     contrasts = {}
     for a, b in (
-        ("contrast", "regression"),
-        ("regression", "untouched"),
-        ("contrast", "untouched"),
+        (intervention, baseline),
+        (baseline, "untouched"),
+        (intervention, "untouched"),
     ):
         contrasts[a + "_minus_" + b] = {
             light: {
@@ -86,9 +87,9 @@ def evaluate(data, root, step):
             for light in ("lit", "unshadowed")
         }
     advances = all(
-        stages["contrast"][l]["passes"]
+        stages[intervention][l]["passes"]
         and min(
-            contrasts["contrast_minus_regression"][l][k][1]
+            contrasts[intervention + "_minus_" + baseline][l][k][1]
             for k in ("site", "balanced_presence")
         )
         > 0
@@ -108,5 +109,10 @@ if __name__ == "__main__":
     ap.add_argument("data", type=Path)
     ap.add_argument("results", type=Path)
     ap.add_argument("step", type=int)
+    ap.add_argument("--arms", nargs=2, default=("regression", "contrast"))
     a = ap.parse_args()
-    print(json.dumps(evaluate(a.data, a.results, a.step), indent=1, allow_nan=False))
+    print(
+        json.dumps(
+            evaluate(a.data, a.results, a.step, a.arms), indent=1, allow_nan=False
+        )
+    )

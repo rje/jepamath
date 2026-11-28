@@ -11,3 +11,21 @@ Use 512 fresh training layouts, balanced by starting count, hopper side and shad
 Evaluate untouched, regression-only and contrast-trained predictors with the same unmodified native whole-box L1 distance to four independently rendered candidate endings per class. Use 128 further unseen layouts in both lighting conditions, each with a verified actual grasp and landing, two same-count sites at least 8 cm apart, and a common pickup. No evaluation candidate, image or route enters training. Compute intervals across whole layouts. The primary test is early (4.00 s) single-movie site choice and added-object versus unchanged occupancy. Report the two site directions, both placements, incoming and returns, sensitivity to a repeated frame, and pre-action and visible controls. Use one seed for this intervention comparison; the two lighting conditions share layouts.
 
 For advancement, require visible per-site lower bounds above 75%, plus individual lower bounds above 60% for both site directions, incoming and returns in each lighting condition, and positive paired gains over matched regression in both site and balanced occupancy under both lights. A positive result earns independent seed replication and then a hidden-transfer test. If ordinary regression succeeds comparably, favor the simpler objective. If still-frame predictions perform comparably, establish what motion adds before attributing performance to trajectory tracking. If neither arm learns on held-out examples, inspect the train-to-test gap and compare the spatial information present in earlier encoder tokens with that remaining in the frozen patch forecasts.
+
+## Result at the prespecified endpoint
+
+All 512 training and 128 held-out layouts passed on the first attempt. Each test layout was evaluated with identical physics under both shadow settings. The table reports native whole-box forecast accuracy at 4.00 s. The trained residual receives the movie forecast before seeing any candidate ending.
+
+| Model | Cast shadows | Correct site | Expects an addition | Correct return |
+|---|---|---:|---:|---:|
+| Untouched plain seed 0 | On / off | 63.3 / 62.9 | 22.7 / 23.8 | 95.7 / 94.1 |
+| Regression, 100k | On / off | 62.5 / 62.9 | 7.8 / 10.5 | 99.2 / 98.8 |
+| Regression plus contrast, 5k | On / off | 66.4 / 66.4 | 29.3 / 32.4 | 98.0 / 98.0 |
+| Regression plus contrast, 30k | On / off | 69.1 / 71.1 | 39.5 / 42.2 | 99.2 / 98.8 |
+| Regression plus contrast, 100k | On / off | 71.1 / 71.1 | 44.5 / 48.4 | 99.2 / 98.8 |
+
+At 100k, contrast improved incoming accuracy over matched regression by 36.7 percentage points [30.1, 43.4] in lit scenes and 37.9 [31.6, 44.1] without shadows. Site-choice gains were 8.6 [3.9, 13.3] and 8.2 [3.5, 12.9]. Return accuracy was unchanged in aggregate. Repeating the current frame lowered the contrast-trained model's incoming accuracy to 16.4% and 14.5%. The 95% intervals for full-movie incoming accuracy were [37.1%, 51.6%] and [41.4%, 55.5%], both below the required lower bound. The effect of the learning objective is clear on this seed, and the absolute forecast still misses most or about half of the incoming objects. [Final results](/mnt/data/jepamath/paired-future-s0/analysis-100000.json) · [Training curves](figures/paired-future.png)
+
+The fit-set test compares each actual future with the other two actual futures. In the contrast arm it favored the correct future against an alternative on 99.1% of return comparisons and 58.2% and 64.6% of the two incoming routes. Those values use different alternatives from the independently jittered test candidates. They show that difficulty anticipating additions is present even among training layouts. The next controlled comparison supplies the starting and current-frame forecasts directly to the adapter, following the independent three-weight readout result. Continue to defer hidden transfers. [Context experiment](2026-11-28-context-future.md)
+
+Both arms completed 100,000 optimizer updates. The cloud supervisor verified teardown after one on-demand RTX 3090 and estimated $0.0697 total. The reserved cap was $1.20. [Run ledger](/mnt/data/jepamath/paired-future-s0/status.log)

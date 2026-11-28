@@ -21,22 +21,28 @@ MILESTONES = (5000, 30000, STEPS)
 ARMS = ("regression", "contrast")
 
 
-def windows(q, full):
+def windows(q, full, reference_features=False):
     ix = np.arange(-3, 17)
     movie = q[:, np.where(ix < 0, ix % 4, ix)]
     yield "movie", movie
-    if full:
+    if full or reference_features:
         yield "still", np.repeat(movie[:, -1:], 20, axis=1)
         yield "preaction", q[:, np.arange(20) % 4]
+    if full:
         yield "descent", q[:, :20]
+        if reference_features:
+            yield "still_descent", np.repeat(q[:, 19:20], 20, axis=1)
 
 
 @torch.inference_mode()
-def extract_scene(z, prefix, models, full):
+def extract_scene(z, prefix, models, full, reference_features=False):
     # The original evaluator constructs the native normalized target and predictor embeddings.
     result = {}
     it = iter(
-        ["visible", "movie"] + (["still", "preaction", "descent"] if full else [])
+        ["visible", "movie"]
+        + (["still", "preaction"] if full or reference_features else [])
+        + (["descent"] if full else [])
+        + (["still_descent"] if full and reference_features else [])
     )
 
     def collect(x, bank):
@@ -55,7 +61,7 @@ def extract_scene(z, prefix, models, full):
         prefix,
         *models,
         False,
-        windows=lambda q: windows(q, full),
+        windows=lambda q: windows(q, full, reference_features),
         compare_candidates=collect,
     )
     return result
@@ -76,9 +82,10 @@ def stack(rows, device):
     return data
 
 
-def cache_dataset(data, references, manifest, device):
-    root = references / "plain0"
-    for file, sha in manifest["plain0"].items():
+def cache_dataset(data, references, manifest, device, reference_features=False):
+    parent = manifest.get("parent", "plain0")
+    root = references / parent
+    for file, sha in manifest[parent].items():
         if digest(root / file) != sha:
             raise ValueError("checkpoint identity mismatch")
     enc, tgt, pred, step = load_run(str(root), "weights_100000.pt", device=device)
@@ -92,10 +99,14 @@ def cache_dataset(data, references, manifest, device):
             raise ValueError(f"scene changed {row['seed']}")
         with np.load(path) as z:
             if row["split"] == "fit":
-                sets["fit"].append(extract_scene(z, "", models, False))
+                sets["fit"].append(
+                    extract_scene(z, "", models, False, reference_features)
+                )
             else:
                 for key in ("lit", "unshadowed"):
-                    sets[key].append(extract_scene(z, key + "_", models, True))
+                    sets[key].append(
+                        extract_scene(z, key + "_", models, True, reference_features)
+                    )
         if (i + 1) % 64 == 0:
             print("features", i + 1, flush=True)
     del models, enc, tgt, pred
@@ -175,10 +186,20 @@ def fit_report(head, data):
     return np.concatenate(stats).mean(0).tolist()
 
 
-def train_arm(arm, arm_index, sets, schedule, out, stamp):
+def train_arm(
+    arm,
+    arm_index,
+    sets,
+    schedule,
+    out,
+    stamp,
+    *,
+    head_factory=Residual,
+    contrast_loss=None,
+):
     fit = sets["fit"]
     torch.manual_seed(830451)
-    head = Residual(fit["movie"].shape[-1]).to(fit["movie"].device)
+    head = head_factory(fit["visible"].shape[-1]).to(fit["movie"].device)
     opt = torch.optim.AdamW(head.parameters(), lr=0.0003, weight_decay=0.01)
     checkpoint = out / f"resume-{arm}.pt"
     start = 0
@@ -201,7 +222,7 @@ def train_arm(arm, arm_index, sets, schedule, out, stamp):
             fit["movie"][ix],
             fit["visible"][ix],
             fit["mask"][ix],
-            arm == "contrast",
+            (arm == "contrast") if contrast_loss is None else contrast_loss,
         )
         opt.zero_grad(set_to_none=True)
         value.backward()
@@ -213,7 +234,14 @@ def train_arm(arm, arm_index, sets, schedule, out, stamp):
             scenes = {k: score(head, sets[k]) for k in ("lit", "unshadowed")}
             atomic_json(
                 out / f"{arm}-{step:06}.json",
-                dict(stamp=stamp, fit_win=fit_report(head, fit), scenes=scenes),
+                dict(
+                    stamp=stamp,
+                    fit_win=fit_report(head, fit),
+                    scenes=scenes,
+                    exact_test={
+                        k: fit_report(head, sets[k]) for k in ("lit", "unshadowed")
+                    },
+                ),
             )
             save(
                 out / f"head-{arm}-{step:06}.pt",

@@ -10,7 +10,7 @@ from destination_timing import extract
 from jepatrain.placement_eval import intervals, scene
 
 CUTS = (15, 16, 19, 23)
-MODELS = ("control", "treatment", "plain0", "plain1", "id0", "id1")
+MODELS = ("control", "treatment", "plain0", "plain1", "id0", "id1", "motion0")
 
 
 def windows(q):

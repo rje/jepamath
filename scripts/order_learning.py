@@ -189,6 +189,17 @@ def run(data, refs, out):
                 data_row = {k: z[k] for k in ("box", "hopper", "ring", "queries")}
                 data_row["alternatives"] = np.empty((0, 4, 128, 128, 3), dtype=np.uint8)
                 rehearsal.append(extract(data_row, "", models, head, True)["x"])
+        embeddings = {
+            k: []
+            for k in (
+                "fit_seed",
+                "fit_movie",
+                "fit_still",
+                "test_seed",
+                "test_movie",
+                "test_still",
+            )
+        }
         train = []
         result = []
         for j, r in enumerate(rows):
@@ -198,6 +209,9 @@ def run(data, refs, out):
             if r["set"] == "fit":
                 with np.load(p) as z:
                     features = extract(z, r["light"], models, head, False)
+                embeddings["fit_seed"].append(r["seed"])
+                for k, a in (("movie", "baseline"), ("still", "still")):
+                    embeddings["fit_" + k].append(features[a].mean(1).cpu().numpy())
                 train.append(
                     ({k: features[k] for k in ("x", "baseline", "target")}, r["swap"])
                 )
@@ -209,9 +223,18 @@ def run(data, refs, out):
                 record = dict(seed=r["seed"], split=r["set"])
                 ordinary = r["set"] == "ordinary"
                 n = 3 if ordinary else 2
+                if not ordinary:
+                    embeddings["test_seed"].append(r["seed"])
+                    for k in ("movie", "still"):
+                        embeddings["test_" + k].append([])
                 with np.load(p) as z:
                     for light in ("lit", "unshadowed"):
                         d = extract(z, light, models, head, ordinary)
+                        if not ordinary:
+                            for k, a in (("movie", "baseline"), ("still", "still")):
+                                embeddings["test_" + k][-1].append(
+                                    d[a].mean(1).cpu().numpy()
+                                )
                         scores = {}
                         for mode in ("movie", "still"):
                             scores[mode] = {
@@ -222,6 +245,11 @@ def run(data, refs, out):
                 result.append(record)
             if (j + 1) % 32 == 0:
                 print("scenes_done", i * len(rows) + j + 1, flush=True)
+        np.savez_compressed(
+            out / f"one-movie-{arm}.npz",
+            stamp=stamp,
+            **{k: np.asarray(v) for k, v in embeddings.items()},
+        )
         atomic_json(
             dest, dict(stamp=stamp, rows=result, weight_delta=solution["weight_delta"])
         )

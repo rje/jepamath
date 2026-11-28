@@ -28,3 +28,20 @@ The seed-1 parent used a different weight hash and training seed. Its adapters u
 The improvement from more distinct video experiences replicated. The absolute advancement criterion did not. Retain the unsuccessful replication as the decision of record. The physical-screen procedure met its feasibility conditions on eight pilot scenes and remains unscored. The replication cost an estimated $0.1192, with teardown verified. [Replication ledger](/mnt/data/jepamath/layout-scale-s1/status.log) · [Screen feasibility and held-back protocol](2026-11-28-screened-transfer.md)
 
 As a descriptive audit, apply the two already frozen expanded adapters to each other's 256-layout test set. Score both parents on both previously fixed sets with unchanged whole-box distances and controls. Reproduce each original diagonal first, then calculate paired seed-0 minus seed-1 differences on identical movies and compare their sensitivity to the full movie versus the repeated current frame. This crossed design disentangles variation between models from sampling variation between test sets. It cannot reverse the replication decision or authorize the screened experiment.
+
+## Both models on the same movies
+
+Each frozen model saw all 512 original test layouts in both lighting conditions. Each original test-panel result reproduced with zero changed choices across 12,288 comparisons. The largest absolute difference between an original and reproduced candidate distance was 0.00000036. The table reports early incoming accuracy and paired differences. Confidence intervals resample whole layouts within each original panel.
+
+| Test panel | Shadows | Seed 0 | Seed 1 | Seed 0 minus seed 1, pp [95% CI] | Movie gain over repeated frame, seed 0 / seed 1, pp |
+|---|---|---:|---:|---:|---:|
+| First 256 | On | 71.7% | 52.5% | 19.1 [13.5, 25.0] | 45.7 / 5.3 |
+| First 256 | Off | 74.6% | 58.0% | 16.6 [11.1, 22.1] | 47.5 / 7.2 |
+| Second 256 | On | 71.3% | 58.2% | 13.1 [8.2, 18.2] | 42.2 / 10.7 |
+| Second 256 | Off | 75.6% | 60.0% | 15.6 [10.5, 20.7] | 46.1 / 12.1 |
+
+The gap followed the model on both panels. Seed 1 benefited from the approach movie by 5–12 points across conditions, compared with 42–47 points for seed 0. Both models recognized returns at least 98% of the time. The comparison identifies a difference between the complete trained models. Its origin in the pretrained video representation or the subsequently fitted predictor remains open. The eight screened pilot layouts establish renderer feasibility alone. [Paired comparisons and reproduction checks](/mnt/data/jepamath/parent-crosscheck/cross-panel.json)
+
+The next experiment should localize where seed 1 loses the benefit of the movie. On development layouts, save the correct-added versus unchanged distance margin with the approach movie and with the repeated frame, for each frozen JEPA both before and after its fitted residual. Compare the change in margin by model and training stage and preserve return trials as a guard against blindly favoring additions. If the incoming signal is present before adaptation and diminishes afterward, target the adapter objective. If it is already weak upstream, target the video representation. Use untouched layouts for the next advancement decision and retain the same two-seed criterion. Hidden transfer and the numerical-violation tests remain deferred.
+
+The interruptible quote was $0.067 for 30 minutes including estimated storage and transfer, compared with $0.106 on demand. The first host failed to boot. The supervisor released it, compared fresh offers and finished on an on-demand RTX 3090. The two episodes together cost an estimated $0.0417. Both teardowns were verified. [Marketplace snapshot](/mnt/data/jepamath/parent-crosscheck/quote.json) · [Cloud ledger](/mnt/data/jepamath/parent-crosscheck/status.log)

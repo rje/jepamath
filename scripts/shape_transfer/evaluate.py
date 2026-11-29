@@ -109,7 +109,7 @@ def run(stage, data, models, refs, out, prefix="plain"):
         pin != read(HERE / "identity.json")["manifest"]
         or digest != expected
         or sha(data / "weights.npz") != m["weights"]
-        or m["protocol"] != sha(HERE.parents[1] / "docs/2026-11-29-cross-shape.md")
+        or m["protocol"] != sha(HERE.parents[1] / "docs/2026-11-29-cross-shape-confirmation.md")
     ):
         raise ValueError("Changed registered inputs")
     spec = read(models / "models.json")

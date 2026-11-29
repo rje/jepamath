@@ -9,7 +9,7 @@ from paired_future_train import atomic_json
 from parent_crosscheck import sha
 from shape_transfer.controls import run, DIRECTIONS
 
-ROOT = Path("/mnt/data/jepamath/shape-transfer")
+ROOT = Path("/mnt/data/jepamath/shape-confirmation")
 HERE = Path(__file__).resolve().parent
 
 
@@ -24,7 +24,7 @@ def qualify():
         for r in m["rows"]:
             seed = r["seed"]
             if (
-                not 115000000 + c * 10000 <= seed < 115000000 + c * 10000 + 768
+                not 119000000 + c * 10000 <= seed < 119000000 + c * 10000 + 768
                 or r["file"] != f"cell-{c}/{seed}.npz"
             ):
                 raise ValueError("Wrong population")
@@ -85,7 +85,7 @@ def qualify():
     ):
         raise ValueError("Unbound model")
     protocol = sha(ROOT / "frozen-protocol.md")
-    if protocol != sha(HERE.parents[1] / "docs/2026-11-29-cross-shape.md"):
+    if protocol != sha(HERE.parents[1] / "docs/2026-11-29-cross-shape-confirmation.md"):
         raise ValueError("Changed protocol")
     atomic_json(
         out / "manifest.json",

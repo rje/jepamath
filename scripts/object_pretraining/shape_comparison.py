@@ -33,18 +33,19 @@ def measures(root, parent, w, ids):
 
 
 def run():
-    r = Path("/mnt/data/jepamath/object-pretraining")
-    plain = r.parent / "shape-transfer"
+    r = Path("/mnt/data/jepamath/shape-confirmation")
+    plain = r
     with np.load(plain / "inputs/weights.npz") as z:
         w = z["weights"]
         ids = z["seeds"].tolist()
     data = {}
     for i in (0, 1):
-        a = measures(plain / "results", f"plain{i}", w, ids)
-        b = measures(r / "results/shape", f"object{i}", w, ids)
+        a = measures(plain / "results/plain", f"plain{i}", w, ids)
+        b = measures(r / "results/object", f"object{i}", w, ids)
         result = {}
-        for arm in a:
-            d = b[arm] - a[arm]
+        differences = {arm: b[arm] - a[arm] for arm in a}
+        differences["coherent_minus_shuffled_gain"] = differences["true"] - differences["shuffled"]
+        for arm, d in differences.items():
             result[arm] = {}
             for j, name in enumerate(
                 (

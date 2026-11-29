@@ -84,8 +84,8 @@ fn render_batch<'py>(
     let first = engines.first().ok_or_else(|| err("render_batch needs at least one engine".into()))?;
     let (w, h) = (first.world.ep.clip.width, first.world.ep.clip.height);
     let worlds: Vec<&World> = engines.iter().map(|e| &e.world).collect();
-    // The claw has no contact collider. In a scene without transfers, replaying
-    // its pose changes only its appearance and leaves the stock physics intact.
+    // Replaying an idle claw changes only its appearance. A movie may have a
+    // physical transfer at another time, as in a loaded trip followed by an empty one.
     let claw_positions = if let Some(sources) = empty_claw_sources {
         if sources.len() != worlds.len() {
             return Err(err("one source is required per empty-claw scene".into()));
@@ -94,8 +94,11 @@ fn render_batch<'py>(
             if (source.world.t - world.t).abs() > 1e-8 {
                 return Err(err("empty-claw replay requires matching simulation times".into()));
             }
-            if world.ep.actions.iter().any(|a| matches!(a, crate::spec::Action::Transfer { .. })) {
-                return Err(err("empty-claw scene must have no transfer action".into()));
+            let transferring = world.ep.actions.iter().any(|a| matches!(a,
+                crate::spec::Action::Transfer { t_start, t_end, .. } if *t_start <= world.t && world.t < *t_end
+            ));
+            if world.phys.grip.is_some() || transferring {
+                return Err(err("pose replay requires an idle claw without a held object".into()));
             }
         }
         Some(sources.iter().map(|e| e.world.claw_pos()).collect::<Vec<_>>())

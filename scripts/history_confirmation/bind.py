@@ -85,6 +85,8 @@ def bind():
         raise ValueError("Held-out input digest changed")
     m = read(mp)
     full = sha(mp)
+    if full != "8e83fc051d120ca3613674a87684a52a0d907f362adc1190b2b288822b515306":
+        raise ValueError("Different preregistered 81M training manifest")
     if m["study"] != "81M-history-and-73M-rehearsal":
         raise ValueError("Wrong fitting dataset")
     family = training_release(m)

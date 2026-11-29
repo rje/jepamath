@@ -1,8 +1,12 @@
 [job]
 name = "inventory-center"
-command = "tar xf $DATA/arrays/scenes.tar -C $DATA/arrays && tar xf $DATA/fresh/scenes.tar -C $DATA/fresh && PYTHONPATH=$PWD/src:$PWD/scripts OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python scripts/center_lesson/fit.py $DATA/arrays $DATA/fresh $DATA/models $DATA/reference $RUN_DIR"
+command = "tar xf $DATA/arrays/scenes.tar -C $DATA/arrays && tar xf $DATA/fresh/scenes.tar -C $DATA/fresh && PYTHONPATH=$PWD/src:$PWD/scripts OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python scripts/center_lesson/fit.py $DATA/arrays $DATA/fresh $DATA/models $DATA/reference $RUN_DIR && tar xf $DATA/pilot/scenes.tar -C $DATA/pilot && PYTHONPATH=$PWD/src:$PWD/scripts OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 python scripts/center_lesson/retrieval.py $DATA/pilot $DATA/models $DATA/reference $RUN_DIR"
 setup = ["pip install -q pillow"]
 progress_regex = 'study_step (\d+)'
+
+[[data]]
+remote = "data/inventory-center-130m-v1"
+local = "pilot"
 
 [[data]]
 remote = "data/inventory-center-133m-v1"

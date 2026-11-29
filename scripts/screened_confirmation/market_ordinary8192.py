@@ -47,7 +47,9 @@ def offered(vast, q):
 
 def compare(profile="ordinary8192"):
     m = load_job(f"cloud/jobs/hidden-one-{profile}.toml").machine
-    if profile == "signed-transfer":
+    if profile == "payload-representation":
+        sources = [r / "inputs"]
+    elif profile == "signed-transfer":
         sources = [r / "confirm/reserved", r.parent / "two-trip-score/weights-history"]
     elif profile.startswith("two-trip-"):
         family = profile.split("-")[-1]
@@ -212,10 +214,13 @@ if __name__ == "__main__":
             "two-trip-direct",
             "two-trip-history",
             "signed-transfer",
+            "payload-representation",
         ),
         default="ordinary8192",
     )
     a = p.parse_args()
+    if a.profile == "payload-representation":
+        r = Path("/mnt/data/jepamath/payload-representation")
     if a.profile == "signed-transfer":
         r = Path("/mnt/data/jepamath/signed-payload")
     if a.profile == "phase":

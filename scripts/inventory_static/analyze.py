@@ -37,7 +37,9 @@ def analyze(root):
         assert np.array_equal(a["seeds"], ids)
         scores = {}
         report = {}
-        for method in ("native", "true", "shuffled"):
+        for method in [
+            m for m in ("native", "true", "shuffled", "original") if m in a.files
+        ]:
             m = a[method].reshape(n, 4, 2, 64)
             assert np.isfinite(m).all()
             h = wins(m * np.array([1.0, -1.0])[None, None, :, None])
@@ -98,6 +100,21 @@ def analyze(root):
             label: both(scores["true"][:, k] - scores["shuffled"][:, k])
             for k, label in enumerate("ABCD")
         }
+        if "original" in scores:
+            report["true_minus_original"] = {
+                k: both(scores["true"][:, i] - scores["original"][:, i])
+                for i, k in enumerate("ABCD")
+            }
+            report["movement_improvement"] = {}
+            for k in "BD":
+                delta = report["true_minus_original"][k]["balanced"]
+                shuffled = report["true_minus_shuffled"][k]["balanced"]
+                report["movement_improvement"][k] = bool(
+                    delta[0] >= 0.03 and delta[1] > 0 and shuffled[1] > 0
+                )
+            report["joint_transfer_pass"] = (
+                report["movement_improvement"]["D"] and report["true"]["passed"]
+            )
         result[parent] = report
     out = dict(
         layouts=n,

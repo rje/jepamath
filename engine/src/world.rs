@@ -252,6 +252,12 @@ pub struct FrameState {
 
 impl World {
     pub fn new(ep: Episode) -> Result<Self, String> {
+        Self::with_hopper_staging(ep, false)
+    }
+
+    /// A staged hopper holds prepared pieces at the specified poses during
+    /// preroll and until pickup. The usual release makes them dynamic again.
+    pub fn with_hopper_staging(ep: Episode, hold_hopper: bool) -> Result<Self, String> {
         let mut pw = PhysicsWorld::new();
         pw.gravity = Vec3::new(0.0, 0.0, -9.81);
         pw.integration_parameters.dt = ep.physics.timestep as f32;
@@ -269,7 +275,12 @@ impl World {
         let mut objects = vec![];
         for o in &ep.objects {
             let q = o.start_quat;
-            let rb = RigidBodyBuilder::dynamic()
+            let body = if hold_hopper && o.start_region == "hopper" {
+                RigidBodyBuilder::kinematic_position_based()
+            } else {
+                RigidBodyBuilder::dynamic()
+            };
+            let rb = body
                 .translation(Vec3::new(o.start_pos[0] as f32, o.start_pos[1] as f32, o.start_pos[2] as f32))
                 .rotation(Quat::from_xyzw(q[1] as f32, q[2] as f32, q[3] as f32, q[0] as f32).to_scaled_axis())
                 .angular_damping(ANGULAR_DAMPING)

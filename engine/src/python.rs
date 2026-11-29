@@ -27,9 +27,10 @@ struct Engine {
 #[pymethods]
 impl Engine {
     #[new]
-    fn new(episode_json: &str) -> PyResult<Self> {
+    #[pyo3(signature = (episode_json, *, hold_hopper_until_grasp=false))]
+    fn new(episode_json: &str, hold_hopper_until_grasp: bool) -> PyResult<Self> {
         let ep = Episode::from_json(episode_json).map_err(err)?;
-        Ok(Engine { world: World::new(ep).map_err(err)? })
+        Ok(Engine { world: World::with_hopper_staging(ep, hold_hopper_until_grasp).map_err(err)? })
     }
 
     fn step_to(&mut self, t: f64) -> PyResult<()> {

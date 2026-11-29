@@ -23,7 +23,16 @@ STARTS = (1.0, 6.5)
 ENDS = (5.25, 10.75)
 
 
-def render_layout(seed, count, template, limiter, *, payload_radius=None):
+def render_layout(
+    seed,
+    count,
+    template,
+    limiter,
+    *,
+    payload_radius=None,
+    payload_box=None,
+    ending_observer=None,
+):
     base = sample_episode(template, Manifest(), "train", seed)
     if not base.objects:
         raise Ineligible("missing palette")
@@ -64,6 +73,23 @@ def render_layout(seed, count, template, limiter, *, payload_radius=None):
     worlds = []
     for loads in LOADS:
         ep = episode(base, f"two-trip-{seed}-{loads[0]}{loads[1]}", stock)
+        if payload_box is not None:
+            objects = list(ep.objects)
+            for j in range(2):
+                x, y = payload_box if j == 0 else payload_box[::-1]
+                z = objects[count + j].size[1]
+                objects[count + j] = objects[count + j].model_copy(
+                    update={
+                        "shape": "box",
+                        "size": (x, y, z),
+                        "mass": 1200 * 8 * x * y * z,
+                        "start_pos": (
+                            *objects[count + j].start_pos[:2],
+                            base.scene.hopper.wall_thickness + z,
+                        ),
+                    }
+                )
+            ep = ep.model_copy(update={"objects": objects})
         actions = [up, *(move for used, move in zip(loads, moves) if used), down]
         worlds.append(
             RustBackend(
@@ -71,6 +97,7 @@ def render_layout(seed, count, template, limiter, *, payload_radius=None):
                     ep.model_copy(update={"actions": actions}).model_dump()
                 ),
                 limiter,
+                hold_hopper_until_grasp=payload_box is not None,
             )
         )
     driver = worlds[-1]
@@ -189,8 +216,10 @@ def render_layout(seed, count, template, limiter, *, payload_radius=None):
     if max(differences) > 1e-5:
         raise Ineligible("a different trip perturbed a settled box object")
     arrays = dict(queries=q, hopper=hopper, ring=ring)
-    if payload_radius is not None:
+    if payload_radius is not None or payload_box is not None:
         arrays["claw_trace"] = np.asarray(trace)
+    if ending_observer is not None:
+        arrays.update(ending_observer(worlds, settled, q))
     return arrays, dict(
         seed=seed,
         starting_count=count,

@@ -15,10 +15,14 @@ from .base import FrameState
 class RustBackend:
     name = "rust"
 
-    def __init__(self, episode: Episode, limiter):
+    def __init__(self, episode: Episode, limiter, *, hold_hopper_until_grasp=False):
+        if any(getattr(action, "pick_id", None) is not None for action in episode.actions):
+            if not getattr(jepamath_engine, "SUPPORTS_SCRIPTED_GRASPS", False):
+                raise RuntimeError("Rebuild jepamath_engine to render episodes with scripted grasps")
         self.ep = episode
         self.limiter = limiter
-        self.eng = jepamath_engine.Engine(episode.to_json())
+        options = {"hold_hopper_until_grasp": True} if hold_hopper_until_grasp else {}
+        self.eng = jepamath_engine.Engine(episode.to_json(), **options)
 
     @property
     def events(self) -> list[dict]:

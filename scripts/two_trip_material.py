@@ -1,4 +1,4 @@
-"""Cross both loads with cylinder radius on identical two-trip development layouts."""
+"""Cross both loads with cuboid area at fixed footprint diagonal on identical two-trip development layouts."""
 
 import argparse
 from collections import Counter
@@ -16,11 +16,13 @@ from two_trip_development import render_layout
 
 
 def render_family(seed, start, spec, limiter):
-    radius = np.random.default_rng([seed, 851]).uniform(0.026, 0.030)
-    scales = (1.0, np.sqrt(2.0), 1.6)
+    reach = np.random.default_rng([seed, 861]).uniform(0.044, 0.050)
+    # 2xy / (x²+y²) specifies area at fixed diagonal. The three footprints
+    # contain 1x, 2x or 2.56x the small object's area at identical height.
+    angles = np.arcsin(np.array([0.36, 0.72, 0.9216])) / 2
+    shapes = [(float(reach * np.cos(a)), float(reach * np.sin(a))) for a in angles]
     scenes = [
-        render_layout(seed, start, spec, limiter, payload_radius=radius * scale)
-        for scale in scales
+        render_layout(seed, start, spec, limiter, payload_box=shape) for shape in shapes
     ]
     reference = scenes[0][0]
     hopper = reference["hopper"]
@@ -41,9 +43,7 @@ def render_family(seed, start, spec, limiter):
             ),
         )
         if ((q[0] != reference["queries"][0]).any(-1) & ~hopper).any():
-            raise Ineligible(
-                "changing an ungrasped radius changed the masked empty movie"
-            )
+            raise Ineligible("changing ungrasped shapes changed the masked empty movie")
         if ((q[:, 48:51] != reference["queries"][:1, 48:51]).any(-1) & ~hopper).any():
             raise Ineligible("masked final frame discloses scale or outcome")
         four = q.reshape(2, 2, 56, 128, 128, 3)
@@ -58,12 +58,12 @@ def render_family(seed, start, spec, limiter):
         )
         queries.append(q)
     if max_trace > 1e-5:
-        raise Ineligible("claw path changed between radii")
+        raise Ineligible("claw path changed between shapes")
     # The raw measurements are CPU stimulus diagnostics, kept outside the RGB bank.
     return dict(queries=np.stack(queries), hopper=hopper, ring=reference["ring"]), dict(
         seed=seed,
         starting_count=start,
-        radii_m=[radius * s for s in scales],
+        half_extents_xy_m=shapes,
         half_height_m=0.022,
         count_by_history=scenes[0][1]["final_counts"],
         max_matched_path_distance_m=max_trace,
@@ -88,11 +88,13 @@ if __name__ == "__main__":
     )
     rows, excluded = [], Counter()
     for i in range(30 * a.per_cell):
-        seed = 85000000 + 10000 * a.cell + i
+        seed = 88000000 + 10000 * a.cell + i
         try:
             bank, row = render_family(seed, start, spec, limiter)
         except Ineligible as e:
             excluded[str(e)] += 1
+            if i < 4:
+                print(seed, str(e), flush=True)
             continue
         f = a.root / f"{seed}.npz"
         np.savez_compressed(f, **bank)

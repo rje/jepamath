@@ -10,9 +10,9 @@ from inventory_static.model import read, sha, load_nets
 
 
 @torch.inference_mode()
-def encode(path, target, heads):
+def encode(path, target, heads, frame_key="frames"):
     with np.load(path) as z:
-        frames = z["frames"].reshape(10, 128, 128, 3)
+        frames = z[frame_key].reshape(10, 128, 128, 3)
         x = tokens(np.repeat(frames[:, None], 4, axis=1), z, target)
         patches = np.flatnonzero(z["box"])
         weights = x.new_full((1, x.shape[1], 1), 1 / x.shape[1])

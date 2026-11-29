@@ -1,0 +1,8 @@
+{
+  "fit": "9915f596f0f7d43953713e6ef9b19817de99efe0a29737b471b5408f55b2dfba",
+  "fit_audit": "b1f85c929c3b4e3af91b0b48f9579af6bc40ddeae1b339baf24ce5279e406286",
+  "box-test": "e86d1380085ce421d77a7733e280b487fc0d8c08975f1d86ffbb79fd271e3752",
+  "box-test_audit": "512a90a132dad486b5cc2a9571b0386c1a8b2589ad2af835fbdc4fe144faaaec",
+  "cylinder-test": "31eb49a69551bc10d94b1e6cda67c89bb987a4f8fc9601d4de7ae5dfb0c15748",
+  "cylinder-test_audit": "d46920a244998b413f441b80e8ded8dc138148a0f64adb58bd34797ca22b921b"
+}

@@ -19,7 +19,7 @@ from inventory_static.render import (
 )
 
 
-def render_stocks(base, height, sets):
+def render_stocks(base, height, sets, shape="box"):
     tray = base.scene.box
     origin = np.asarray(tray.center)
 
@@ -31,9 +31,11 @@ def render_stocks(base, height, sets):
         objects = [
             o.model_copy(
                 update=dict(
-                    shape="box",
-                    size=(a, b, height / 2),
-                    mass=1200 * 4 * a * b * height,
+                    shape=shape,
+                    size=(a, b, height / 2) if shape == "box" else (a, height / 2),
+                    mass=1200
+                    * (4 * a * b if shape == "box" else np.pi * a * a)
+                    * height,
                     start_pos=(
                         *o.start_pos[:2],
                         tray.wall_thickness + height / 2 + 0.004,

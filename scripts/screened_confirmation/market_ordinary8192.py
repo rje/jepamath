@@ -8,7 +8,7 @@ from urllib.parse import quote
 from cloudrun import cli
 from cloudrun.config import load_job, load_project
 from cloudrun.creds import vast_key
-from cloudrun.vast import Vast, eligible
+from cloudrun.vast import Vast, eligible, episode_cost, rank
 
 r = Path("/mnt/data/jepamath/hidden-one")
 # A machine is eligible only if one of our cloud-supervised episodes on it has exited 0.
@@ -138,14 +138,22 @@ def compare(profile="ordinary8192"):
     print(json.dumps(best, indent=1), flush=True)
 
 
-def launch(mode, allow, act, profile="ordinary8192"):
+def launch(mode, allow, act, profile="ordinary8192", max_estimate=None):
     if not set(allow) <= set(known):
         raise ValueError("Unverified host requested.")
 
     class ProvenHost(Vast):
         def search(self, m, gpu):
             rows = offered(self, query(mode, gpu, allow, m.min_disk_gb))
-            return [o for o in rows if o.get("machine_id") in allow]
+            rows = [o for o in rows if o.get("machine_id") in allow]
+            if max_estimate is None:
+                return rows
+            down = json.loads((r / f"quote-{profile}.json").read_text())["incoming_gb"]
+            return [
+                o
+                for rate, _, o in rank(rows, m, down)
+                if episode_cost(rate, o, m, down) <= max_estimate
+            ]
 
     orig = cli.load_job
 
@@ -169,6 +177,7 @@ if __name__ == "__main__":
     p.add_argument("--mode", choices=("bid", "on-demand"))
     p.add_argument("--machines", type=int, nargs="+")
     p.add_argument("--launch", action="store_true")
+    p.add_argument("--max-estimate", type=float)
     p.add_argument(
         "--profile", choices=("ordinary8192", "patch-focus"), default="ordinary8192"
     )
@@ -176,7 +185,9 @@ if __name__ == "__main__":
     if a.mode:
         if not a.machines:
             raise SystemExit("Specify approved machines")
-        raise SystemExit(launch(a.mode, a.machines, a.launch, a.profile))
+        raise SystemExit(
+            launch(a.mode, a.machines, a.launch, a.profile, a.max_estimate)
+        )
     if a.launch:
         raise SystemExit("Select mode for launch")
     compare(a.profile)

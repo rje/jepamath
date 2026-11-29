@@ -1,0 +1,108 @@
+{
+  "parents": {
+    "plain0": "d0b8d6e45497f5d538e6fce216854813447b0fe0e832685a5c31a7aaee828d6d",
+    "plain1": "356018d633ea7900da226b4979f3656255d5a313e29aaa38ef07e574a2615f11"
+  },
+  "files": {
+    "hardware.npz": "375fea8d8cf4d509956b9b554b947487cd9ef19c3e9f83d78f307d44e9cefc28",
+    "archived-probe.npz": "cefdab7a237bce9db3a49c324acd14559e1ca395f9eec84779a48f6e4172a1c1",
+    "scenes.py": "d6a80b2bbc3bdf0d1849a757ac60037015833907d919e2e7ba6fbd00a3467adc",
+    "model.py": "d667ccc6d69432c99e55a897f8d8d197fc43611044c6de0346770940d365173b",
+    "controls.py": "c9b666ec6e7b2b1bb783a22884aec296dd0ef047ed2f93121ca230439c80c181"
+  },
+  "panels": {
+    "ordinary_claw": {
+      "rules": [
+        {
+          "name": "global_area",
+          "threshold": 166.375,
+          "larger_loaded": true
+        },
+        {
+          "name": "global_motion",
+          "threshold": 165.875,
+          "larger_loaded": true
+        },
+        {
+          "name": "carrier_area",
+          "threshold": 113.5,
+          "larger_loaded": true
+        },
+        {
+          "name": "carrier_motion",
+          "threshold": 137.0,
+          "larger_loaded": true
+        },
+        {
+          "name": "carrier_contrast",
+          "threshold": 19678.833333333332,
+          "larger_loaded": true
+        }
+      ],
+      "winner": "bank_area",
+      "digest": "b2405c12eed5c994aa28a2358cbf40f0de3b7aa7911add62955be55ce3d4f3ac"
+    },
+    "shifted_claw": {
+      "rules": [
+        {
+          "name": "global_area",
+          "threshold": 700.5,
+          "larger_loaded": true
+        },
+        {
+          "name": "global_motion",
+          "threshold": 484.75,
+          "larger_loaded": false
+        },
+        {
+          "name": "carrier_area",
+          "threshold": 681.0,
+          "larger_loaded": true
+        },
+        {
+          "name": "carrier_motion",
+          "threshold": 435.25,
+          "larger_loaded": false
+        },
+        {
+          "name": "carrier_contrast",
+          "threshold": 66952.54166666666,
+          "larger_loaded": false
+        }
+      ],
+      "winner": "global_motion",
+      "digest": "ef4361de0c3afeb10077ae7bca4029d2ce3a33d4639459c6f124fbe86316d7c0"
+    },
+    "shifted_shuttle": {
+      "rules": [
+        {
+          "name": "global_area",
+          "threshold": 905.0,
+          "larger_loaded": true
+        },
+        {
+          "name": "global_motion",
+          "threshold": 351.5,
+          "larger_loaded": true
+        },
+        {
+          "name": "carrier_area",
+          "threshold": 737.0,
+          "larger_loaded": true
+        },
+        {
+          "name": "carrier_motion",
+          "threshold": 382.875,
+          "larger_loaded": true
+        },
+        {
+          "name": "carrier_contrast",
+          "threshold": 77591.04166666666,
+          "larger_loaded": false
+        }
+      ],
+      "winner": "carrier_motion",
+      "digest": "705aa53bf166e9e07b6644c829c3f0cebe252df3dbb52795ef200e8cd1699992"
+    }
+  }
+}

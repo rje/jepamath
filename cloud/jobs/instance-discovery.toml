@@ -1,7 +1,7 @@
 [job]
 name = "instance-discovery"
 command = "tar xf $DATA/arrays/scenes.tar -C $DATA/arrays && PYTHONPATH=$PWD/src:$PWD/scripts OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python scripts/instance_discovery/detect.py $DATA/arrays $DATA/models $DATA/reference $DATA/adapted $RUN_DIR"
-setup = ["pip install -q pillow"]
+setup = ["pip install -q --only-binary=:all: pillow scipy==1.13.1", "PYTHONPATH=$PWD/src:$PWD/scripts python -c 'import instance_discovery.detect'"]
 progress_regex = 'study_step (\d+)'
 
 [[data]]

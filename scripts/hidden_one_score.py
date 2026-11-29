@@ -52,7 +52,8 @@ def score_scene(z, light, models, head, original=None):
     )
 
     def dist(x):
-        d = (x[:, None] - reps["bank"][None]).abs().mean((-1, -2))
+        error = (x[:, None] - reps["bank"][None]).abs()
+        d = error.mean((-1, -2)) if original is None else error.mean(-1).mean(-1)
         return d.reshape(3, 3, 4).mean(-1).cpu().tolist()
 
     out = {"visible": dist(reps["visible"])}

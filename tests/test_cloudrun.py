@@ -1,4 +1,3 @@
-import dataclasses
 """cloudrun: every rule that decides whether money is spent, without renting or touching B2."""
 
 from __future__ import annotations
@@ -121,7 +120,7 @@ def test_bid_is_floor_times_multiplier():
 
 
 def test_explicit_bid_cannot_fall_back_to_on_demand():
-    machine = dataclasses.replace(M, allow_on_demand_fallback=False)
+    machine = dc.replace(M, allow_on_demand_fallback=False)
     bid_listing = offer(min_bid=0.13333333, dph_total=0.14222222)
     assert planned_rate(bid_listing, machine) == (0.1667, False)
     assert planned_rate(offer(min_bid=None, dph_total=0.14222222), machine) is None

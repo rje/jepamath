@@ -1,0 +1,5 @@
+# Priority for the first 52-million screened confirmation
+
+Freeze the panel allocation before either two-parent final 100,000-update conclusion. The 8,192-ordinary-layout heads have first priority if both pass the previously fixed ordinary absolute requirements in both lights. The correctly located patch-weight heads may use the reserved 52-million panel only after the final 8,192-layout comparison has failed that two-parent requirement and both located heads have passed it. Pending, incomplete or inconsistent evidence leaves the panel reserved. The branch decision uses only the revealed site, early site, incoming and return lower confidence bounds. Training-size contrasts, patch-location contrasts, ordinary retention and trajectory outcomes are reported separately.
+
+Both selected heads receive the same unmodified 256-layout screened single-transfer test, control histories, settled candidate banks, score, thresholds and whole-layout bootstrap. The model sees the approach to the screen. Passing this test supports this bounded inference from a visible approach and an opaque ending. [Frozen screened transfer protocol](2026-11-28-screened-transfer.md)

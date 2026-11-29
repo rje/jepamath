@@ -42,6 +42,7 @@ case "$action" in
     "$p" -m cloudrun status sequence-learning-eval > "$r/eval-status.log"
     "$p" -m cloudrun pull sequence-learning-eval "$r/results" > "$r/eval-pull.log"
     "$p" scripts/sequence_learning/evaluate.py audit "$r/heldout" "$r/weights" "$r/../site-choice-s0/payload" "$r/results" > "$r/eval-audit.log"
+    "$p" scripts/sequence_learning/comparator.py audit "$r/heldout" "$r/weights" "$r/../two-trip-score/weights-history" "$r/../site-choice-s0/payload" "$r/results" >> "$r/eval-audit.log"
     ;;
   *) exit 2;;
 esac

@@ -73,6 +73,13 @@ def bind():
                     raise ValueError("Nonfinite fitted weights")
             link(p, f"{parent}-{arm}.pt")
             spec["fit"][parent][arm] = sha(p)
+    archive = root / "baseline-source.tar.gz"
+    if (
+        sha(archive)
+        != read(Path(__file__).with_name("baseline-identity.json"))["source"]
+    ):
+        raise ValueError("Wrong historical comparison source")
+    link(archive, archive.name)
     atomic_json(out / "models.json", spec)
     atomic_json(
         Path(__file__).with_name("models-identity.json"),

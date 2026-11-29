@@ -1,6 +1,6 @@
 [job]
 name = "sequence-learning-eval"
-command = "tar xf $DATA/diagnostic/test.tar -C $DATA/diagnostic && PYTHONPATH=$PWD/src:$PWD/scripts OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python scripts/sequence_learning/evaluate.py score $DATA/diagnostic $DATA/models $DATA/reference $RUN_DIR"
+command = "tar xf $DATA/diagnostic/test.tar -C $DATA/diagnostic && PYTHONPATH=$PWD/src:$PWD/scripts OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python scripts/sequence_learning/evaluate.py score $DATA/diagnostic $DATA/models $DATA/reference $RUN_DIR && OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python scripts/sequence_learning/comparator.py score $DATA/diagnostic $DATA/models $DATA/historical $DATA/reference $RUN_DIR"
 setup = ["pip install -q webdataset scikit-learn pyarrow pydantic pyyaml"]
 progress_regex = 'scenes_done (\d+)'
 
@@ -19,6 +19,10 @@ local = "reference/plain1"
 [[data]]
 remote = "data/sequence-learning-models-v1"
 local = "models"
+
+[[data]]
+remote = "data/two-trip-90m-models-history-v1"
+local = "historical"
 
 [machine]
 gpus = ["RTX 3090","RTX 4090"]

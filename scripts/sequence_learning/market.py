@@ -24,7 +24,13 @@ if a.mode:
 if a.launch:
     p.error("Choose quoted mode")
 sources = (
-    [r / "heldout", r / "weights", refs / "plain0", refs / "plain1"]
+    [
+        r / "heldout",
+        r / "weights",
+        r.parent / "two-trip-score/weights-history",
+        refs / "plain0",
+        refs / "plain1",
+    ]
     if a.job.endswith("eval")
     else [r / "payload", refs / f"plain{a.job[-1]}"]
 )

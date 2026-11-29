@@ -142,22 +142,31 @@ def sha(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def main(data, refs, out, mixed=None):
+def main(data, refs, out, mixed=None, ordinary_scale=None):
     meta = json.loads((data / "manifest.json").read_text())
     rows = meta["rows"]
     if len(rows) != 256 or len({v["seed"] for v in rows}) != 256:
         raise ValueError("invalid duplicate or missing layouts")
     stamp = sha(data / "manifest.json")
-    weights = data if mixed is None else mixed
+    binding = mixed if mixed is not None else ordinary_scale
+    weights = data if binding is None else binding
     specs = (
-        meta if mixed is None else json.loads((weights / "weights.json").read_text())
+        meta if binding is None else json.loads((weights / "weights.json").read_text())
     )
-    if mixed is not None:
+    if binding is not None:
         if (
             specs["ordinary_passes"] != {"plain0": True, "plain1": True}
             or specs["reserved_manifest"] != stamp
         ):
-            raise ValueError("mixed-model qualification or scene provenance")
+            raise ValueError(
+                "ordinary visible gate or reserved scene provenance mismatch"
+            )
+        if ordinary_scale is not None and (
+            specs["architecture"] != "ContextResidual"
+            or specs["training_layouts"] != 8192
+            or specs["step"] != 100000
+        ):
+            raise ValueError("wrong ordinary scaling model")
         stamp = hashlib.sha256(
             (stamp + sha(weights / "weights.json")).encode()
         ).hexdigest()
@@ -247,6 +256,12 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     for k in ("data", "reference", "out"):
         p.add_argument(k, type=Path)
-    p.add_argument("--mixed", type=Path, help="Qualified mixed adapter directory")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--mixed", type=Path, help="Qualified mixed adapter directory")
+    group.add_argument(
+        "--ordinary-scale",
+        type=Path,
+        help="Qualified 8192-layout ContextResidual directory",
+    )
     a = p.parse_args()
-    main(a.data, a.reference, a.out, a.mixed)
+    main(a.data, a.reference, a.out, a.mixed, a.ordinary_scale)

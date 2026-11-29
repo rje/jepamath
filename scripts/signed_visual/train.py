@@ -22,9 +22,9 @@ from signed_visual.forecast import (
 MILESTONES = (5000, 30000, 100000)
 
 
-def draws():
+def draws(population=1024):
     rows = torch.randint(
-        1024, (100000, 8), generator=torch.Generator().manual_seed(971013)
+        population, (100000, 8), generator=torch.Generator().manual_seed(971013)
     )
     flips = torch.randint(
         2, (100000, 8, 2), generator=torch.Generator().manual_seed(971019)
@@ -78,26 +78,29 @@ def loss_fn(model, table, indices, flip=None):
     return grouped_loss(pred.reshape(b * 2, 2, p, dim), target.flatten(0, 1), mask)
 
 
-def run(data, refs, out, parent):
+def run(data, refs, out, parent, *, expanded=False):
     manifest = data / "manifest.json"
     m = read(manifest)
-    pin = read(Path(__file__).with_name("fit-identity.json"))
+    directory = Path(__file__).resolve().parent
+    population = 4096 if expanded else 1024
+    families = [97] * 1024 + ([111] * 3072 if expanded else [])
+    study = (
+        "2026-11-29-signed-layout-scale.md"
+        if expanded
+        else "2026-11-29-signed-visual-learning.md"
+    )
+    registration = directory.parent / "signed_scale" if expanded else directory
+    pin = read(registration / "fit-identity.json")
     if (
         sha(manifest) != pin["manifest"]
-        or len(m["fit"]) != 1024
-        or len({r["seed"] for r in m["fit"]}) != 1024
-        or any(r["seed"] // 1000000 != 97 for r in m["fit"])
+        or len(m["fit"]) != population
+        or len({r["seed"] for r in m["fit"]}) != population
+        or [r["seed"] // 1000000 for r in m["fit"]] != families
     ):
         raise ValueError("Unregistered fit set")
-    if (
-        sha(
-            Path(__file__).resolve().parents[2]
-            / "docs/2026-11-29-signed-visual-learning.md"
-        )
-        != m["protocol"]
-    ):
+    if sha(Path(__file__).resolve().parents[2] / "docs" / study) != m["protocol"]:
         raise ValueError("Wrong protocol")
-    rows, flips = draws()
+    rows, flips = draws(population)
     if [hashlib.sha256(t.numpy().tobytes()).hexdigest() for t in (rows, flips)] != m[
         "draws"
     ]:

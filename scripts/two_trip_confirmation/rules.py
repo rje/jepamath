@@ -8,13 +8,13 @@ from two_trip_confirmation.scoring import WINDOWS
 CLASSES = ("first_loaded", "first_empty", "second_loaded", "second_empty")
 
 
-def verify_rows(rows):
+def verify_rows(rows, first=90000000):
     if len(rows) != 256 or len(set(r["seed"] for r in rows)) != 256:
         raise ValueError("Expected 256 held-out layouts")
     for i, r in enumerate(rows):
         c = i // 64
         s = r["seed"]
-        if not 90000000 + c * 10000 <= s < 90000000 + c * 10000 + 640:
+        if not first + c * 10000 <= s < first + c * 10000 + 640:
             raise ValueError("Incorrect 90M namespace or cell order")
         if (r["cell"], r["starting_count"], r["hopper_side"], r["file"]) != (
             c,

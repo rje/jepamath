@@ -31,6 +31,7 @@ def render_layout(
     *,
     payload_radius=None,
     payload_box=None,
+    thin_axis=None,
     ending_observer=None,
 ):
     base = sample_episode(template, Manifest(), "train", seed)
@@ -78,9 +79,19 @@ def render_layout(
             for j in range(2):
                 x, y = payload_box if j == 0 else payload_box[::-1]
                 z = objects[count + j].size[1]
+                quat = objects[count + j].start_quat
+                if thin_axis is not None:
+                    x, y = payload_box
+                    z = 0.007
+                    eye = np.array(base.scene.camera.pos[:2]) - np.array(
+                        base.scene.box.center
+                    )
+                    yaw = np.arctan2(eye[1], eye[0]) + thin_axis * np.pi / 2
+                    quat = (np.cos(yaw / 2), 0.0, 0.0, np.sin(yaw / 2))
                 objects[count + j] = objects[count + j].model_copy(
                     update={
                         "shape": "box",
+                        "start_quat": quat,
                         "size": (x, y, z),
                         "mass": 1200 * 8 * x * y * z,
                         "start_pos": (

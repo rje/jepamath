@@ -15,14 +15,22 @@ from jepagen.sampler import Template, load_yaml
 from two_trip_development import render_layout
 
 
-def render_family(seed, start, spec, limiter):
+def render_family(seed, start, spec, limiter, thin_axis=None):
     reach = np.random.default_rng([seed, 861]).uniform(0.044, 0.050)
     # 2xy / (x²+y²) specifies area at fixed diagonal. The three footprints
     # contain 1x, 2x or 2.56x the small object's area at identical height.
-    angles = np.arcsin(np.array([0.36, 0.72, 0.9216])) / 2
+    angles = (
+        np.arcsin(
+            np.array([0.36, 0.72, 0.9216] if thin_axis is None else [0.22, 0.44, 0.96])
+        )
+        / 2
+    )
     shapes = [(float(reach * np.cos(a)), float(reach * np.sin(a))) for a in angles]
     scenes = [
-        render_layout(seed, start, spec, limiter, payload_box=shape) for shape in shapes
+        render_layout(
+            seed, start, spec, limiter, payload_box=shape, thin_axis=thin_axis
+        )
+        for shape in shapes
     ]
     reference = scenes[0][0]
     hopper = reference["hopper"]
@@ -64,7 +72,8 @@ def render_family(seed, start, spec, limiter):
         seed=seed,
         starting_count=start,
         half_extents_xy_m=shapes,
-        half_height_m=0.022,
+        half_height_m=0.022 if thin_axis is None else 0.007,
+        thin_axis=thin_axis,
         count_by_history=scenes[0][1]["final_counts"],
         max_matched_path_distance_m=max_trace,
         foreground_areas=np.asarray(areas).tolist(),
@@ -78,6 +87,7 @@ if __name__ == "__main__":
     p.add_argument("root", type=Path)
     p.add_argument("--per-cell", type=int, default=4)
     p.add_argument("--cell", type=int, choices=range(4), required=True)
+    p.add_argument("--thin", action="store_true")
     a = p.parse_args()
     a.root.mkdir(parents=True, exist_ok=True)
     limiter = RenderLimiter(str(a.root.parent / ".limiter"), 60)
@@ -88,9 +98,11 @@ if __name__ == "__main__":
     )
     rows, excluded = [], Counter()
     for i in range(30 * a.per_cell):
-        seed = 88000000 + 10000 * a.cell + i
+        seed = (89000000 if a.thin else 88000000) + 10000 * a.cell + i
         try:
-            bank, row = render_family(seed, start, spec, limiter)
+            bank, row = render_family(
+                seed, start, spec, limiter, len(rows) % 2 if a.thin else None
+            )
         except Ineligible as e:
             excluded[str(e)] += 1
             if i < 4:

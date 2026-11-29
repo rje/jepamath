@@ -12,7 +12,7 @@ from jepatrain.placement_eval import intervals
 from site_choice_score import wins
 
 
-def summarize(root, calibration):
+def summarize(root, calibration, family=88):
     threshold = json.loads(calibration.read_text())["threshold_pixels"]
     rows, failures = [], Counter()
     for cell in range(4):
@@ -25,7 +25,7 @@ def summarize(root, calibration):
             f = folder / f"{row['seed']}.npz"
             if (
                 row["cell"] != cell
-                or row["seed"] // 1_000_000 != 88
+                or row["seed"] // 1_000_000 != family
                 or hashlib.sha256(f.read_bytes()).hexdigest() != row["sha256"]
             ):
                 raise ValueError("Material panel provenance")
@@ -35,7 +35,10 @@ def summarize(root, calibration):
     diagonals = 2 * np.linalg.norm(dims, axis=-1)
     if (
         not np.allclose(
-            footprints / footprints[:, :1], [1.0, 2.0, 2.56], rtol=1e-12, atol=0
+            footprints / footprints[:, :1],
+            [1.0, 2.0, 2.56 if family == 88 else 0.96 / 0.22],
+            rtol=1e-12,
+            atol=0,
         )
         or np.ptp(diagonals, axis=1).max() > 1e-12
     ):
@@ -104,5 +107,10 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("root", type=Path)
     p.add_argument("calibration", type=Path)
+    p.add_argument("--family", type=int, choices=(88, 89), default=88)
     a = p.parse_args()
-    print(json.dumps(summarize(a.root, a.calibration), indent=2, allow_nan=False))
+    print(
+        json.dumps(
+            summarize(a.root, a.calibration, a.family), indent=2, allow_nan=False
+        )
+    )

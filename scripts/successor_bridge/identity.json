@@ -1,0 +1,70 @@
+{
+  "layouts": 832,
+  "input_digest": "146b441b214eccbbaf1cda2e84e9e11a05bf0dffded256de86a847188ee72a51",
+  "panels": {
+    "fit": {
+      "layouts": 256,
+      "queries": 1024,
+      "correct_left_by_trial": [
+        128,
+        128,
+        128,
+        128
+      ]
+    },
+    "demo": {
+      "layouts": 64,
+      "queries": 256,
+      "correct_left_by_trial": [
+        32,
+        32,
+        32,
+        32
+      ]
+    },
+    "tray_near": {
+      "layouts": 128,
+      "queries": 512,
+      "correct_left_by_trial": [
+        64,
+        64,
+        64,
+        64
+      ]
+    },
+    "tray_far": {
+      "layouts": 128,
+      "queries": 512,
+      "correct_left_by_trial": [
+        64,
+        64,
+        64,
+        64
+      ]
+    },
+    "depot_near": {
+      "layouts": 128,
+      "queries": 512,
+      "correct_left_by_trial": [
+        64,
+        64,
+        64,
+        64
+      ]
+    },
+    "depot_far": {
+      "layouts": 128,
+      "queries": 512,
+      "correct_left_by_trial": [
+        64,
+        64,
+        64,
+        64
+      ]
+    }
+  },
+  "weights": {
+    "plain0": "d0b8d6e45497f5d538e6fce216854813447b0fe0e832685a5c31a7aaee828d6d",
+    "plain1": "356018d633ea7900da226b4979f3656255d5a313e29aaa38ef07e574a2615f11"
+  }
+}

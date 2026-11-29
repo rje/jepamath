@@ -16,7 +16,7 @@ def views(q):
     if q.shape != (4, 56, 128, 128, 3) or q.dtype != np.uint8:
         raise ValueError("Expected 4 matched physical histories and 56 RGB frames")
     full = q[:, INDICES]
-    still = np.broadcast_to(q[:, 50:51], full.shape)
+    still = np.repeat(q[:, 50:51], len(INDICES), axis=1)
     yield "pre", q[:, np.arange(20) % 4]
     yield "late", full
     yield "still", still

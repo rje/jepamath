@@ -16,14 +16,13 @@ def verify_rows(rows):
         s = r["seed"]
         if not 90000000 + c * 10000 <= s < 90000000 + c * 10000 + 640:
             raise ValueError("Incorrect 90M namespace or cell order")
-        if "cell" in r and r["cell"] != c:
-            raise ValueError("Wrong cell")
-        if (
-            r.get("starting_count", r.get("start", 1 + c // 2)) != 1 + c // 2
-            or r.get("side", r.get("hopper", ("left", "right")[c % 2]))
-            != ("left", "right")[c % 2]
-        ):
-            raise ValueError("Incorrect physical cell")
+        if (r["cell"], r["starting_count"], r["hopper_side"], r["file"]) != (
+            c,
+            1 + c // 2,
+            ("left", "right")[c % 2],
+            f"scenes/cell-{c}/{s}.npz",
+        ) or len(r["sha256"]) != 64:
+            raise ValueError("Incorrect physical cell or archive member identity")
     return [r["seed"] for r in rows]
 
 

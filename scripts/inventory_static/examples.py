@@ -8,7 +8,7 @@ from inventory_static.layout import indices
 from inventory_static.qualify import rows
 
 
-def render(root, out):
+def render(root, out, method="native"):
     items = rows(root / "test")
     ctrl = np.load(root / "test-controls.npz")
     w = ctrl["weights"]
@@ -22,7 +22,7 @@ def render(root, out):
         d.text((j * width + 8, 3), label, font=font, fill="black")
     summary = []
     for s in (0, 1):
-        scores = np.load(root / "results" / f"plain{s}.npz")["native"]
+        scores = np.load(root / "results" / f"plain{s}.npz")[method]
         for c in (0, 1):
             margin = scores[:, 3, c]
             hits = margin * (1 - 2 * c)
@@ -75,5 +75,8 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("root", type=Path)
     p.add_argument("out", type=Path)
+    p.add_argument("--method", choices=("native", "true"), default="native")
     a = p.parse_args()
-    (a.root / "examples.json").write_text(json.dumps(render(a.root, a.out), indent=2))
+    (a.root / "examples.json").write_text(
+        json.dumps(render(a.root, a.out, a.method), indent=2)
+    )

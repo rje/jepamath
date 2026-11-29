@@ -45,8 +45,8 @@ def pairing(x, w, layouts, stocks, end, head):
     return head(endpoints, w[layouts])
 
 
-def run(fit, test, models, refs, out):
-    lock = read(Path(__file__).with_name("lock.json"))
+def run(fit, test, models, refs, out, *, lock_path=None, arms=("movement", "resizing")):
+    lock = read(lock_path or Path(__file__).with_name("lock.json"))
     out.mkdir(exist_ok=True, parents=True)
     for r, k in ((fit, "fit"), (test, "test")):
         assert sha(r / "manifest.json") == lock[k]
@@ -60,7 +60,7 @@ def run(fit, test, models, refs, out):
         expected = torch.zeros(32, device="cuda", dtype=torch.bool)
         heads = {"original": old["true"]}
         curves = {}
-        for arm, name in enumerate(("movement", "resizing"), 1):
+        for arm, name in enumerate(arms, 1):
             model = copy.deepcopy(old["true"]).train()
             opt = torch.optim.AdamW(
                 model.parameters(), lr=0.00005, weight_decay=0.01, fused=True

@@ -7,7 +7,7 @@ from site_choice_score import wins
 from inventory_static.qualify import RULES
 
 
-def analyze(root):
+def analyze(root, baseline="movement", treatment="resizing"):
     c = np.load(root / "test-controls.npz")
     w = c["weights"]
     ids = c["seeds"]
@@ -39,7 +39,7 @@ def analyze(root):
         assert np.array_equal(a["seeds"], ids)
         measures = {}
         byarm = {}
-        for method in ("original", "movement", "resizing", "native"):
+        for method in ("original", baseline, treatment, "native"):
             m = a[method].reshape(256, 4, 2, 64)
             assert np.isfinite(m).all()
             h = wins(m * np.array([1, -1])[None, None, :, None])
@@ -57,14 +57,14 @@ def analyze(root):
                 area_agreement=describe(agreement),
             )
         diffs = {
-            k: describe(measures["resizing"][:, 3] - measures[k][:, 3])
-            for k in ("movement", "original")
+            k: describe(measures[treatment][:, 3] - measures[k][:, 3])
+            for k in (baseline, "original")
         }
         delta = diffs["original"]["balanced"]
-        hard = byarm["resizing"]["cells"]["D"]
-        adv = describe(measures["resizing"][:, 3] - perim)
+        hard = byarm[treatment]["cells"]["D"]
+        adv = describe(measures[treatment][:, 3] - perim)
         gates = {
-            "beats_movement": diffs["movement"]["balanced"][1] > 0,
+            "beats_" + baseline: diffs[baseline]["balanced"][1] > 0,
             "improves_original": delta[0] >= 0.03 and delta[1] > 0,
             "classwise": min(hard[k][1] for k in ("three", "four")) > 0.75,
             "beats_shortcut": adv["balanced"][1] > 0,

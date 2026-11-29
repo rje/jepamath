@@ -53,7 +53,7 @@ def inputs(reps, original, mode):
 
 
 @torch.no_grad()
-def extract(z, row, light, models, original, fit):
+def extract(z, row, light, models, original, fit, both_phases=False):
     prefix = light + "_" if light else ""
     data = {k: z[prefix + k] for k in ("queries", "box", "ring", "hopper")}
     if fit and row["family"] == "crossed":
@@ -63,7 +63,8 @@ def extract(z, row, light, models, original, fit):
         if fit
         else z[prefix + "alternatives"]
     )
-    order = iter(("visible", "movie", "still", "pre"))
+    names = ("visible", "movie", "still", "pre")
+    order = iter(names + ("late_movie", "late_still") if both_phases else names)
     reps = {}
 
     def collect(x, bank):
@@ -72,6 +73,10 @@ def extract(z, row, light, models, original, fit):
         return []
 
     window = ordinary_windows if row["family"] == "ordinary" else exact_windows
+    if both_phases:
+        from phase_coverage import both_windows
+
+        window = both_windows
     scene(data, "", *models, False, windows=window, compare_candidates=collect)
     # Parent embeddings use their original highest precision, adapter features the original high setting.
     old = torch.get_float32_matmul_precision()
@@ -85,10 +90,25 @@ def extract(z, row, light, models, original, fit):
             },
             "visible": reps["visible"].cpu(),
         }
+        if both_phases:
+            late_reps = {
+                **reps,
+                "movie": reps["late_movie"],
+                "still": reps["late_still"],
+            }
+            late_inputs = {
+                mode: inputs(late_reps, original, mode)
+                for mode in (("movie",) if fit else ("movie", "still"))
+            }
+            if not fit:
+                late_inputs["pre"] = result["inputs"]["pre"]
+            result["late"] = {"inputs": late_inputs, "visible": result["visible"]}
     finally:
         torch.set_float32_matmul_precision(old)
     if not fit:
         result["bank"] = reps["bank"].cpu()
+        if both_phases:
+            result["late"]["bank"] = result["bank"]
     return result
 
 
@@ -150,12 +170,14 @@ def validate(m):
                                 raise ValueError("swap imbalance")
 
 
-def prepare(data, m, models, original):
+def prepare(data, m, models, original, phase=False):
     train = {}
-    test = {f: {l: [] for l in ("lit", "unshadowed")} for f in FAMILIES}
+    test_keys = ("early", "late") if phase else FAMILIES
+    test = {f: {l: [] for l in ("lit", "unshadowed")} for f in test_keys}
     processed = 0
     for family in FAMILIES:
         pending = []
+        late_rows = []
         for row in m["rows"]:
             if row["family"] != family:
                 continue
@@ -164,7 +186,12 @@ def prepare(data, m, models, original):
                 raise ValueError("scene hash")
             with np.load(p) as z:
                 if row["split"] == "fit":
-                    d = extract(z, row, row["light"], models, original, True)
+                    both_phases = phase and family == "ordinary"
+                    d = extract(
+                        z, row, row["light"], models, original, True, both_phases
+                    )
+                    if both_phases:
+                        late_rows.append(d.pop("late")["inputs"]["movie"])
                     x, g = d["inputs"]["movie"]
                     count = 2 if family == "crossed" else 1
                     width = len(x) // count
@@ -177,14 +204,19 @@ def prepare(data, m, models, original):
                         )
                 else:
                     for light in ("lit", "unshadowed"):
-                        test[family][light].append(
-                            extract(z, row, light, models, original, False)
-                        )
+                        sample = extract(z, row, light, models, original, False, phase)
+                        if phase:
+                            test["late"][light].append(sample.pop("late"))
+                        test["early" if phase else family][light].append(sample)
             processed += 1
             if processed % 32 == 0:
                 print("features", processed, flush=True)
         train[family] = stack_fit(pending, "cuda")
-        del pending
+        if late_rows:
+            from phase_coverage import combine_phases
+
+            combine_phases(train[family], late_rows)
+        del pending, late_rows
     return train, test
 
 
@@ -216,10 +248,18 @@ def evaluate(head, test):
     return results
 
 
-def fit(data, refs, out, arm, focus=None):
-    manifest = (data if focus is None else focus) / "manifest.json"
+def fit(data, refs, out, arm, focus=None, phase=None):
+    binding = phase or focus or data
+    manifest = binding / "manifest.json"
     m = json.loads(manifest.read_text())
-    validate(m)
+    if phase is not None:
+        from phase_coverage import check_inputs, phase_offsets, start_state
+        from patch_focus import attach_weights
+
+        check_inputs(data, phase, m)
+        located = start_state(phase, m, arm)
+    else:
+        validate(m)
     if focus is not None:
         from patch_focus import archived, attach_weights, validate_fit
 
@@ -244,18 +284,21 @@ def fit(data, refs, out, arm, focus=None):
     dim = json.loads((root / "args.json").read_text())["dim"]
     original = ContextResidual(dim).cuda().eval()
     original.load_state_dict(state["head"])
-    train, test = prepare(data, m, models, original)
+    train, test = prepare(data, m, models, original, phase is not None)
     del models, enc, tgt, pred
     torch.cuda.empty_cache()
     torch.set_float32_matmul_precision("high")
     if focus is not None:
         attach_weights(focus, m, train)
         archived(focus, m, out, arm, dim, original, test, stamp)
+    if phase is not None:
+        attach_weights(phase, m, train)
+        offsets = phase_offsets(STEPS, len(train["ordinary"]["target"]), "cuda")
     schedule = {}
     for fam in FAMILIES:
         gen = torch.Generator().manual_seed(741911 + FAMILIES.index(fam))
         schedule[fam] = torch.randint(
-            len(train[fam]["x"]), (STEPS, 16), generator=gen
+            len(train[fam]["target"]), (STEPS, 16), generator=gen
         ).cuda()
     # Each four-update block has 32 ordinary, 16 exact and 16 crossed group draws.
     blocks = np.tile([0, 0, 1, 2], (STEPS // 4, 1))
@@ -263,10 +306,16 @@ def fit(data, refs, out, arm, focus=None):
         blocks, np.random.default_rng(741911).random(blocks.shape).argsort(1), axis=1
     ).ravel()
     treatments = ("shuffled", "intact") if focus is None else ("permuted", "located")
+    if phase is not None:
+        treatments = ("early", "varied")
     for index, treatment in enumerate(treatments):
-        weight_key = "mask" if focus is None else treatment
+        weight_key = (
+            "located" if phase is not None else ("mask" if focus is None else treatment)
+        )
         torch.manual_seed(830451)
         head = MotionForecast(dim, original).cuda()
+        if phase is not None:
+            head.load_state_dict(located)
         opt = torch.optim.AdamW(head.parameters(), lr=0.0003, weight_decay=0.01)
         resume = out / f"resume-{treatment}.pt"
         start = 0
@@ -294,8 +343,13 @@ def fit(data, refs, out, arm, focus=None):
                     + 0.00027 * (1 + math.cos(math.pi * (k - 1) / (STEPS - 1))) / 2
                 )
             opt.zero_grad(set_to_none=True)
+            feature_ix = (
+                ix + offsets[k - 1]
+                if treatment == "varied" and fam == "ordinary"
+                else ix
+            )
             value = grouped_loss(
-                head(v["x"][ix], v["g"][ix]), target, v[weight_key][ix]
+                head(v["x"][feature_ix], v["g"][feature_ix]), target, v[weight_key][ix]
             )
             value.backward()
             torch.nn.utils.clip_grad_norm_(head.parameters(), 1.0)
@@ -336,10 +390,14 @@ if __name__ == "__main__":
     for k in ("data", "refs", "out"):
         p.add_argument(k, type=Path)
     p.add_argument("arm", choices=("plain0", "plain1"))
-    p.add_argument(
+    group = p.add_mutually_exclusive_group()
+    group.add_argument(
         "--patch-focus",
         type=Path,
         help="Fresh panels, fit-only weights, and archived uniform heads",
     )
+    group.add_argument(
+        "--phase-coverage", type=Path, help="Open transfer phase coverage study"
+    )
     a = p.parse_args()
-    fit(a.data, a.refs, a.out, a.arm, a.patch_focus)
+    fit(a.data, a.refs, a.out, a.arm, a.patch_focus, a.phase_coverage)

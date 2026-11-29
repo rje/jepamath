@@ -46,7 +46,7 @@ def offered(vast, q):
 
 
 def compare(seed):
-    m = load_job(f"cloud/jobs/patch-focus-s{seed}.toml").machine
+    m = load_job(f"cloud/jobs/{r.name}-s{seed}.toml").machine
     incoming = (
         sum(
             p.stat().st_size
@@ -157,9 +157,9 @@ def launch(seed, mode, allow, act):
     cli.Vast = ProvenHost
     cli.load_job = adjusted
     return cli.main(
-        ["launch", f"patch-focus-s{seed}", "--yes"]
+        ["launch", f"{r.name}-s{seed}", "--yes"]
         if act
-        else ["plan", f"patch-focus-s{seed}"]
+        else ["plan", f"{r.name}-s{seed}"]
     )
 
 
@@ -169,7 +169,11 @@ if __name__ == "__main__":
     p.add_argument("--mode", choices=("bid", "on-demand"))
     p.add_argument("--machines", type=int, nargs="+")
     p.add_argument("--launch", action="store_true")
+    p.add_argument(
+        "--study", choices=("patch-focus", "phase-coverage"), default="patch-focus"
+    )
     a = p.parse_args()
+    r = r.parent / a.study
     if a.mode:
         if not a.machines:
             raise SystemExit("Specify approved machines")

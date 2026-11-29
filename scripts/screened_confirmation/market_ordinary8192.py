@@ -47,7 +47,16 @@ def offered(vast, q):
 
 def compare(profile="ordinary8192"):
     m = load_job(f"cloud/jobs/hidden-one-{profile}.toml").machine
-    if profile.startswith("postlanding-"):
+    if profile.startswith("history-"):
+        stage = profile.split("-")[-1]
+        folder = r.parent / ("history-82m" if stage == "payload" else "history-83m")
+        sources = [
+            folder / ("reserved" if stage == "payload" else stage),
+            r / "weights",
+        ]
+        if stage == "opaque":
+            sources.append(r / "release")
+    elif profile.startswith("postlanding-"):
         stage = profile.split("-")[-1]
         sources = [r / stage, r / "weights"]
         if stage == "opaque":
@@ -192,6 +201,9 @@ if __name__ == "__main__":
             "routing",
             "postlanding-open",
             "postlanding-opaque",
+            "history-payload",
+            "history-open",
+            "history-opaque",
         ),
         default="ordinary8192",
     )
@@ -200,6 +212,8 @@ if __name__ == "__main__":
         r = Path("/mnt/data/jepamath/screen-phase")
     if a.profile == "routing":
         r = Path("/mnt/data/jepamath/screen-routing")
+    if a.profile.startswith("history-"):
+        r = Path("/mnt/data/jepamath/history-confirm")
     if a.profile.startswith("postlanding-"):
         r = Path("/mnt/data/jepamath/postlanding-80m")
     if a.mode:

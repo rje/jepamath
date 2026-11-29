@@ -27,9 +27,10 @@ def split(root):
         rows = json.loads((fit / f"cell-{c}/manifest.json").read_text())["rows"]
         training_ids.update(row["seed"] for row in rows)
     if len(training_ids) != 1024 or any(row["seed"] in training_ids for row in layouts):
-        raise ValueError("Expected 1,024 unique 73M training layouts disjoint from 80M")
+        raise ValueError("Expected 1,024 unique 73M training layouts disjoint from 83M")
     for stage, prefix in (("open", "open_"), ("opaque", "hidden_")):
         folder = root / stage
+        folder.mkdir(exist_ok=True)
         tmp = folder / "scenes.tar.tmp"
         result = []
         with tarfile.open(tmp, "w") as tar:

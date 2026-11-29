@@ -90,6 +90,7 @@ def load(arm, spec, w, refs):
             d["stamp"] != record["stamp"]
             or d["step"] != 100000
             or d["arm"] != treatment
+            or d["parent"] != arm
         ):
             raise ValueError("Incorrect 81M residual identity")
         model = HistoryCorrection(dim)

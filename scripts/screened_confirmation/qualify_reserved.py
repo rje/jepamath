@@ -11,6 +11,7 @@ from jepagen.sampler import load_yaml, Template
 import sys
 
 r = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent
+first_seed = int(sys.argv[2]) if len(sys.argv) > 2 else 52000000
 dest = r / "reserved"
 dest.mkdir(exist_ok=True)
 
@@ -87,6 +88,20 @@ for study in (
     if p.exists():
         known.update(x["seed"] for x in json.loads(p.read_text())["rows"])
         source_manifests.append((study, digest(p)))
+if first_seed == 70000000:
+    extra_paths = [
+        r.parent / "hidden-one/reserved/manifest.json",
+        r.parent / "ordinary-scale/payload/plain0/manifest.json",
+        r.parent / "patch-focus/payload/manifest.json",
+        *(
+            r.parent / f"phase-coverage/ordinary-confirm/test-{c}/manifest.json"
+            for c in range(4)
+        ),
+    ]
+    for path in extra_paths:
+        inventory = json.loads(path.read_text())["rows"]
+        known.update(row["seed"] for row in inventory)
+        source_manifests.append((str(path.relative_to(r.parent)), digest(path)))
 with tarfile.open(dest / "scenes.tar.tmp", "w") as tar:
     for c in range(4):
         manifest = json.loads((r / "scenes" / f"cell-{c}/manifest.json").read_text())
@@ -105,7 +120,7 @@ with tarfile.open(dest / "scenes.tar.tmp", "w") as tar:
             seed = row["seed"]
             assert (
                 seed not in known
-                and 52000000 + c * 10000 <= seed < 52000000 + c * 10000 + 640
+                and first_seed + c * 10000 <= seed < first_seed + c * 10000 + 640
                 and row["start"] == 1 + c // 2
                 and row["hopper"] == ("left", "right")[c % 2]
             )

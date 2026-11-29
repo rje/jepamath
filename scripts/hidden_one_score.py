@@ -142,13 +142,21 @@ def sha(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def main(data, refs, out, mixed=None, ordinary_scale=None, patch_focus=None):
+def main(
+    data,
+    refs,
+    out,
+    mixed=None,
+    ordinary_scale=None,
+    patch_focus=None,
+    phase_coverage=None,
+):
     meta = json.loads((data / "manifest.json").read_text())
     rows = meta["rows"]
     if len(rows) != 256 or len({v["seed"] for v in rows}) != 256:
         raise ValueError("invalid duplicate or missing layouts")
     stamp = sha(data / "manifest.json")
-    binding = mixed or ordinary_scale or patch_focus
+    binding = mixed or ordinary_scale or patch_focus or phase_coverage
     weights = data if binding is None else binding
     specs = (
         meta if binding is None else json.loads((weights / "weights.json").read_text())
@@ -189,6 +197,30 @@ def main(data, refs, out, mixed=None, ordinary_scale=None, patch_focus=None):
                 raise ValueError(
                     "Incorrect patch protocol, treatment, or panel allocation"
                 )
+        if phase_coverage is not None:
+            from screened_confirmation.phase_protocol import (
+                ORDINARY_CONDITIONS,
+                PANEL_MANIFEST,
+                PHASE_MANIFEST,
+                PHASE_PROTOCOL,
+                SCREEN_PROTOCOL,
+            )
+
+            expected = {name: True for name in ORDINARY_CONDITIONS}
+            if (
+                specs["architecture"] != "MotionForecast"
+                or specs["treatment"] != "varied"
+                or specs["step"] != 100000
+                or stamp != PANEL_MANIFEST
+                or specs["phase_manifest"] != PHASE_MANIFEST
+                or specs["training_protocol"] != PHASE_PROTOCOL
+                or specs["screened_protocol"] != SCREEN_PROTOCOL
+                or specs["ordinary_conditions"]
+                != {arm: expected for arm in ("plain0", "plain1")}
+            ):
+                raise ValueError(
+                    "Incorrect 70M panel or incomplete varied-phase qualification"
+                )
         stamp = hashlib.sha256(
             (stamp + sha(weights / "weights.json")).encode()
         ).hexdigest()
@@ -218,27 +250,30 @@ def main(data, refs, out, mixed=None, ordinary_scale=None, patch_focus=None):
         )
         head.load_state_dict(saved["head"])
         original = None
-        if mixed is not None or patch_focus is not None:
+        if mixed is not None or patch_focus is not None or phase_coverage is not None:
             from mixed_motion_train import MotionForecast
 
             original = head
-            if patch_focus is None:
+            if mixed is not None:
                 hp = weights / f"{arm}-intact.pt"
                 spec = specs["mixed_heads"][arm]
             else:
-                hp = weights / f"{arm}-located.pt"
-                spec = specs["located_heads"][arm]
-                expected = hashlib.sha256(
-                    (specs["focus_manifest"] + arm).encode()
-                ).hexdigest()
+                treatment, manifest = (
+                    ("located", specs["focus_manifest"])
+                    if patch_focus is not None
+                    else ("varied", specs["phase_manifest"])
+                )
+                hp = weights / f"{arm}-{treatment}.pt"
+                spec = specs[treatment + "_heads"][arm]
+                expected = hashlib.sha256((manifest + arm).encode()).hexdigest()
                 if (
                     spec["parent"] != arm
                     or spec["training_manifest"] != expected
                     or spec["provenance"]["head"] != spec["sha256"]
-                    or spec["provenance"]["manifest"] != specs["focus_manifest"]
+                    or spec["provenance"]["manifest"] != manifest
                 ):
                     raise ValueError(
-                        "Incorrect patch parent, protocol stamp or located checkpoint"
+                        "Incorrect treatment parent, protocol stamp or checkpoint"
                     )
             if sha(hp) != spec["sha256"]:
                 raise ValueError("trained mixed adapter hash")
@@ -306,5 +341,18 @@ if __name__ == "__main__":
         type=Path,
         help="Qualified correctly located 100k MotionForecast heads",
     )
+    group.add_argument(
+        "--phase-coverage",
+        type=Path,
+        help="Qualified varied-phase 100k MotionForecast heads",
+    )
     a = p.parse_args()
-    main(a.data, a.reference, a.out, a.mixed, a.ordinary_scale, a.patch_focus)
+    main(
+        a.data,
+        a.reference,
+        a.out,
+        a.mixed,
+        a.ordinary_scale,
+        a.patch_focus,
+        a.phase_coverage,
+    )

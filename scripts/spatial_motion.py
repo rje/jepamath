@@ -28,10 +28,10 @@ def motion_energy(frames):
 
 
 class SpatialCorrection(nn.Module):
-    def __init__(self, dim):
+    def __init__(self, dim, input_channels=len(LAGS)):
         super().__init__()
         layers = []
-        channels = len(LAGS)
+        channels = input_channels
         for dilation in (1, 2, 4):
             layers.extend(
                 (

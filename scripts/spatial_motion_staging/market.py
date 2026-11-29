@@ -168,7 +168,7 @@ def launch(seed, mode, allow, act, max_estimate):
     )
 
 
-if __name__ == "__main__":
+def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("seed", type=int, choices=(0, 1))
     p.add_argument("--mode", choices=("bid", "on-demand"))
@@ -183,3 +183,7 @@ if __name__ == "__main__":
     if a.launch:
         raise SystemExit("Select mode for launch")
     compare(a.seed)
+
+
+if __name__ == "__main__":
+    main()

@@ -229,7 +229,7 @@ pub fn violation_move_pos(ep: &Episode, oid: usize, poses: &[PoseQ]) -> Result<V
 pub struct ClawController {
     home: V3,
     travel_z: f64,
-    transfers: Vec<(TrayName, TrayName, f64, f64, V2)>,
+    transfers: Vec<(TrayName, TrayName, f64, f64, V2, Option<usize>)>,
     pub pos: V3,
     seg_key: Option<(i64, i64)>,
     seg_from: V3,
@@ -246,7 +246,7 @@ impl ClawController {
             .actions
             .iter()
             .filter_map(|a| match a {
-                Action::Transfer { src, dst, t_start, t_end, drop_xy } => Some((*src, *dst, *t_start, *t_end, *drop_xy)),
+                Action::Transfer { src, dst, t_start, t_end, drop_xy, pick_id } => Some((*src, *dst, *t_start, *t_end, *drop_xy, *pick_id)),
                 _ => None,
             })
             .collect();
@@ -268,10 +268,14 @@ impl ClawController {
     }
 
     fn resolve_target(&mut self, ep: &Episode, name: &str, tr: usize, poses: &[PoseQ]) -> Result<V3, String> {
-        let (src, dst, _, _, drop_xy) = self.transfers[tr];
+        let (src, dst, _, _, drop_xy, pick_id) = self.transfers[tr];
         Ok(match name {
             "approach" => {
-                let oid = pick_topmost(ep, tray_region(src), poses, &[])?;
+                let oid = match pick_id {
+                    Some(id) if poses.get(id).is_some_and(|p| classify_region(ep, p.0, false) == tray_region(src)) => id,
+                    Some(id) => return Err(format!("selected object {id} is outside its source tray")),
+                    None => pick_topmost(ep, tray_region(src), poses, &[])?,
+                };
                 self.target_oid = Some(oid);
                 let p = poses[oid].0;
                 [p[0], p[1], self.travel_z]
@@ -307,7 +311,7 @@ impl ClawController {
     pub fn update(&mut self, ep: &Episode, t: f64, poses: &dyn Fn() -> Vec<PoseQ>) -> Result<(V3, Vec<ClawCmd>), String> {
         let mut cmds = vec![];
         for i in 0..self.transfers.len() {
-            let (_, _, ts, te, _) = self.transfers[i];
+            let (_, _, ts, te, _, _) = self.transfers[i];
             if ts <= t && t < te {
                 let u = (t - ts) / (te - ts);
                 let mut acc = 0.0;

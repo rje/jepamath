@@ -107,8 +107,8 @@ class ScreenMove(_Strict):
 class Transfer(_Strict):
     """The claw moves ONE object from `src` to `dst`.
 
-    Which object is resolved at run time by a fixed rule shared by all backends:
-    the object in `src` whose top is highest; ties broken by lowest id.
+    By default the claw takes the highest object in the source, breaking ties by ID.
+    A scripted grasp may name a specific object in that source.
     """
 
     kind: Literal["transfer"] = "transfer"
@@ -117,6 +117,7 @@ class Transfer(_Strict):
     t_start: float
     t_end: float
     drop_xy: Vec2  # release point inside dst (absolute coordinates)
+    pick_id: int | None = Field(default=None, ge=0)
 
 
 Action = ScreenMove | Transfer

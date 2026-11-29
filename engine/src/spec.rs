@@ -91,7 +91,7 @@ pub enum Action {
     #[serde(rename = "screen_lower")]
     ScreenLower { t_start: f64, t_end: f64 },
     #[serde(rename = "transfer")]
-    Transfer { src: TrayName, dst: TrayName, t_start: f64, t_end: f64, drop_xy: V2 },
+    Transfer { src: TrayName, dst: TrayName, t_start: f64, t_end: f64, drop_xy: V2, #[serde(default)] pick_id: Option<usize> },
 }
 
 impl Action {

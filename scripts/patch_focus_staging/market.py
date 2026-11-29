@@ -45,20 +45,17 @@ def offered(vast, q):
     return vast.call("GET", "/bundles/?q=" + quote(json.dumps(q))).get("offers", [])
 
 
-def compare(seed):
-    m = load_job(f"cloud/jobs/{r.name}-s{seed}.toml").machine
-    incoming = (
-        sum(
-            p.stat().st_size
-            for d in (
-                r / "payload",
-                r.parent / "mixed-motion/payload",
-                r.parent / f"site-choice-s0/payload/plain{seed}",
-            )
-            for p in d.glob("*")
-            if p.is_file()
+def compare(seed, *, job_name=None, inputs=None):
+    job_name = job_name or f"{r.name}-s{seed}"
+    m = load_job(f"cloud/jobs/{job_name}.toml").machine
+    if inputs is None:
+        inputs = (
+            r / "payload",
+            r.parent / "mixed-motion/payload",
+            r.parent / f"site-choice-s0/payload/plain{seed}",
         )
-        / 1e9
+    incoming = (
+        sum(p.stat().st_size for d in inputs for p in d.glob("*") if p.is_file()) / 1e9
     )
     api = Vast(vast_key(load_project("cloud/cloudrun.toml").vast_env))
 
@@ -137,7 +134,8 @@ def compare(seed):
     print(json.dumps(best, indent=1), flush=True)
 
 
-def launch(seed, mode, allow, act):
+def launch(seed, mode, allow, act, *, job_name=None):
+    job_name = job_name or f"{r.name}-s{seed}"
     if not set(allow) <= set(known):
         raise ValueError("Unverified host requested.")
 
@@ -156,11 +154,7 @@ def launch(seed, mode, allow, act):
 
     cli.Vast = ProvenHost
     cli.load_job = adjusted
-    return cli.main(
-        ["launch", f"{r.name}-s{seed}", "--yes"]
-        if act
-        else ["plan", f"{r.name}-s{seed}"]
-    )
+    return cli.main(["launch", job_name, "--yes"] if act else ["plan", job_name])
 
 
 if __name__ == "__main__":

@@ -142,13 +142,13 @@ def sha(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def main(data, refs, out, mixed=None, ordinary_scale=None):
+def main(data, refs, out, mixed=None, ordinary_scale=None, patch_focus=None):
     meta = json.loads((data / "manifest.json").read_text())
     rows = meta["rows"]
     if len(rows) != 256 or len({v["seed"] for v in rows}) != 256:
         raise ValueError("invalid duplicate or missing layouts")
     stamp = sha(data / "manifest.json")
-    binding = mixed if mixed is not None else ordinary_scale
+    binding = mixed or ordinary_scale or patch_focus
     weights = data if binding is None else binding
     specs = (
         meta if binding is None else json.loads((weights / "weights.json").read_text())
@@ -167,6 +167,28 @@ def main(data, refs, out, mixed=None, ordinary_scale=None):
             or specs["step"] != 100000
         ):
             raise ValueError("wrong ordinary scaling model")
+        if patch_focus is not None:
+            from screened_confirmation.patch_protocol import (
+                FOCUS,
+                FOCUS_PROTOCOL,
+                SCREEN_PROTOCOL,
+            )
+
+            if (
+                specs["architecture"] != "MotionForecast"
+                or specs["treatment"] != "located"
+                or specs["step"] != 100000
+                or specs["training_protocol"] != FOCUS_PROTOCOL
+                or specs["screened_protocol"] != SCREEN_PROTOCOL
+                or specs["focus_manifest"] != FOCUS
+                or set(specs["ordinary8192"]) != {"plain0", "plain1"}
+                or not any(
+                    entry["passed"] is False for entry in specs["ordinary8192"].values()
+                )
+            ):
+                raise ValueError(
+                    "Incorrect patch protocol, treatment, or panel allocation"
+                )
         stamp = hashlib.sha256(
             (stamp + sha(weights / "weights.json")).encode()
         ).hexdigest()
@@ -196,12 +218,28 @@ def main(data, refs, out, mixed=None, ordinary_scale=None):
         )
         head.load_state_dict(saved["head"])
         original = None
-        if mixed is not None:
+        if mixed is not None or patch_focus is not None:
             from mixed_motion_train import MotionForecast
 
             original = head
-            hp = weights / f"{arm}-intact.pt"
-            spec = specs["mixed_heads"][arm]
+            if patch_focus is None:
+                hp = weights / f"{arm}-intact.pt"
+                spec = specs["mixed_heads"][arm]
+            else:
+                hp = weights / f"{arm}-located.pt"
+                spec = specs["located_heads"][arm]
+                expected = hashlib.sha256(
+                    (specs["focus_manifest"] + arm).encode()
+                ).hexdigest()
+                if (
+                    spec["parent"] != arm
+                    or spec["training_manifest"] != expected
+                    or spec["provenance"]["head"] != spec["sha256"]
+                    or spec["provenance"]["manifest"] != specs["focus_manifest"]
+                ):
+                    raise ValueError(
+                        "Incorrect patch parent, protocol stamp or located checkpoint"
+                    )
             if sha(hp) != spec["sha256"]:
                 raise ValueError("trained mixed adapter hash")
             trained = torch.load(hp, map_location="cuda")
@@ -263,5 +301,10 @@ if __name__ == "__main__":
         type=Path,
         help="Qualified 8192-layout ContextResidual directory",
     )
+    group.add_argument(
+        "--patch-focus",
+        type=Path,
+        help="Qualified correctly located 100k MotionForecast heads",
+    )
     a = p.parse_args()
-    main(a.data, a.reference, a.out, a.mixed, a.ordinary_scale)
+    main(a.data, a.reference, a.out, a.mixed, a.ordinary_scale, a.patch_focus)

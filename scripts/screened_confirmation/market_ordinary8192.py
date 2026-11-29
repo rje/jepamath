@@ -45,14 +45,14 @@ def offered(vast, q):
     return vast.call("GET", "/bundles/?q=" + quote(json.dumps(q))).get("offers", [])
 
 
-def compare():
-    m = load_job("cloud/jobs/hidden-one-ordinary8192.toml").machine
+def compare(profile="ordinary8192"):
+    m = load_job(f"cloud/jobs/hidden-one-{profile}.toml").machine
     incoming = (
         sum(
             p.stat().st_size
             for d in (
                 r / "reserved",
-                r / "qualified-ordinary8192",
+                r / f"qualified-{profile}",
                 r.parent / "site-choice-s0/payload/plain0",
                 r.parent / "site-choice-s0/payload/plain1",
             )
@@ -121,7 +121,7 @@ def compare():
         mode: next((o for o in rows if o["mode"] == mode), None)
         for mode in ("bid", "on-demand")
     }
-    path = r / "quote-ordinary8192.json"
+    path = r / f"quote-{profile}.json"
     path.write_text(
         json.dumps(
             dict(
@@ -138,7 +138,7 @@ def compare():
     print(json.dumps(best, indent=1), flush=True)
 
 
-def launch(mode, allow, act):
+def launch(mode, allow, act, profile="ordinary8192"):
     if not set(allow) <= set(known):
         raise ValueError("Unverified host requested.")
 
@@ -158,9 +158,9 @@ def launch(mode, allow, act):
     cli.Vast = ProvenHost
     cli.load_job = adjusted
     return cli.main(
-        ["launch", "hidden-one-ordinary8192", "--yes"]
+        ["launch", f"hidden-one-{profile}", "--yes"]
         if act
-        else ["plan", "hidden-one-ordinary8192"]
+        else ["plan", f"hidden-one-{profile}"]
     )
 
 
@@ -169,11 +169,14 @@ if __name__ == "__main__":
     p.add_argument("--mode", choices=("bid", "on-demand"))
     p.add_argument("--machines", type=int, nargs="+")
     p.add_argument("--launch", action="store_true")
+    p.add_argument(
+        "--profile", choices=("ordinary8192", "patch-focus"), default="ordinary8192"
+    )
     a = p.parse_args()
     if a.mode:
         if not a.machines:
             raise SystemExit("Specify approved machines")
-        raise SystemExit(launch(a.mode, a.machines, a.launch))
+        raise SystemExit(launch(a.mode, a.machines, a.launch, a.profile))
     if a.launch:
         raise SystemExit("Select mode for launch")
-    compare()
+    compare(a.profile)

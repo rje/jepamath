@@ -1,0 +1,10 @@
+"""Fixed input and scientific protocol identities for screened fallback allocation."""
+
+FOCUS = "f961828b9a44028838c7fae2bfbdaf3cea769c43ae869e5db62510ecbb4c8f88"
+FOCUS_PROTOCOL = "8036928d5a8111f936f3ddb87b680b9ae269b9cfc275e29904f5f570afb8379d"
+SCREEN_PROTOCOL = "50503be6e282fb338284b06d31021f680da325d9802a6c0fa433f99dad2cbca4"
+SCALE_PROTOCOL = "687999e5fe5341e8d45a991b5aee8f43548d4a92da22692251993568ba16be14"
+SCALE = {
+    "plain0": "81dc0a60fe050f6a88eef02ac249187922a31ab61e89803570b5121736c1ce3d",
+    "plain1": "c31766fc270916e3af49fdbe7111461c1c27c6b9d67a4d49b0852f2e7c96f451",
+}

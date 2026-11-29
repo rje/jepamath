@@ -53,7 +53,7 @@ def run(action, weights, data, refs, out):
                 for r in m["rows"][begin : begin + 16]:
                     p = data / r["file"]
                     if sha(p) != r["sha256"]:
-                        raise ValueError("Changed physical two-trip query or candidate")
+                        raise ValueError("Changed signed query or candidate")
                     with np.load(p) as z:
                         if set(z.files) != {
                             "queries",

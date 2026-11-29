@@ -105,8 +105,13 @@ def context(pre, observed, tokens, models):
     # Existing 73M head takes native predictions with all three future token slots present.
     forecast = pred(h[:2], pos, torch.arange(1280, 2048, device=device).expand(2, -1))
     native = forecast[:, target - 1280].float()
-    x, g = inputs(dict(pre=native[:1], still=native[1:]), anchor, "still")
-    base = rest(x.to(device), g.to(device))[0]
+    previous = torch.get_float32_matmul_precision()
+    try:
+        torch.set_float32_matmul_precision("high")
+        x, g = inputs(dict(pre=native[:1], still=native[1:]), anchor, "still")
+        base = rest(x.to(device), g.to(device))[0]
+    finally:
+        torch.set_float32_matmul_precision(previous)
     grid = h[1:].float().reshape(5, 5, 4, 4, 4, 4, 384).mean((3, 5)).reshape(5, 80, 384)
     return dict(
         base=base.cpu(),

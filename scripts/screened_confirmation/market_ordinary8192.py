@@ -169,6 +169,34 @@ def launch(mode, allow, act, profile="ordinary8192", max_estimate=None):
         vast_module.planned_rate = strict_bid
 
     class ProvenHost(Vast):
+        def instances(self):
+            listing = super().instances()
+            for item in listing:
+                if (
+                    str(item.get("label", "")).startswith(
+                        f"cloudrun:hidden-one-{profile}:"
+                    )
+                    and item.get("is_bid") is not None
+                    and item.get("dph_total") is not None
+                ):
+                    result = dict(
+                        instance=item["id"],
+                        machine=item.get("machine_id"),
+                        mode="bid" if item["is_bid"] else "on-demand",
+                        rate=item.get("dph_total"),
+                        base_rate=item.get("dph_base"),
+                        bid_floor=item.get("min_bid"),
+                        utc=datetime.now(timezone.utc).isoformat(),
+                    )
+                    if result["mode"] != mode:
+                        raise ValueError(
+                            f"Live contract mode differs from the authorized request: {result}"
+                        )
+                    receipt = r / f"contract-{profile}.json"
+                    if not receipt.exists():
+                        receipt.write_text(json.dumps(result, indent=1))
+            return listing
+
         def rent(self, offer_id, body):
             if mode == "bid" and not (body.get("price") or 0) > 0:
                 raise ValueError(

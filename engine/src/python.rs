@@ -75,20 +75,39 @@ impl Engine {
 
 /// Render several engines' current state in one GPU submission.
 /// Returns (rgb uint8[N, H, W, 3], seg uint8[N, H, W]); all engines must share the clip size.
-#[pyfunction]
+#[pyfunction(signature = (engines, *, empty_claw_sources=None))]
 fn render_batch<'py>(
     py: Python<'py>,
     engines: Vec<PyRef<'py, Engine>>,
+    empty_claw_sources: Option<Vec<PyRef<'py, Engine>>>,
 ) -> PyResult<(Bound<'py, PyArray4<u8>>, Bound<'py, PyArray3<u8>>)> {
     let first = engines.first().ok_or_else(|| err("render_batch needs at least one engine".into()))?;
     let (w, h) = (first.world.ep.clip.width, first.world.ep.clip.height);
     let worlds: Vec<&World> = engines.iter().map(|e| &e.world).collect();
+    // The claw has no contact collider. In a scene without transfers, replaying
+    // its pose changes only its appearance and leaves the stock physics intact.
+    let claw_positions = if let Some(sources) = empty_claw_sources {
+        if sources.len() != worlds.len() {
+            return Err(err("one source is required per empty-claw scene".into()));
+        }
+        for (source, world) in sources.iter().zip(&worlds) {
+            if (source.world.t - world.t).abs() > 1e-8 {
+                return Err(err("empty-claw replay requires matching simulation times".into()));
+            }
+            if world.ep.actions.iter().any(|a| matches!(a, crate::spec::Action::Transfer { .. })) {
+                return Err(err("empty-claw scene must have no transfer action".into()));
+            }
+        }
+        Some(sources.iter().map(|e| e.world.claw_pos()).collect::<Vec<_>>())
+    } else {
+        None
+    };
     let out = RENDERER.with(|cell| -> Result<Vec<(Vec<u8>, Vec<u8>)>, String> {
         let mut r = cell.borrow_mut();
         if r.as_ref().map(|r| r.size() != (w, h)).unwrap_or(true) {
             *r = Some(Renderer::new(w, h)?);
         }
-        r.as_mut().unwrap().render_batch(&worlds)
+        r.as_mut().unwrap().render_with_claws(&worlds, claw_positions.as_deref())
     })
     .map_err(err)?;
     let n = out.len();
@@ -122,6 +141,7 @@ fn adapter_info() -> PyResult<String> {
 
 #[pymodule]
 fn jepamath_engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("SUPPORTS_SCRIPTED_GRASPS", true)?;
     m.add_class::<Engine>()?;
     m.add_function(wrap_pyfunction!(adapter_info, m)?)?;
     m.add_function(wrap_pyfunction!(render_batch, m)?)?;

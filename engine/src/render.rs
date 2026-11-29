@@ -549,7 +549,7 @@ impl Renderer {
         &self.adapter_info
     }
 
-    fn scene_instances(ep: &Episode, w: &World) -> Vec<(MeshKind, Instance)> {
+    fn scene_instances(ep: &Episode, w: &World, claw_pos: V3) -> Vec<(MeshKind, Instance)> {
         let sc = &ep.scene;
         let mut out = vec![];
         let cube = |c: V3, h: V3, color, label| {
@@ -575,7 +575,7 @@ impl Renderer {
                 SEG_SCREEN,
             ),
         ));
-        let cp = w.claw_pos();
+        let cp = claw_pos;
         let ph = rules::CLAW_PAD_HALF;
         let dark = [0.15, 0.15, 0.17, 1.0];
         out.push(cube(cp, ph, dark, SEG_CLAW));
@@ -635,9 +635,16 @@ impl Renderer {
     /// Render up to MAX_BATCH worlds in one GPU submission with one readback. Scene i is drawn
     /// exactly as `render` would draw it alone (same passes, same pipelines), into layer i.
     pub fn render_batch(&mut self, worlds: &[&World]) -> Result<Vec<(Vec<u8>, Vec<u8>)>, String> {
+        self.render_with_claws(worlds, None)
+    }
+
+    pub fn render_with_claws(&mut self, worlds: &[&World], claw_positions: Option<&[V3]>) -> Result<Vec<(Vec<u8>, Vec<u8>)>, String> {
         let n = worlds.len();
         if n == 0 || n > MAX_BATCH {
             return Err(format!("batch size {n} outside 1..={MAX_BATCH}"));
+        }
+        if claw_positions.is_some_and(|positions| positions.len() != n) {
+            return Err("one replayed claw position is required per scene".into());
         }
         for w in worlds {
             if (w.ep.clip.width, w.ep.clip.height) != (self.width, self.height) {
@@ -653,7 +660,8 @@ impl Renderer {
         for (i, w) in worlds.iter().enumerate() {
             let (g, shadows) = Self::globals_for(&w.ep, aspect)?;
             self.queue.write_buffer(&self.slots[i].globals, 0, bytemuck::bytes_of(&g));
-            let mut inst = Self::scene_instances(&w.ep, w);
+            let cp = claw_positions.map_or_else(|| w.claw_pos(), |positions| positions[i]);
+            let mut inst = Self::scene_instances(&w.ep, w, cp);
             inst.sort_by_key(|(k, _)| *k);
             let data: Vec<Instance> = inst.iter().map(|(_, i)| *i).collect();
             let ibuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

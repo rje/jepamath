@@ -64,7 +64,7 @@ def score_scene(z, light, models, head, original=None, varied=None, rest_heads=N
     def dist(x):
         error = (x[:, None] - reps["bank"][None]).abs()
         d = error.mean((-1, -2)) if original is None else error.mean(-1).mean(-1)
-        return d.reshape(3, 3, 4).mean(-1).cpu().tolist()
+        return d.reshape(len(x), 3, 4).mean(-1).cpu().tolist()
 
     out = {"visible": dist(reps["visible"])}
     previous_precision = torch.get_float32_matmul_precision()

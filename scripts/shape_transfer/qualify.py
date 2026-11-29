@@ -10,7 +10,7 @@ from parent_crosscheck import sha
 from shape_transfer.controls import run, DIRECTIONS
 
 ROOT = Path("/mnt/data/jepamath/shape-confirmation")
-HERE = Path(__file__).resolve().parent
+from shape_transfer.layout import HERE
 
 
 def qualify():

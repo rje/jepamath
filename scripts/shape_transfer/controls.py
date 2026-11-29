@@ -14,7 +14,7 @@ from site_choice_score import wins
 from visible_factorial_balance import balance
 from visible_factorial_controls import describe
 
-DIRECTIONS = ((0, 1), (1, 0), (0, 0), (1, 1))
+from shape_transfer.layout import DIRECTIONS
 
 
 def read_layout(root, row):

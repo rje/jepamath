@@ -10,9 +10,9 @@ from jepatrain.placement_eval import intervals
 from parent_crosscheck import sha
 from rearrangement.train import encoder
 from rearrangement.features import tokens, Comparison
-from shape_transfer.controls import DIRECTIONS
+from shape_transfer.layout import DIRECTIONS, HERE
 from site_choice_score import wins
-from shape_transfer.qualify import HERE
+
 
 
 def read(p):

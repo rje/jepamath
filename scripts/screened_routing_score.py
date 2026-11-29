@@ -81,6 +81,24 @@ def load_weight(path, info, module, device):
 def run(data, weights, refs, out):
     specs = json.loads((weights / "weights.json").read_text())
     meta = json.loads((data / "manifest.json").read_text())
+    pinned = json.loads(
+        (
+            Path(__file__).parent / "screened_confirmation/routing_inputs.json"
+        ).read_text()
+    )
+    if any(
+        specs[k] != pinned[k]
+        for k in (
+            "anchors",
+            "parents",
+            "located",
+            "varied",
+            "ordinary_manifest",
+            "panel_manifest",
+            "panel_archive",
+        )
+    ):
+        raise ValueError("Different checkpoint or 71M/72M manifest than frozen scorer")
     rows = meta["rows"]
     if (
         specs["rule"] != "rgb_gt10_last3_outside_hopper"

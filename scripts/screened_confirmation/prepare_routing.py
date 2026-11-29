@@ -90,7 +90,14 @@ def bind(panel, ordinary, refs):
     mp = sha(manifest)
     if completed != dict(stamp=mp, parents=list(ARMS), layouts=256, step=100000):
         raise ValueError("Incomplete 71M primary study")
-    pinned = read(panel / "frozen-inputs.json")
+    pinned = read(Path(__file__).with_name("routing_inputs.json"))
+    if read(panel / "frozen-inputs.json") != pinned:
+        raise ValueError("Changed local freeze record")
+    verify(panel / "motion-route-qa.json", pinned["route_qualification"])
+    verify(
+        panel / "code/docs/2026-11-29-screened-phase-routing.md",
+        pinned["scorer_protocol"],
+    )
     verify(manifest, pinned["ordinary_manifest"])
     verify(ordinary / "frozen-protocol.md", pinned["ordinary_protocol"])
     verify(panel / "code/docs/2026-11-28-screened-transfer.md", SCREEN_PROTOCOL)
@@ -110,6 +117,8 @@ def bind(panel, ordinary, refs):
     ):
         raise ValueError("Invalid or overlapping open and screened inventories")
     specs = {k: meta[k] for k in ("anchors", "parents", "located", "varied")}
+    if any(specs[k] != pinned[k] for k in specs):
+        raise ValueError("Model identities differ from preregistered 71M inputs")
     specs.update(
         rule="rgb_gt10_last3_outside_hopper",
         step=100000,

@@ -56,6 +56,7 @@ class Machine:
     # pulling the job's data onto a fresh box can cost more than hours of GPU time
     episode_hours: float = 4.0          # expected GPU hours per episode
     upload_gb: float = 0.0              # expected GB synced to B2 per episode (checkpoints, logs)
+    allow_on_demand_fallback: bool = True  # turn off for an explicitly selected interruptible contract
 
 
 @dc.dataclass(frozen=True)

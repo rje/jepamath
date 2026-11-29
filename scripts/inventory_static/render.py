@@ -62,7 +62,7 @@ def positions(rng, r, half, inner):
     raise Reject("packing")
 
 
-def gen(seed, cell):
+def scene(seed, cell):
     template = load_yaml("configs/v4b_small.yaml", Template)
     template = template.model_copy(
         update=dict(
@@ -95,6 +95,12 @@ def gen(seed, cell):
             ),
         )
     )
+    return base
+
+
+def gen(seed, cell):
+    base = scene(seed, cell)
+    cam = base.scene.camera
     box = box_tokens(base)
     hopper, ring = hopper_px(base, 128, 8)
     keep = box.repeat(8, 0).repeat(8, 1) & ~hopper

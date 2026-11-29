@@ -30,8 +30,10 @@ inflight = [
 ]
 reservation = sum(max(0.50, e.get("rate", 0) * 2.5) for _, e in inflight)
 allowed = min(0.5, 30 - book - reservation)
-if allowed <= 0:
-    raise SystemExit("Cumulative study budget exhausted")
+if allowed < 0.50:
+    raise SystemExit(
+        "Remaining cumulative allowance cannot cover the complete half-hour hard cap"
+    )
 offers = [
     x
     for x in q["offers"]

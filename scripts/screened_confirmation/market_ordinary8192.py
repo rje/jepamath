@@ -189,6 +189,10 @@ def launch(mode, allow, act, profile="ordinary8192", max_estimate=None):
                         utc=datetime.now(timezone.utc).isoformat(),
                     )
                     if result["mode"] != mode:
+                        # Use the unwrapped client to avoid recursive checks while closing the unexpected rental.
+                        wrong = r / f"contract-mismatch-{profile}.json"
+                        wrong.write_text(json.dumps(result, indent=1))
+                        Vast(self._key).destroy(result["instance"])
                         raise ValueError(
                             f"Live contract mode differs from the authorized request: {result}"
                         )

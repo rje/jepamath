@@ -91,14 +91,11 @@ def report(rows, ids):
     outcomes = {}
     raw = {}
     for arm in methods:
-        # 'pre' here is present only for the common-image algebra check in reused rules.
-        # The separately trained signed model has one common static control; report that control once.
         inp = [
             dict(
                 seed=r["seed"],
                 scores=dict(
                     visible=r["visible"],
-                    pre=r["still"],
                     still=r["still"],
                     late=r["late"][arm],
                 ),
@@ -106,8 +103,6 @@ def report(rows, ids):
             for r in rows
         ]
         v = summarize(inp, ids)
-        for by_view in v["by_start"].values():
-            del by_view["pre"]
         raw[arm] = choices([r["late"][arm] for r in rows])
         outcomes[arm] = v
     gains = {

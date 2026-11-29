@@ -6,16 +6,8 @@ from jepatrain.placement_eval import intervals
 from signed_payload_choices import choices
 
 
-WINDOWS = ("visible", "pre", "late", "still")
+WINDOWS = ("visible", "late", "still")
 CLASSES = ("incoming_loaded", "incoming_empty", "outgoing_loaded", "outgoing_empty")
-
-
-def views(q):
-    if q.shape != (4, 32, 128, 128, 3) or q.dtype != np.uint8:
-        raise ValueError("Expected 4 signed physical histories and 32 frames")
-    yield "pre", q[:, np.arange(20) % 4]
-    yield "late", q[:, 7:27]
-    yield "still", np.repeat(q[:, 26:27], 20, axis=1)
 
 
 def verify_rows(rows):
@@ -43,9 +35,7 @@ def summarize(rows, ids):
         raise ValueError("Incomplete signed raw scores")
     scores = {k: choices([r["scores"][k] for r in rows]) for k in WINDOWS}
     signs = ("incoming_balanced", "outgoing_balanced")
-    if any(
-        not np.all(scores[k][sign] == 0.5) for k in ("pre", "still") for sign in signs
-    ):
+    if any(not np.all(scores["still"][sign] == 0.5) for sign in signs):
         raise ValueError("Shared observed histories have unequal balanced choices")
     by_start = {
         name: {

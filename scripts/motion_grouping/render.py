@@ -50,9 +50,6 @@ def layout(seed, cell, n, shape="box"):
     rng = np.random.default_rng(seed)
     base = scene(seed, cell)
     inner = np.asarray(base.scene.box.inner_size) / 2
-    box = box_tokens(base)
-    hopper, ring = hopper_px(base, 128, 8)
-    keep = box.repeat(8, 0).repeat(8, 1) & ~hopper
     area_radius = rng.uniform(0.012, 0.026, n)
     ratio = np.exp(rng.uniform(-1.45, 1.45, n))
     dims = np.c_[area_radius * np.sqrt(ratio), area_radius / np.sqrt(ratio)]
@@ -61,6 +58,14 @@ def layout(seed, cell, n, shape="box"):
     radii = np.linalg.norm(dims, axis=1)
     xy = positions(rng, radii, 0.105, inner)
     paths = [path(rng, xy, dims, j, inner) for j in range(n)]
+    return render_paths(base, seed, xy, dims, paths, shape)
+
+
+def render_paths(base, seed, xy, dims, paths, shape="box"):
+    n = len(dims)
+    box = box_tokens(base)
+    hopper, ring = hopper_px(base, 128, 8)
+    keep = box.repeat(8, 0).repeat(8, 1) & ~hopper
     fixed = list(zip(xy, dims))
     base_rows = [[], fixed] + [
         [e for k, e in enumerate(fixed) if k != j] for j in range(n)

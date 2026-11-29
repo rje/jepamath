@@ -51,7 +51,7 @@ class GroupingHead(nn.Module):
         ).squeeze(-1)
 
 
-def cache(folder, encoder, device, training):
+def cache(folder, encoder, device, training, max_extent=RADIUS):
     manifest = read(folder / "manifest.json")
     vecs = []
     masks = []
@@ -84,7 +84,8 @@ def cache(folder, encoder, device, training):
             sizes.append(len(mask))
             for j, m in enumerate(mask):
                 yy, xx = np.nonzero(m)
-                assert max(np.ptp(yy), np.ptp(xx)) <= RADIUS
+                if max_extent is not None:
+                    assert max(np.ptp(yy), np.ptp(xx)) <= max_extent
                 masks.append(m)
                 index.append(np.stack([xx, yy], 1))
     maxarea = max(map(len, index))

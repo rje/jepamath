@@ -29,7 +29,10 @@ def bind(root, study, refs):
     mp = inputs / "manifest.json"
     m = read(mp)
     stamp = sha(mp)
-    pin = read(root / "frozen-inputs.json")
+    pin = read(Path(__file__).with_name("frozen-inputs.json"))
+    if read(root / "frozen-inputs.json") != pin:
+        raise ValueError("Frozen fit/panel identity changed")
+    verify(root / "qualification.json", pin["qualification"])
     for name, digest in REGISTERED.items():
         verify(root / "code" / name, digest)
     if (

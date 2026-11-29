@@ -1,0 +1,20 @@
+{
+  "training_manifest": "be3c0dcf85a7ad03beb72a99af63e88a6fd4444b51672b815eaf66024e0c1ddc",
+  "training_commit": "5421b57a288eb768bd74fb72e64e8f855d94ebdd",
+  "training_protocol_sha256": "beb07491bd497962b2b3612405bc217c0202e9c5057102ea4e167e9b85c7ec26",
+  "paired_manifest": "8f8f894d39ec2ffdb846e24a0eee7cf1564da8dd96036554601f1bb0d2910526",
+  "paired_archive": "3b78fdbd85386cb2eef6fbed0d69d2643c00e22c5e53dad47af8bdf2694ca703",
+  "qualification": "d594203faa7434e072aae98d8c9faeb53d89ff495800998b82d15a1e6a516b4e",
+  "registration": {
+    "commit": "a7c0a8684ad4d8a667c161e21ae0a04a8c155364",
+    "files": {
+      "docs/2026-11-29-postlanding-80m.md": "db4a5538e47c088bd7da1903f316ffaf1438a7b3ccb0b6e2e0358eb2c2a6eb92",
+      "scripts/postlanding_rules.py": "128723734dc1cc9224a754e6b00bf3d0d339582bd221169ca3e403e5115199df"
+    },
+    "time_utc": "2026-11-29 03:02:05"
+  },
+  "open_manifest": "8ada5db2ba45b633dac45815f20fdd9fdb4029f29d0d1e79a18f0edec6e9c08a",
+  "open_archive": "902fe5d907d491d69207dc611cf5a7afa0df42fc389e993ae9358c22acd8d6a3",
+  "opaque_manifest": "2bd5e9d42a97ac8a67f617c45fd52251a5e4998ea3c1aa1f28ac588a15b039c6",
+  "opaque_archive": "ebdd0e42cc78714948ce44b2ac0ccfff6b2ed149fbef5d525bd70a86bb7cdd50"
+}

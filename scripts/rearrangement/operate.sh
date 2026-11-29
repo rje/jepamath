@@ -36,6 +36,7 @@ case "$action" in
    "$p" -m cloudrun status rearrangement-eval > "$r/eval-status.log"
    "$p" -m cloudrun pull rearrangement-eval "$r/results" > "$r/eval-pull.log"
    "$p" scripts/rearrangement/evaluate.py audit "$r/heldout/inputs" "$r/arrays/inputs" "$r/weights" /mnt/data/jepamath/site-choice-s0/payload "$r/results" > "$r/eval-audit.log"
+   "$p" scripts/rearrangement/challenge.py score > "$r/challenge-audit.log"
    ;;
  *) exit 2 ;;
 esac

@@ -59,7 +59,12 @@ def trajectory(rng, n, inner):
     raise Reject("path packing")
 
 
-def build(seed, cell, save_movies):
+def original_paths(rng, n, inner):
+    xy, size = trajectory(rng, n, inner)
+    return (xy, xy), (np.broadcast_to(size[0], size.shape), size)
+
+
+def build(seed, cell, save_movies, paths=original_paths):
     base = scene(seed, cell)
     tray = base.scene.box
     origin = np.array(tray.center)
@@ -89,12 +94,15 @@ def build(seed, cell, save_movies):
     for stock in range(8):
         n = 3 + stock // 4
         for attempt in range(32):
-            xy, size = trajectory(rng, n, inner)
+            paths_xy, sizes_by_arm = paths(rng, n, inner)
             frames = []
             counts = []
             valid = True
             for scale in range(2):
-                engines = [make(v, s if scale else size[0]) for v, s in zip(xy, size)]
+                engines = [
+                    make(v, s)
+                    for v, s in zip(paths_xy[scale], sizes_by_arm[scale], strict=True)
+                ]
                 rgb, seg = jepamath_engine.render_batch(engines)
                 rgb = downsample(rgb, 128)
                 area = []
@@ -123,7 +131,13 @@ def build(seed, cell, save_movies):
         if save_movies:
             movies.append(frames)
         areas.append(counts)
-        meta.append(dict(r0=size[0].tolist(), r1=size[-1].tolist(), xy=xy.tolist()))
+        meta.append(
+            dict(
+                r0=sizes_by_arm[1][0].tolist(),
+                r1=sizes_by_arm[1][-1].tolist(),
+                xy=paths_xy[1].tolist(),
+            )
+        )
     data = dict(frames=np.array(ends), empty=empty, box=box, hopper=hopper, ring=ring)
     return (
         data,
@@ -134,7 +148,7 @@ def build(seed, cell, save_movies):
     )
 
 
-def run(out, base, cell, num):
+def run(out, base, cell, num, paths=original_paths):
     dst = out / f"cell-{cell}"
     dst.mkdir(parents=True, exist_ok=True)
     rows = []
@@ -142,7 +156,7 @@ def run(out, base, cell, num):
     for i in range(num * 8):
         seed = base + cell * 10000 + i
         try:
-            data, meta, movies = build(seed, cell, cell == 0 and not rows)
+            data, meta, movies = build(seed, cell, cell == 0 and not rows, paths)
         except Reject as exc:
             reject[str(exc)] += 1
             continue

@@ -19,7 +19,7 @@ from inventory_static.render import (
 )
 
 
-def layout(seed, cell, family="ordinary"):
+def layout(seed, cell, family="ordinary", match_aspect=False):
     rng = np.random.default_rng(seed)
     base = scene(seed, cell)
     tray = base.scene.box
@@ -86,9 +86,16 @@ def layout(seed, cell, family="ordinary"):
             return None
         areas = np.sort(np.bincount(cc.ravel())[1:])
         padded = np.pad(mask, 1)
+        extremes = (int(areas[0]), int(areas[-1]))
+        if match_aspect and n >= 3:
+            extents = [
+                np.ptp(np.asarray(np.nonzero(cc == k)), axis=1) + 1
+                for k in range(1, n + 1)
+            ]
+            extremes += (max(side.max() / side.min() for side in extents),)
         return (
             (int(areas.sum()), int(sum(np.diff(padded, axis=j).sum() for j in (0, 1)))),
-            (int(areas[0]), int(areas[-1])),
+            extremes,
             core,
         )
 
@@ -119,6 +126,10 @@ def layout(seed, cell, family="ordinary"):
             one, two = [v[key][rng.integers(len(v[key]))] for v in pools]
             # New positions, proportions and orientations for the shared extreme objects in each pair.
             dims = [shape(s, np.exp(rng.uniform(-1.4, 1.4))) for s in (big, small)]
+            if match_aspect:
+                dims[1] = shape(
+                    small, np.exp(rng.choice([-1, 1]) * rng.uniform(2.6, 3.2))
+                )
             mids = one + two
             for _ in range(50):
                 xy = positions(rng, np.linalg.norm(dims, axis=1), 0.105, inner)
@@ -166,14 +177,14 @@ def layout(seed, cell, family="ordinary"):
     raise Reject(f"found {len(rows)} pairs")
 
 
-def run(dest, base, cell, count, family="ordinary"):
+def run(dest, base, cell, count, family="ordinary", match_aspect=False):
     folder = dest / f"cell-{cell}"
     folder.mkdir(parents=True, exist_ok=True)
     rows = []
     failed = []
     for j in range(5 * count):
         try:
-            arrays, r = layout(base + cell * 10000 + j, cell, family)
+            arrays, r = layout(base + cell * 10000 + j, cell, family, match_aspect)
         except Reject as e:
             failed.append([base + cell * 10000 + j, str(e)])
             continue
@@ -195,4 +206,5 @@ if __name__ == "__main__":
     p.add_argument(
         "--family", choices=["ordinary", "dominant", "dispersed"], default="ordinary"
     )
+    p.add_argument("--match-aspect", action="store_true")
     run(**vars(p.parse_args()))

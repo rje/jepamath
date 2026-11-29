@@ -47,19 +47,21 @@ def offered(vast, q):
 
 def compare(profile="ordinary8192"):
     m = load_job(f"cloud/jobs/hidden-one-{profile}.toml").machine
+    if profile.startswith("postlanding-"):
+        stage = profile.split("-")[-1]
+        sources = [r / stage, r / "weights"]
+        if stage == "opaque":
+            sources.append(r / "release")
+    else:
+        sources = [r / "reserved", r / f"qualified-{profile}"]
+    sources.extend(
+        [
+            r.parent / "site-choice-s0/payload/plain0",
+            r.parent / "site-choice-s0/payload/plain1",
+        ]
+    )
     incoming = (
-        sum(
-            p.stat().st_size
-            for d in (
-                r / "reserved",
-                r / f"qualified-{profile}",
-                r.parent / "site-choice-s0/payload/plain0",
-                r.parent / "site-choice-s0/payload/plain1",
-            )
-            for p in d.glob("*")
-            if p.is_file()
-        )
-        / 1e9
+        sum(p.stat().st_size for d in sources for p in d.glob("*") if p.is_file()) / 1e9
     )
     api = Vast(vast_key(load_project("cloud/cloudrun.toml").vast_env))
 
@@ -180,7 +182,14 @@ if __name__ == "__main__":
     p.add_argument("--max-estimate", type=float)
     p.add_argument(
         "--profile",
-        choices=("ordinary8192", "patch-focus", "phase", "routing"),
+        choices=(
+            "ordinary8192",
+            "patch-focus",
+            "phase",
+            "routing",
+            "postlanding-open",
+            "postlanding-opaque",
+        ),
         default="ordinary8192",
     )
     a = p.parse_args()
@@ -188,6 +197,8 @@ if __name__ == "__main__":
         r = Path("/mnt/data/jepamath/screen-phase")
     if a.profile == "routing":
         r = Path("/mnt/data/jepamath/screen-routing")
+    if a.profile.startswith("postlanding-"):
+        r = Path("/mnt/data/jepamath/postlanding-80m")
     if a.mode:
         if not a.machines:
             raise SystemExit("Specify approved machines")

@@ -27,7 +27,7 @@ def qualify(root):
             or r["file"] != f"cell-{c}/{s}.npz"
         ):
             raise ValueError("Wrong seed block")
-    controls = analyze(scenes, 256)
+    controls = analyze(scenes, 256, workers=8)
     atomic_json(root / "unweighted-controls.json", controls)
     out = root / "inputs"
     out.mkdir(exist_ok=True)

@@ -1,6 +1,8 @@
 """Measure camera legibility and scalar shortcuts across independently varied size and field settings."""
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -58,50 +60,61 @@ def trial(values):
     return np.array([v[0] for v in results]), np.array([v[1] for v in results])
 
 
-def analyze(root, layouts=16):
+def layout_controls(root, r):
     records = []
-    allmetrics = []
-    ids = []
-    mincore = 10**6
-    for c in range(4):
-        for r in json.loads((root / f"cell-{c}/manifest.json").read_text())["rows"]:
-            p = root / r["file"]
-            if hashlib.sha256(p.read_bytes()).hexdigest() != r["sha256"]:
-                raise ValueError("Changed pilot")
-            with np.load(p) as z:
-                frames = z["images"].reshape(60, 4, 128, 128, 3)[:, -1]
-                keep = z["box"].repeat(8, 0).repeat(8, 1) & ~z["hopper"]
-                descriptions = []
-                for idx, d in enumerate(r["displays"]):
-                    n, s, f, rep = np.unravel_index(idx, (3, 2, 2, 5))
-                    if (d["count"], d["size"], d["field"], d["replicate"]) != (
-                        n + 2,
-                        s,
-                        f,
-                        rep,
-                    ):
-                        raise ValueError("Different bank ordering")
-                    desc = describe(frames[idx], z["empty"][-1], keep, d)
-                    descriptions.append(desc)
-                    mincore = min(mincore, d["min_core_pixels"])
-                    records.append(
-                        dict(
-                            seed=r["seed"],
-                            count=d["count"],
-                            size=s.item(),
-                            field=f.item(),
-                            rep=rep.item(),
-                            **desc,
-                        )
-                    )
-                vals = {
-                    k: np.asarray([a[k] for a in descriptions]).reshape(3, 4, 5)
-                    for k in descriptions[0]
-                }
-                allmetrics.append({k: trial(v)[0] for k, v in vals.items()})
-                ids.append(r["seed"])
-    if len(set(ids)) != layouts:
-        raise ValueError("Incomplete development pilot")
+    p = root / r["file"]
+    if hashlib.sha256(p.read_bytes()).hexdigest() != r["sha256"]:
+        raise ValueError("Changed pilot")
+    with np.load(p) as z:
+        frames = z["images"].reshape(60, 4, 128, 128, 3)[:, -1]
+        keep = z["box"].repeat(8, 0).repeat(8, 1) & ~z["hopper"]
+        descriptions = []
+        empty = z["empty"][-1]
+        for idx, d in enumerate(r["displays"]):
+            n, s, f, rep = np.unravel_index(idx, (3, 2, 2, 5))
+            if (d["count"], d["size"], d["field"], d["replicate"]) != (
+                n + 2,
+                s,
+                f,
+                rep,
+            ):
+                raise ValueError("Different bank ordering")
+            desc = describe(frames[idx], empty, keep, d)
+            descriptions.append(desc)
+            records.append(
+                dict(
+                    seed=r["seed"],
+                    count=d["count"],
+                    size=s.item(),
+                    field=f.item(),
+                    rep=rep.item(),
+                    **desc,
+                )
+            )
+        vals = {
+            k: np.asarray([a[k] for a in descriptions]).reshape(3, 4, 5)
+            for k in descriptions[0]
+        }
+    return records, {k: trial(v)[0] for k, v in vals.items()}
+
+
+def analyze(root, layouts=16, workers=1):
+    rows = [
+        r
+        for c in range(4)
+        for r in json.loads((root / f"cell-{c}/manifest.json").read_text())["rows"]
+    ]
+    if len(rows) != layouts or len({r["seed"] for r in rows}) != layouts:
+        raise ValueError("Incomplete layout inventory")
+    worker = partial(layout_controls, root)
+    if workers == 1:
+        detail = list(map(worker, rows))
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            detail = list(pool.map(worker, rows, chunksize=2))
+    records = [r for part, _ in detail for r in part]
+    allmetrics = [scores for _, scores in detail]
+    mincore = min(d["min_core_pixels"] for r in rows for d in r["displays"])
     stats = {}
     rare = {}
     for k in allmetrics[0]:
@@ -135,5 +148,6 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("root", type=Path)
     p.add_argument("--layouts", type=int, default=16)
+    p.add_argument("--workers", type=int, default=1)
     a = p.parse_args()
-    print(json.dumps(analyze(a.root, a.layouts), indent=2, allow_nan=False))
+    print(json.dumps(analyze(a.root, a.layouts, a.workers), indent=2, allow_nan=False))

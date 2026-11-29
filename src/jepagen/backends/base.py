@@ -221,7 +221,12 @@ class ClawController:
     def _resolve_target(self, i: int, name: str, tr: Transfer):
         poses = self.get_poses()
         if name == "approach":
-            self.target_oid = pick_topmost(self.ep, tr.src, poses, set())
+            if tr.pick_id is None:
+                self.target_oid = pick_topmost(self.ep, tr.src, poses, set())
+            elif tr.pick_id in poses and classify_region(self.ep, poses[tr.pick_id][0], False) == tr.src:
+                self.target_oid = tr.pick_id
+            else:
+                raise RuntimeError(f"selected object {tr.pick_id} is outside source {tr.src}")
             p, _ = poses[self.target_oid]
             return (p[0], p[1], self.travel_z)
         if name == "descend":

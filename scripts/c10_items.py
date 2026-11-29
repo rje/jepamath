@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from itertools import chain
 import os
 import sys
 
@@ -76,15 +77,18 @@ def make_sources(base, seed: int) -> dict:
     return out
 
 
-def main():
+def main(source_builder=make_sources, clips_per_scene=len(HISTORIES), extra_arrays=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
     ap.add_argument("--template", default=os.path.join(HERE, "..", "configs", "v4b_small.yaml"))
     ap.add_argument("--seeds", type=int, nargs=2, required=True)
+    ap.add_argument("--pilot-records", help="prior pilot items.jsonl: try these seeds first within --seeds")
     ap.add_argument("--per-shape", type=int, required=True)
     ap.add_argument("--max-render-fps", type=float, default=60.0)
-    ap.add_argument("--batch", type=int, default=3, help="scenes per render batch (17 clips each; engine max 64)")
+    ap.add_argument("--batch", type=int, default=64 // clips_per_scene, help="scenes per render batch (engine max 64 clips)")
     a = ap.parse_args()
+    if not 1 <= a.batch <= 64 // clips_per_scene:
+        raise SystemExit("render batch exceeds engine capacity")
     if os.path.exists(a.out) and os.listdir(a.out):
         raise SystemExit(f"{a.out} is not empty: refusing to append")
     os.makedirs(a.out, exist_ok=True)
@@ -141,12 +145,21 @@ def main():
                    "transfers": trecs, "episodes": {k: h[k].model_dump() for k in names}}
             np.savez_compressed(os.path.join(a.out, f"source_{seed:09d}.npz"),
                                 frames=np.stack([downsample(clips[k].frames, RES) for k in names]),
-                                box_tokens=box_tokens(ep0), hopper_px=m, hopper_ring=ring)
+                                box_tokens=box_tokens(ep0), hopper_px=m, hopper_ring=ring,
+                                **(extra_arrays(clips, names, ctx) if extra_arrays else {}))
             log.write(json.dumps(rec, default=float) + "\n"); log.flush()
             kept[shape] += 1
         pending.clear()
 
-    for seed in range(*a.seeds):
+    seeds = range(*a.seeds)
+    preferred = []
+    if a.pilot_records:
+        with open(a.pilot_records) as records:
+            preferred = list(dict.fromkeys(json.loads(line)["seed"] for line in records))
+        if any(seed not in seeds for seed in preferred):
+            raise ValueError("prior pilot seeds outside the requested range")
+    previous = set(preferred)
+    for seed in chain(preferred, (s for s in seeds if s not in previous)):
         if all(v >= a.per_shape for v in kept.values()):
             break
         if kept[SHAPES[seed % 3]] >= a.per_shape:
@@ -155,7 +168,7 @@ def main():
         if not base_ok(base):
             continue
         try:
-            h = make_sources(base, seed)
+            h = source_builder(base, seed)
         except ValueError as ex:
             rej.write(json.dumps({"seed": seed, "reasons": [f"build: {ex}"]}) + "\n"); rej.flush()
             continue

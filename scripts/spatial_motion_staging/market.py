@@ -45,19 +45,13 @@ def offered(vast, q):
     return vast.call("GET", "/bundles/?q=" + quote(json.dumps(q))).get("offers", [])
 
 
-def compare(seed):
-    m = load_job(f"cloud/jobs/{r.name}-s{seed}.toml").machine
+def compare(seed, *, job=None, sources=None, quote_path=None):
+    job = job or f"{r.name}-s{seed}"
+    m = load_job(f"cloud/jobs/{job}.toml").machine
+    if sources is None:
+        sources = (r / "payload", r.parent / f"site-choice-s0/payload/plain{seed}")
     incoming = (
-        sum(
-            p.stat().st_size
-            for d in (
-                r / "payload",
-                r.parent / f"site-choice-s0/payload/plain{seed}",
-            )
-            for p in d.glob("*")
-            if p.is_file()
-        )
-        / 1e9
+        sum(p.stat().st_size for d in sources for p in d.glob("*") if p.is_file()) / 1e9
     )
     api = Vast(vast_key(load_project("cloud/cloudrun.toml").vast_env))
 
@@ -119,7 +113,7 @@ def compare(seed):
         mode: next((o for o in rows if o["mode"] == mode), None)
         for mode in ("bid", "on-demand")
     }
-    path = r / f"quote-s{seed}.json"
+    path = quote_path or r / f"quote-s{seed}.json"
     path.write_text(
         json.dumps(
             dict(
@@ -136,7 +130,9 @@ def compare(seed):
     print(json.dumps(best, indent=1), flush=True)
 
 
-def launch(seed, mode, allow, act, max_estimate):
+def launch(seed, mode, allow, act, max_estimate, *, job=None, quote_path=None):
+    job = job or f"{r.name}-s{seed}"
+    quote_path = quote_path or r / f"quote-s{seed}.json"
     if not set(allow) <= set(known):
         raise ValueError("Unverified host requested.")
 
@@ -144,11 +140,14 @@ def launch(seed, mode, allow, act, max_estimate):
         def search(self, m, gpu):
             rows = offered(self, query(mode, gpu, allow, m.min_disk_gb))
             rows = [o for o in rows if o.get("machine_id") in allow]
-            size = json.loads((r / f"quote-s{seed}.json").read_text())["incoming_gb"]
+            size = json.loads(quote_path.read_text())["incoming_gb"]
             return [
                 o
-                for rate, _, o in rank(rows, m, size)
-                if episode_cost(rate, o, m, size) <= max_estimate
+                for rate, on_demand, o in rank(rows, m, size)
+                if episode_cost(
+                    rate + (0 if on_demand else o["storage_total_cost"]), o, m, size
+                )
+                <= max_estimate
             ]
 
     orig = cli.load_job
@@ -161,11 +160,7 @@ def launch(seed, mode, allow, act, max_estimate):
 
     cli.Vast = ProvenHost
     cli.load_job = adjusted
-    return cli.main(
-        ["launch", f"{r.name}-s{seed}", "--yes"]
-        if act
-        else ["plan", f"{r.name}-s{seed}"]
-    )
+    return cli.main(["launch", job, "--yes"] if act else ["plan", job])
 
 
 def main():

@@ -25,5 +25,12 @@ case "$action" in
     "$p" -m cloudrun push-data "$r/weights" data/signed-learning-99m-models-v1 > "$r/upload-models.log"
     "$p" -m cloudrun push-data "$r/heldout" data/signed-learning-99m-v1 > "$r/upload-heldout.log"
     ;;
+  quote-eval) "$p" scripts/signed_visual/eval_market.py;;
+  run-eval)
+    "$p" scripts/signed_visual/eval_market.py "$@" --launch > "$r/eval-cloud.log" 2>&1
+    "$p" -m cloudrun status hidden-one-signed-learning > "$r/eval-status.log"
+    "$p" -m cloudrun pull hidden-one-signed-learning "$r/results" > "$r/eval-pull.log"
+    "$p" scripts/signed_visual/evaluate.py audit "$r/heldout" "$r/weights" /mnt/data/jepamath/site-choice-s0/payload "$r/results" > "$r/eval-audit.log"
+    ;;
   *) exit 2;;
 esac

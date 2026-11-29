@@ -1,12 +1,13 @@
 """Verify canonical references, unchanged outside-mask pixels and independent manifests."""
 
 import argparse
-from pathlib import Path
 import json
+from pathlib import Path
+
 import numpy as np
-from parent_crosscheck import sha
-from paired_future_train import atomic_json
 from history_confirmation.common import canonical, checksum, verify_rows
+from paired_future_train import atomic_json
+from parent_crosscheck import sha
 
 
 def read(p):

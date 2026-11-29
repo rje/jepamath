@@ -1,7 +1,7 @@
 """Canonical input colors and fixed layout inventories for 82M and 83M."""
 
 import hashlib
-from pathlib import Path
+
 import numpy as np
 
 

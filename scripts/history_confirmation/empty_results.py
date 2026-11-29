@@ -1,9 +1,9 @@
 """Score absolute candidate choices for matched loaded and empty claw paths."""
 
 import numpy as np
+from site_choice_score import wins
 
 from jepatrain.placement_eval import intervals
-from site_choice_score import wins
 
 
 def measures(distances):

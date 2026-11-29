@@ -1,18 +1,24 @@
-from pathlib import Path
-import hashlib, json
+import hashlib
+import json
 from collections import Counter
+from pathlib import Path
+
 import numpy as np
-from jepatrain.placement_eval import intervals
 from site_choice_score import wins
+
+from jepatrain.placement_eval import intervals
+
+
+import sys
+import tarfile
+
+from history_confirmation.common import verify_rows
+from paired_future_train import atomic_json
 
 
 def sha(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
-
-import sys, tarfile
-from paired_future_train import atomic_json
-from history_confirmation.common import verify_rows
 
 r = Path(sys.argv[1]).resolve()
 threshold = json.loads(

@@ -2,14 +2,14 @@
 
 import io
 import json
-from pathlib import Path
-import tarfile
 import sys
-import numpy as np
+import tarfile
+from pathlib import Path
 
+import numpy as np
+from history_confirmation.common import verify_rows
 from paired_future_train import atomic_json
 from parent_crosscheck import sha
-from history_confirmation.common import verify_rows
 
 
 def split(root):

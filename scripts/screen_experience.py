@@ -132,7 +132,7 @@ def load_models(data, refs, m, arm):
     return models, anchor, located, start
 
 
-def prepare(data, m, models, anchor):
+def prepare_fit(data, m, models, anchor):
     rows = m["fit"]
     layouts = [r["seed"] for r in rows]
     if (
@@ -185,6 +185,12 @@ def prepare(data, m, models, anchor):
     fit = {k: pack[k] for k in ("x", "g", "target")}
     fit.update(hx=hx, hg=hg, weight=weight)
     del paired, pack
+    return fit
+
+
+def prepare(data, m, models, anchor):
+    fit = prepare_fit(data, m, models, anchor)
+    rows = m["fit"]
     test = {light: [] for light in ("lit", "unshadowed")}
     for i, row in enumerate(m["ordinary"]):
         p = data / "ordinary" / row["file"]

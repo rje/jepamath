@@ -1,0 +1,25 @@
+{
+  "parents": {
+    "plain0": {
+      "weights_100000.pt": "d0b8d6e45497f5d538e6fce216854813447b0fe0e832685a5c31a7aaee828d6d",
+      "args.json": "beaf4902e5409b51df474609d0a1dc11dbcee2e462e6b29204de91b0d69437cf"
+    },
+    "plain1": {
+      "weights_100000.pt": "356018d633ea7900da226b4979f3656255d5a313e29aaa38ef07e574a2615f11",
+      "args.json": "ac25f30804a8f9d0befd5b2f3771d31f8a6a17231f62e1f38b0da1a4f6887a6f"
+    }
+  },
+  "heads": {
+    "fit": "fb38e0c9d816319cfff19c9955f9eb6f8fd744dde3cc04536e6dcda5514d7623",
+    "heads": {
+      "plain0": {
+        "true": "b9eb7d5e385abf77db378f45753ab08267e643b74957ec2a7bc265dd8458e0b5",
+        "shuffled": "16ae4a747149bc3548775fab6902d77a12d468840dbacc7396a46cd981b61052"
+      },
+      "plain1": {
+        "true": "ee56ce4901c27543da29bf5f8665dbf08a6d0aa638c61c5479a5fe4d3530c879",
+        "shuffled": "71b3bd497cd5c85a125812d0b9cea133614cf8b1ff9b86e2223de12fb59edea9"
+      }
+    }
+  }
+}

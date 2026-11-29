@@ -19,7 +19,7 @@ from inventory_static.render import (
 )
 
 
-def layout(seed, cell):
+def layout(seed, cell, family="ordinary"):
     rng = np.random.default_rng(seed)
     base = scene(seed, cell)
     tray = base.scene.box
@@ -30,7 +30,13 @@ def layout(seed, cell):
     keep = box.repeat(8, 0).repeat(8, 1) & ~hopper
     height = 0.018
     total = np.pi * rng.uniform(0.045, 0.054) ** 2
-    big = rng.uniform(0.50, 0.61)
+    big = rng.uniform(
+        *{
+            "ordinary": (0.50, 0.61),
+            "dominant": (0.68, 0.75),
+            "dispersed": (0.48, 0.51),
+        }[family]
+    )
     small = rng.uniform(0.055, 0.080)
     middle = 1 - big - small
 
@@ -160,14 +166,14 @@ def layout(seed, cell):
     raise Reject(f"found {len(rows)} pairs")
 
 
-def run(dest, base, cell, count):
+def run(dest, base, cell, count, family="ordinary"):
     folder = dest / f"cell-{cell}"
     folder.mkdir(parents=True, exist_ok=True)
     rows = []
     failed = []
     for j in range(5 * count):
         try:
-            arrays, r = layout(base + cell * 10000 + j, cell)
+            arrays, r = layout(base + cell * 10000 + j, cell, family)
         except Reject as e:
             failed.append([base + cell * 10000 + j, str(e)])
             continue
@@ -186,4 +192,7 @@ if __name__ == "__main__":
     p.add_argument("dest", type=Path)
     for k in ("base", "cell", "count"):
         p.add_argument(k, type=int)
+    p.add_argument(
+        "--family", choices=["ordinary", "dominant", "dispersed"], default="ordinary"
+    )
     run(**vars(p.parse_args()))

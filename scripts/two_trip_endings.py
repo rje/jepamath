@@ -14,7 +14,7 @@ from reversal_items import box_tokens
 from two_trip_development import render_layout
 
 
-def make_bank(seed, worlds, settled, movies, limiter):
+def make_bank(seed, worlds, settled, movies, limiter, *, allow_empty=False):
     template = worlds[0].ep
     box = box_tokens(template)
     max_objects = len(template.objects)
@@ -62,8 +62,10 @@ def make_bank(seed, worlds, settled, movies, limiter):
     if list(map(len, positions)) != np.repeat(counts, 4).tolist() or any(events):
         raise ValueError("Candidate simulation changed the requested inventory")
     mask = box.repeat(8, 0).repeat(8, 1)
-    grouped = rgb.reshape(4, 4, 4, 128, 128, 3)
-    for i in range(4):
+    grouped = rgb.reshape(len(worlds), 4, 4, 128, 128, 3)
+    for i in range(len(worlds)):
+        if allow_empty and counts[i] == 0:
+            continue
         changed = (grouped[i] != movies[i, -4:][None]).any(-1).any(1)
         if np.min((changed & mask).sum(axis=(1, 2))) < 6:
             raise ValueError(

@@ -4,10 +4,10 @@ import argparse
 from pathlib import Path
 import json
 import numpy as np
-from scipy.ndimage import label
+from scipy.ndimage import find_objects, label
 
 
-def verify(root, exact_extremes=False):
+def verify(root, exact_extremes=False, exact_aspect=False):
     layouts = []
     for f in sorted(root.glob("cell-*/manifest.json")):
         for row in json.loads(f.read_text())["rows"]:
@@ -18,9 +18,16 @@ def verify(root, exact_extremes=False):
                 cues = []
                 for pair, group in enumerate(mask):
                     features = []
+                    aspects = []
                     for c, image in enumerate(group):
                         cc, n = label(image, np.ones((3, 3)))
                         assert n == 3 + c
+                        if exact_aspect:
+                            boxes = [
+                                (sy.stop - sy.start, sx.stop - sx.start)
+                                for sy, sx in find_objects(cc)
+                            ]
+                            aspects.append(max(max(side) / min(side) for side in boxes))
                         areas = np.bincount(cc.ravel())[1:]
                         padded = np.pad(image, 1).astype(np.int16)
                         outline = sum(
@@ -43,6 +50,10 @@ def verify(root, exact_extremes=False):
                             atol=0,
                         )
                         features.append([areas.max(), areas.min()])
+                    if exact_aspect and aspects[0] != aspects[1]:
+                        raise ValueError(
+                            "Maximum component aspect ratio differs in a matched pair"
+                        )
                     cues.append(features)
                 layouts.append(cues)
     assert layouts
@@ -71,6 +82,7 @@ def verify(root, exact_extremes=False):
         image_pairs=len(x) * 5,
         images=len(x) * 10,
         physically_matched_volume=True,
+        maximum_component_aspect_matched=True if exact_aspect else None,
         exact_rgb_extreme_areas=bool(np.all(gap == 0)),
         exact_rgb_area_and_perimeter=True,
         individual_cues=bycue,
@@ -81,7 +93,8 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("root", type=Path)
     p.add_argument("--exact-extremes", action="store_true")
+    p.add_argument("--exact-aspect", action="store_true")
     a = p.parse_args()
-    d = verify(a.root, a.exact_extremes)
+    d = verify(a.root, a.exact_extremes, a.exact_aspect)
     (a.root / "audit.json").write_text(json.dumps(d, indent=2) + "\n")
     print(d)

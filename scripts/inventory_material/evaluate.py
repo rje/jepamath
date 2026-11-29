@@ -22,6 +22,17 @@ def encode(path, target, heads):
     return patches, vals
 
 
+def save_embeddings(encoded, rows, split):
+    # One vector per picture for a later diagnostic; the primary comparison stays frozen.
+    for method in ("native", "original", "shifted"):
+        x = encoded[1][method]
+        if method == "native":
+            x = x.mean(1)
+        rows.setdefault(split + "_embedding_" + method, []).append(
+            x.reshape(5, 2, -1).cpu().numpy()
+        )
+
+
 def margins(query, bank, same):
     iq, a = query
     ib, b = bank
@@ -85,6 +96,7 @@ def main(data, models, refs, adapted, out):
         ids = {}
         for i, (f, _) in enumerate(splits["ordinary"]):
             a = encode(f, target, heads)
+            save_embeddings(a, rows, "ordinary")
             for k, v in margins(a, a, True).items():
                 rows.setdefault("within_" + k, []).append(v)
             if i % 16 == 15:
@@ -97,6 +109,8 @@ def main(data, models, refs, adapted, out):
         ):
             a = encode(f, target, heads)
             b = encode(g, target, heads)
+            save_embeddings(a, rows, "dominant")
+            save_embeddings(b, rows, "dispersed")
             for z in (a, b):
                 margins(z, z, True)
             ab = margins(a, b, False)

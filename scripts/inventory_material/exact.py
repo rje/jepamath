@@ -19,26 +19,9 @@ from inventory_static.render import (
 )
 
 
-def layout(seed, cell, family="ordinary", match_aspect=False):
-    rng = np.random.default_rng(seed)
-    base = scene(seed, cell)
+def render_stocks(base, height, sets):
     tray = base.scene.box
     origin = np.asarray(tray.center)
-    inner = np.asarray(tray.inner_size) / 2
-    box = box_tokens(base)
-    hopper, ring = hopper_px(base, 128, 8)
-    keep = box.repeat(8, 0).repeat(8, 1) & ~hopper
-    height = 0.018
-    total = np.pi * rng.uniform(0.045, 0.054) ** 2
-    big = rng.uniform(
-        *{
-            "ordinary": (0.50, 0.61),
-            "dominant": (0.68, 0.75),
-            "dispersed": (0.48, 0.51),
-        }[family]
-    )
-    small = rng.uniform(0.055, 0.080)
-    middle = 1 - big - small
 
     def construct(parts):
         items = [
@@ -61,12 +44,35 @@ def layout(seed, cell, family="ordinary", match_aspect=False):
         ]
         return RustBackend(ep.model_copy(update=dict(objects=objects)), None)
 
+    sims = [construct(s) for s in sets]
+    for s in sims:
+        s.step_to(0.75)
+    rgb, seg = jepamath_engine.render_batch([s.eng for s in sims])
+    return downsample(rgb, 128), seg
+
+
+def layout(seed, cell, family="ordinary", match_aspect=False):
+    rng = np.random.default_rng(seed)
+    base = scene(seed, cell)
+    tray = base.scene.box
+    inner = np.asarray(tray.inner_size) / 2
+    box = box_tokens(base)
+    hopper, ring = hopper_px(base, 128, 8)
+    keep = box.repeat(8, 0).repeat(8, 1) & ~hopper
+    height = 0.018
+    total = np.pi * rng.uniform(0.045, 0.054) ** 2
+    big = rng.uniform(
+        *{
+            "ordinary": (0.50, 0.61),
+            "dominant": (0.68, 0.75),
+            "dispersed": (0.48, 0.51),
+        }[family]
+    )
+    small = rng.uniform(0.055, 0.080)
+    middle = 1 - big - small
+
     def render(sets):
-        sims = [construct(s) for s in sets]
-        for s in sims:
-            s.step_to(0.75)
-        rgb, seg = jepamath_engine.render_batch([s.eng for s in sims])
-        return downsample(rgb, 128), seg
+        return render_stocks(base, height, sets)
 
     def shape(share, aspect):
         return (

@@ -12,6 +12,7 @@ from history_confirmation.score import score_item
 from history_confirmation.empty_results import measures
 from jepatrain.placement_eval import intervals
 from payload_history import HistoryCorrection, history_grids
+from site_choice_score import wins
 from postlanding_score import read
 from postlanding_rules import verify_block, identity
 
@@ -130,10 +131,21 @@ def run(data, out, primary=None):
                 for win in ("late", "still_late"):
                     first = np.array([r[name][win] for r in registered])
                     second = np.array([r[name][win] for r in rows])
-                    left = measures(first)
-                    right = measures(second)
-                    if any(not np.array_equal(left[k], right[k]) for k in left):
-                        raise ValueError("Original decisions differ", name, win)
+
+                    def decisions(d):
+                        nominated = np.stack((d[:, :, 0, 1], d[:, :, 1, 2]), axis=-1)
+                        margin = d[:, :, :, 0] - nominated
+                        return wins(margin), wins(margin[:, 0] - margin[:, 1])
+
+                    if any(
+                        not np.array_equal(a, b)
+                        for a, b in zip(
+                            decisions(first), decisions(second), strict=True
+                        )
+                    ):
+                        raise ValueError(
+                            "Original path-level decisions differ", name, win
+                        )
                     max_diff = max(max_diff, float(np.max(np.abs(first - second))))
         comparisons = {}
         for a, b in (

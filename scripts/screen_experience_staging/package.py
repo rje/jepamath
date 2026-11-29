@@ -13,6 +13,7 @@ from physical import physics
 from jepagen.sampler import Template, load_yaml
 from paired_future_train import atomic_json
 from phase_routing import moving
+from patch_focus import group_weights
 from parent_crosscheck import sha
 
 
@@ -216,6 +217,17 @@ def finalize(study):
         reserved = {r["seed"] for r in read(study / "confirm-rows.json")}
         if reserved.intersection(r["seed"] for r in m["fit"] + m["ordinary"]):
             raise ValueError("Hidden panel collision")
+    weights = {}
+    for row in m["fit"]:
+        raw = study / "fit" / row["file"]
+        if sha(raw) != row["sha256"]:
+            raise ValueError("Changed source for revealed-outcome saliency")
+        with np.load(raw) as z:
+            w, _ = group_weights(z["open_queries"], z["open_box"], row["seed"], 0)
+            weights[str(row["seed"])] = w
+    saliency = out / "fit-weights.npz"
+    np.savez_compressed(saliency, **weights)
+    m["fit_weights_sha256"] = sha(saliency)
     atomic_json(out / "manifest.json", m)
     print(
         "Training and ordinary eligibility materials ready",

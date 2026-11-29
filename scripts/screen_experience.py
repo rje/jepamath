@@ -16,7 +16,6 @@ from mixed_motion_train import MotionForecast, inputs, grouped_loss, stack_fit
 from paired_future_train import MILESTONES, STEPS, atomic_json, save
 from parent_crosscheck import sha
 from phase_routing import bank_distance, moving, restore
-from patch_focus import group_weights
 
 
 def read(p):
@@ -143,7 +142,13 @@ def prepare(data, m, models, anchor):
     ):
         raise ValueError("Wrong fit inventory")
     paired = [[], []]
-    weights = []
+    wfile = data / "fit-weights.npz"
+    if sha(wfile) != m["fit_weights_sha256"]:
+        raise ValueError("Revealed-outcome saliency checksum")
+    with np.load(wfile) as stored:
+        if set(stored.files) != {str(seed) for seed in layouts}:
+            raise ValueError("Fit weights layout identity")
+        weights = [torch.from_numpy(stored[str(seed)]) for seed in layouts]
     for i, row in enumerate(rows):
         p = data / "fit" / row["file"]
         if sha(p) != row["sha256"]:
@@ -151,8 +156,8 @@ def prepare(data, m, models, anchor):
         with np.load(p) as z:
             op = encode(z, "open", models, anchor, True)
             hidden = encode(z, "hidden", models, anchor, True)
-            w, _ = group_weights(z["open_queries"], z["open_box"], row["seed"], 0)
-            weights.append(torch.from_numpy(w))
+            if len(weights[i]) != z["open_box"].sum():
+                raise ValueError("Revealed weights do not match this layout")
             for pending, view in zip(paired, (op, hidden), strict=True):
                 x, g, _ = view["features"]["late"]
                 # Actual revealed open targets are shared across both matched views.

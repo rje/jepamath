@@ -47,7 +47,10 @@ def offered(vast, q):
 
 def compare(profile="ordinary8192"):
     m = load_job(f"cloud/jobs/hidden-one-{profile}.toml").machine
-    if profile.startswith("postlanding-"):
+    if profile == "late-curve":
+        prior = r.parent / "postlanding-80m"
+        sources = [prior / "open", prior / "opaque", prior / "weights", r / "weights"]
+    elif profile.startswith("postlanding-"):
         stage = profile.split("-")[-1]
         sources = [r / stage, r / "weights"]
         if stage == "opaque":
@@ -190,12 +193,15 @@ if __name__ == "__main__":
             "patch-focus",
             "phase",
             "routing",
+            "late-curve",
             "postlanding-open",
             "postlanding-opaque",
         ),
         default="ordinary8192",
     )
     a = p.parse_args()
+    if a.profile == "late-curve":
+        r = Path("/mnt/data/jepamath/late-learning-curve")
     if a.profile == "phase":
         r = Path("/mnt/data/jepamath/screen-phase")
     if a.profile == "routing":

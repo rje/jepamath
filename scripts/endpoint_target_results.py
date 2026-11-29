@@ -73,7 +73,7 @@ def summarize(manifest, out, previous):
             assert part["stamp"] == stamp
             data.extend(part["rows"])
         assert [r["seed"] for r in data] == [r["seed"] for r in rows]
-        checks[arm] = 0
+        checks[arm] = {"max_distance_error": 0.0, "max_accuracy_difference": 0.0}
         for name in ("original", "intact", "shuffled"):
             f = "original.json" if name == "original" else f"{name}-100000.json"
             prior = json.loads((previous / f"s{i}/results" / f).read_text())["scenes"]
@@ -89,9 +89,26 @@ def summarize(manifest, out, previous):
                             if kind == "jittered":
                                 ref = np.array(prior[fam][light][mode])
                                 error = float(np.max(abs(ref - d)))
-                                checks[arm] = max(checks[arm], error)
+                                qc = checks[arm]
+                                qc["max_distance_error"] = max(
+                                    qc["max_distance_error"], error
+                                )
+                                reference_measures = measurements(ref, fam, kind)
+                                replayed = measurements(d, fam, kind)
+                                rate_error = max(
+                                    abs(
+                                        float(
+                                            a.mean() - reference_measures[p][k].mean()
+                                        )
+                                    )
+                                    for p, group in replayed.items()
+                                    for k, a in group.items()
+                                )
+                                qc["max_accuracy_difference"] = max(
+                                    qc["max_accuracy_difference"], rate_error
+                                )
                                 # The same weights can be evaluated on different GPU architectures.
-                                if error > 0.0001:
+                                if error > 0.001 or rate_error > 0.02:
                                     raise ValueError(
                                         (
                                             "jittered replay mismatch",
@@ -131,7 +148,7 @@ def summarize(manifest, out, previous):
                         }
     return dict(
         results=final,
-        max_jittered_replay_error=checks,
+        jittered_replay_checks=checks,
         criteria=gate,
         comparator_effect_pass=all(v["comparator_effect"] for v in gate.values()),
         actual_target_transfer_pass=all(

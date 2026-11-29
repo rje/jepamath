@@ -13,7 +13,9 @@ from visible_factorial_controls import analyze
 from visible_factorial_balance import compute
 
 
-def qualify(root):
+def qualify(root, *, first=103000000, registration=None, identity=None):
+    registration = registration or root
+    identity = identity or Path(__file__).with_name("input-identity.json")
     scenes = root / "scenes"
     m = [json.loads((scenes / f"cell-{c}/manifest.json").read_text()) for c in range(4)]
     rows = [r for j in m for r in j["rows"]]
@@ -23,7 +25,7 @@ def qualify(root):
         c = i // 64
         s = r["seed"]
         if (
-            not 103000000 + c * 10000 <= s < 103000000 + c * 10000 + 768
+            not first + c * 10000 <= s < first + c * 10000 + 768
             or r["file"] != f"cell-{c}/{s}.npz"
         ):
             raise ValueError("Wrong seed block")
@@ -74,7 +76,7 @@ def qualify(root):
         total_displays=15360,
         model_counts=[3, 4],
         included_displays=10240,
-        source_commit=(root / "generator-commit").read_text().strip(),
+        source_commit=(registration / "generator-commit").read_text().strip(),
         weights=sha(out / "weights.npz"),
         model_results=None,
     )
@@ -86,7 +88,7 @@ def qualify(root):
         for r in rows:
             tar.add(scenes / r["file"], arcname=r["file"])
     archive.with_suffix(".part").replace(archive)
-    protocol = sha(root / "frozen-protocol.md")
+    protocol = sha(registration / "frozen-protocol.md")
     m = dict(
         rows=[{k: r[k] for k in ("file", "seed", "sha256")} for r in rows],
         qualification=sha(root / "qualification.json"),
@@ -99,7 +101,7 @@ def qualify(root):
     )
     atomic_json(out / "manifest.json", m)
     atomic_json(
-        Path(__file__).with_name("input-identity.json"),
+        identity,
         dict(manifest=sha(out / "manifest.json"), qualified=True),
     )
     print(

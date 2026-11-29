@@ -43,7 +43,7 @@ def load_heads(weights, m, parent, net):
 
 
 @torch.inference_mode()
-def score_layout(z, models, heads):
+def score_layout(z, models, heads, *, teacher_choices=False):
     device = next(models[0].parameters()).device
     q, fill = canonical(z["queries"], z["hopper"], z["ring"])
     tok = np.flatnonzero(z["box"])
@@ -79,6 +79,18 @@ def score_layout(z, models, heads):
         )
 
     still = distance(b)
+    if teacher_choices:
+        if not torch.equal(actual[1], actual[3]):
+            if not np.array_equal(q[1, -4:], q[3, -4:]):
+                raise ValueError("The two unchanged teachers differ")
+        teacher = actual[[2, 1, 0]]
+        return {
+            arm: dict(
+                bank=distance(x),
+                teacher=(x[:, None] - teacher[None]).abs().mean(-1).mean(-1).cpu().tolist(),
+            )
+            for arm, x in pred.items()
+        }
     return dict(
         visible=distance(actual[:4]),
         still=still,

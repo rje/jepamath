@@ -88,7 +88,7 @@ for study in (
     if p.exists():
         known.update(x["seed"] for x in json.loads(p.read_text())["rows"])
         source_manifests.append((study, digest(p)))
-if first_seed == 70000000:
+if first_seed in (70000000, 72000000):
     extra_paths = [
         r.parent / "hidden-one/reserved/manifest.json",
         r.parent / "ordinary-scale/payload/plain0/manifest.json",
@@ -98,6 +98,12 @@ if first_seed == 70000000:
             for c in range(4)
         ),
     ]
+    if first_seed == 72000000:
+        extra_paths.append(r.parent / "screen-phase/reserved/manifest.json")
+        extra_paths.extend(
+            r.parent / f"phase-routing/ordinary-confirm/test-{c}/manifest.json"
+            for c in range(4)
+        )
     for path in extra_paths:
         inventory = json.loads(path.read_text())["rows"]
         known.update(row["seed"] for row in inventory)

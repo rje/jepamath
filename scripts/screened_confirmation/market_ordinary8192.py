@@ -180,12 +180,14 @@ if __name__ == "__main__":
     p.add_argument("--max-estimate", type=float)
     p.add_argument(
         "--profile",
-        choices=("ordinary8192", "patch-focus", "phase"),
+        choices=("ordinary8192", "patch-focus", "phase", "routing"),
         default="ordinary8192",
     )
     a = p.parse_args()
     if a.profile == "phase":
         r = Path("/mnt/data/jepamath/screen-phase")
+    if a.profile == "routing":
+        r = Path("/mnt/data/jepamath/screen-routing")
     if a.mode:
         if not a.machines:
             raise SystemExit("Specify approved machines")

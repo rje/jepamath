@@ -29,7 +29,7 @@ def windows(q, hidden):
 
 
 @torch.inference_mode()
-def score_scene(z, light, models, head, original=None):
+def score_scene(z, light, models, head, original=None, varied=None):
     hidden = light == "hidden"
     keys = ["visible", "pre", "early", "still_early", "late", "still_late"] + (
         ["carry_then_covered"] if hidden else []
@@ -42,12 +42,22 @@ def score_scene(z, light, models, head, original=None):
         reps["bank"] = bank
         return []
 
+    routes = {}
+
+    def observed_windows(q):
+        for key, frames in windows(q, hidden):
+            if varied is not None:
+                from screened_confirmation.routing import moving
+
+                routes[key] = moving(frames, z[light + "_hopper"])
+            yield key, frames
+
     scene(
         z,
         light + "_",
         *models,
         False,
-        windows=lambda q: windows(q, hidden),
+        windows=observed_windows,
         compare_candidates=collect,
     )
 
@@ -61,12 +71,25 @@ def score_scene(z, light, models, head, original=None):
     if reps["visible"].is_cuda:
         torch.set_float32_matmul_precision("high")
     try:
-        return score_windows(keys, reps, head, original, out, dist)
+        if varied is None:
+            return score_windows(keys, reps, head, original, out, dist)
+        visible = out["visible"]
+        record = score_windows(keys, reps, head, original, {}, dist, varied, routes)
+        return dict(
+            routes={k: v.tolist() for k, v in routes.items()},
+            **{
+                method: {
+                    "visible": visible,
+                    **{k: vals[method] for k, vals in record.items()},
+                }
+                for method in ("located", "varied", "routed")
+            },
+        )
     finally:
         torch.set_float32_matmul_precision(previous_precision)
 
 
-def score_windows(keys, reps, head, original, out, dist):
+def score_windows(keys, reps, head, original, out, dist, varied=None, routes=None):
     for k in keys[1:]:
         ref = (
             reps["pre"]
@@ -91,7 +114,21 @@ def score_windows(keys, reps, head, original, out, dist):
             current = {mode: reps[k], "still": ref, "pre": reps["pre"]}
             x, g = inputs(current, original, mode)
             device = reps[k].device
-            forecast = head(x.to(device), g.to(device))
+            x, g = x.to(device), g.to(device)
+            forecast = head(x, g)
+            if varied is not None:
+                rest = varied(x, g)
+                selected = torch.where(
+                    torch.as_tensor(routes[k], device=device)[:, None, None],
+                    forecast,
+                    rest,
+                )
+                out[k] = {
+                    "located": dist(forecast),
+                    "varied": dist(rest),
+                    "routed": dist(selected),
+                }
+                continue
         out[k] = dist(forecast)
     return out
 

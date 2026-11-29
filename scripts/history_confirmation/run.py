@@ -18,6 +18,10 @@ import numpy as np
 
 def validate(spec, panel, stage):
     meta = read(panel)
+    pinfile = Path(__file__).with_name("frozen-inputs.json")
+    pin = read(pinfile)
+    if spec["input_lock"] != sha(pinfile) or spec["panels"] != pin["panels"]:
+        raise ValueError("Registration and data inventory differ")
     if (
         spec["study"] != "81M-loaded-history"
         or spec["step"] != 100000
@@ -25,6 +29,8 @@ def validate(spec, panel, stage):
     ):
         raise ValueError("Different score-stage data or source weights")
     ids = verify_rows(meta["rows"], 82 if stage == "payload" else 83)
+    if identity(ids) != pin["ordered_layouts"][stage]:
+        raise ValueError("Held layout order differs from registration")
     return meta, ids
 
 

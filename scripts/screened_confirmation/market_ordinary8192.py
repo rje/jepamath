@@ -153,8 +153,11 @@ def launch(mode, allow, act, profile="ordinary8192", max_estimate=None):
             down = json.loads((r / f"quote-{profile}.json").read_text())["incoming_gb"]
             return [
                 o
-                for rate, _, o in rank(rows, m, down)
-                if episode_cost(rate, o, m, down) <= max_estimate
+                for rate, on_demand, o in rank(rows, m, down)
+                if episode_cost(
+                    rate + (0 if on_demand else o["storage_total_cost"]), o, m, down
+                )
+                <= max_estimate
             ]
 
     orig = cli.load_job

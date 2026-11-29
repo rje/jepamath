@@ -153,7 +153,32 @@ def launch(mode, allow, act, profile="ordinary8192", max_estimate=None):
     if not set(allow) <= set(known):
         raise ValueError("Unverified host requested.")
 
+    if mode == "bid":
+        import cloudrun.vast as vast_module
+
+        def strict_bid(o, machine):
+            floor = float(o.get("min_bid") or 0)
+            cap = machine.max_price_per_gpu * machine.num_gpus
+            if not 0 < floor <= cap:
+                return None
+            return round(min(floor * machine.bid_multiplier, cap), 4), False
+
+        vast_module.planned_rate = strict_bid
+
     class ProvenHost(Vast):
+        def rent(self, offer_id, body):
+            if mode == "bid" and not (body.get("price") or 0) > 0:
+                raise ValueError(
+                    "Interruptible contract requires an explicit positive bid"
+                )
+            if mode == "on-demand" and "price" in body:
+                raise ValueError("Unexpected price bid for an on-demand contract")
+            print(
+                f"verified rent request mode={mode} offer={offer_id} explicit_bid={body.get('price')}",
+                flush=True,
+            )
+            return super().rent(offer_id, body)
+
         def search(self, m, gpu):
             rows = offered(self, query(mode, gpu, allow, m.min_disk_gb))
             rows = [o for o in rows if o.get("machine_id") in allow]

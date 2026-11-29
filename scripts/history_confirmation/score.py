@@ -10,10 +10,24 @@ from history_confirmation.common import canonical
 
 
 @torch.inference_mode()
-def score_item(z, stage, models, anchor, early, rest, corrections, history_grids):
+def score_item(
+    z,
+    stage,
+    models,
+    anchor,
+    early,
+    rest,
+    corrections,
+    history_grids,
+    extra_corrections=None,
+):
     """Inputs contain all three predictors' identical observations and clean candidate banks."""
     if set(corrections) != {"intact", "permuted"}:
         raise ValueError("Expected the two pre-registered training arms")
+    if extra_corrections:
+        if {"intact", "permuted", "starting"} & set(extra_corrections):
+            raise ValueError("Duplicate correction")
+        corrections = {**corrections, **extra_corrections}
     payload = stage == "payload"
     hidden = stage != "open"
     pre = "" if payload else ("hidden_" if hidden else "open_")
@@ -55,7 +69,7 @@ def score_item(z, stage, models, anchor, early, rest, corrections, history_grids
         return (d.reshape(2, 2, 3) if payload else d).tolist()
 
     visible = distance(reps["visible"])
-    out = {k: {"visible": visible} for k in ("starting", "intact", "permuted")}
+    out = {k: {"visible": visible} for k in ("starting", *corrections)}
     previous = torch.get_float32_matmul_precision()
     device = reps["pre"].device
     if device.type == "cuda":

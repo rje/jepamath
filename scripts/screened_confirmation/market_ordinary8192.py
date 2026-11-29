@@ -47,7 +47,13 @@ def offered(vast, q):
 
 def compare(profile="ordinary8192"):
     m = load_job(f"cloud/jobs/hidden-one-{profile}.toml").machine
-    if profile.startswith("history-"):
+    if profile == "payload-checkpoint":
+        sources = [
+            r / "extra",
+            r.parent / "history-confirm/weights",
+            r.parent / "history-82m/reserved",
+        ]
+    elif profile.startswith("history-"):
         stage = profile.split("-")[-1]
         folder = r.parent / ("history-82m" if stage == "payload" else "history-83m")
         sources = [

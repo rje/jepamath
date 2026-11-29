@@ -154,6 +154,10 @@ def planned_rate(o: dict, m: Machine) -> tuple[float, bool] | None:
     od = o.get("dph_total")
     if not m.interruptible:
         return (od, True) if od and od <= cap else None
+    # On bid-only listings dph_total describes the bid listing. The provider can charge
+    # a separate on-demand price if the rent request omits its bid.
+    if not m.allow_on_demand_fallback:
+        od = None
     floor = o.get("min_bid")
     if not floor or floor > cap:
         return (od, True) if od and od <= cap else None

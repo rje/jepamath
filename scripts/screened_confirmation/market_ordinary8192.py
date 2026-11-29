@@ -159,6 +159,11 @@ def launch(mode, allow, act, profile="ordinary8192", max_estimate=None):
         raise ValueError("Unverified host requested.")
 
     class ProvenHost(Vast):
+        def rent(self, offer_id, body):
+            if (body.get("price") is not None) != (mode == "bid"):
+                raise ValueError("Rental contract type differs from the selected quote")
+            return super().rent(offer_id, body)
+
         def search(self, m, gpu):
             rows = offered(self, query(mode, gpu, allow, m.min_disk_gb))
             rows = [o for o in rows if o.get("machine_id") in allow]
@@ -179,7 +184,7 @@ def launch(mode, allow, act, profile="ordinary8192", max_estimate=None):
     def adjusted(path):
         j = orig(path)
         return dataclasses.replace(
-            j, machine=dataclasses.replace(j.machine, interruptible=mode == "bid")
+            j, machine=dataclasses.replace(j.machine, interruptible=mode == "bid", allow_on_demand_fallback=False)
         )
 
     cli.Vast = ProvenHost

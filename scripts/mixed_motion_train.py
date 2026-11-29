@@ -216,10 +216,14 @@ def evaluate(head, test):
     return results
 
 
-def fit(data, refs, out, arm):
-    manifest = data / "manifest.json"
+def fit(data, refs, out, arm, focus=None):
+    manifest = (data if focus is None else focus) / "manifest.json"
     m = json.loads(manifest.read_text())
     validate(m)
+    if focus is not None:
+        from patch_focus import archived, attach_weights, validate_fit
+
+        validate_fit(data, m, focus)
     stamp = hashlib.sha256((sha(manifest) + arm).encode()).hexdigest()
     root = refs / arm
     for k, v in m["parents"][arm].items():
@@ -244,6 +248,9 @@ def fit(data, refs, out, arm):
     del models, enc, tgt, pred
     torch.cuda.empty_cache()
     torch.set_float32_matmul_precision("high")
+    if focus is not None:
+        attach_weights(focus, m, train)
+        archived(focus, m, out, arm, dim, original, test, stamp)
     schedule = {}
     for fam in FAMILIES:
         gen = torch.Generator().manual_seed(741911 + FAMILIES.index(fam))
@@ -255,7 +262,9 @@ def fit(data, refs, out, arm):
     families = np.take_along_axis(
         blocks, np.random.default_rng(741911).random(blocks.shape).argsort(1), axis=1
     ).ravel()
-    for index, treatment in enumerate(("shuffled", "intact")):
+    treatments = ("shuffled", "intact") if focus is None else ("permuted", "located")
+    for index, treatment in enumerate(treatments):
+        weight_key = "mask" if focus is None else treatment
         torch.manual_seed(830451)
         head = MotionForecast(dim, original).cuda()
         opt = torch.optim.AdamW(head.parameters(), lr=0.0003, weight_decay=0.01)
@@ -285,7 +294,9 @@ def fit(data, refs, out, arm):
                     + 0.00027 * (1 + math.cos(math.pi * (k - 1) / (STEPS - 1))) / 2
                 )
             opt.zero_grad(set_to_none=True)
-            value = grouped_loss(head(v["x"][ix], v["g"][ix]), target, v["mask"][ix])
+            value = grouped_loss(
+                head(v["x"][ix], v["g"][ix]), target, v[weight_key][ix]
+            )
             value.backward()
             torch.nn.utils.clip_grad_norm_(head.parameters(), 1.0)
             opt.step()
@@ -325,5 +336,10 @@ if __name__ == "__main__":
     for k in ("data", "refs", "out"):
         p.add_argument(k, type=Path)
     p.add_argument("arm", choices=("plain0", "plain1"))
+    p.add_argument(
+        "--patch-focus",
+        type=Path,
+        help="Fresh panels, fit-only weights, and archived uniform heads",
+    )
     a = p.parse_args()
-    fit(a.data, a.refs, a.out, a.arm)
+    fit(a.data, a.refs, a.out, a.arm, a.patch_focus)

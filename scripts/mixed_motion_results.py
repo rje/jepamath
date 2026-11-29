@@ -32,12 +32,23 @@ def measure(ds, family):
     return crossed_metrics(d[:, :, 0] - d[:, :, 1])
 
 
-def summarize(path, out, arm, k):
+def summarize(path, out, arm, k, patch_focus=False):
     m = json.loads(path.read_text())
     validate(m)
     stamp = hashlib.sha256((sha(path) + arm).encode()).hexdigest()
     raw, stats = {}, {}
-    for method in ("original", "shuffled", "intact"):
+    if patch_focus:
+        complete = json.loads((out / "complete.json").read_text())
+        if complete != {"stamp": stamp, "steps": 100000, "parent": arm}:
+            raise ValueError("Incomplete two-arm run")
+    primary = "located" if patch_focus else "intact"
+    control = "permuted" if patch_focus else "shuffled"
+    methods = (
+        ("original", "uniform", control, primary)
+        if patch_focus
+        else ("original", control, primary)
+    )
+    for method in methods:
         name = "original.json" if method == "original" else f"{method}-{k:06d}.json"
         rec = json.loads((out / name).read_text())
         assert rec["stamp"] == stamp
@@ -66,20 +77,20 @@ def summarize(path, out, arm, k):
                     for mode, vdict in st.items()
                 }
     deltas = {}
-    for base in ("original", "shuffled"):
-        dct = deltas["intact_minus_" + base] = {}
-        for f, l in raw["intact"]:
+    for base in methods[:-1]:
+        dct = deltas[f"{primary}_minus_{base}"] = {}
+        for f, l in raw[primary]:
             dct[f"{f}/{l}"] = {
                 m: intervals(v.astype(float) - raw[base][f, l][m].astype(float))
-                for m, v in raw["intact"][f, l].items()
+                for m, v in raw[primary][f, l].items()
             }
     criteria = {}
     for light in ("lit", "unshadowed"):
-        ordinary = stats["intact"][f"ordinary/{light}"]
+        ordinary = stats[primary][f"ordinary/{light}"]
         om = ordinary["movie"]
-        retained = deltas["intact_minus_original"][f"ordinary/{light}"]
-        exact = stats["intact"][f"exact/{light}"]
-        crossed = stats["intact"][f"crossed/{light}"]
+        retained = deltas[f"{primary}_minus_original"][f"ordinary/{light}"]
+        exact = stats[primary][f"exact/{light}"]
+        crossed = stats[primary][f"crossed/{light}"]
         cm = crossed["movie"]
         criteria[light] = dict(
             ordinary_revealed=min(x[1] for x in ordinary["visible"]["site_by_route"])
@@ -105,16 +116,31 @@ def summarize(path, out, arm, k):
             crossed_return=min(cm[q + "_return_accuracy"][1] for q in ("hopper", "box"))
             > 0.60,
             crossed_diagonal=cm["diagonal_order"][1] > 0.60,
-            exact_vs_shuffled=deltas["intact_minus_shuffled"][f"exact/{light}"][
-                "order"
-            ][1]
-            > 0,
-            crossed_vs_shuffled=deltas["intact_minus_shuffled"][f"crossed/{light}"][
-                "diagonal_order"
-            ][1]
-            > 0,
         )
-    return dict(
+        c = criteria[light]
+        delta = deltas[f"{primary}_minus_{control}"]
+        exact_order_name = (
+            "exact_order_vs_permuted" if patch_focus else "exact_vs_shuffled"
+        )
+        crossed_order_name = (
+            "crossed_diagonal_vs_permuted" if patch_focus else "crossed_vs_shuffled"
+        )
+        c[exact_order_name] = delta[f"exact/{light}"]["order"][1] > 0
+        c[crossed_order_name] = delta[f"crossed/{light}"]["diagonal_order"][1] > 0
+        if patch_focus:
+            paired = deltas["located_minus_permuted"][f"exact/{light}"]
+            c["exact_incoming_vs_permuted"] = paired["incoming"][1] > 0
+            c["exact_balanced_vs_permuted"] = paired["balanced"][1] > 0
+            matched = deltas["located_minus_uniform"][f"ordinary/{light}"]
+            c["ordinary_uniform_retention"] = (
+                min(matched["site"][1], matched["incoming"][1]) > -0.05
+            )
+    advantage = (
+        ("exact_incoming_vs_permuted", "exact_balanced_vs_permuted")
+        if patch_focus
+        else ("exact_vs_shuffled", "crossed_vs_shuffled")
+    )
+    result = dict(
         parent=arm,
         steps=k,
         by_method=stats,
@@ -136,14 +162,21 @@ def summarize(path, out, arm, k):
             for c in criteria.values()
             for name, value in c.items()
             if name.startswith(("exact_", "crossed_"))
-            and not name.endswith("_vs_shuffled")
+            and not name.endswith(("_vs_shuffled", "_vs_permuted"))
         ),
         matched_training_advantage_pass=all(
-            c[name]
-            for c in criteria.values()
-            for name in ("exact_vs_shuffled", "crossed_vs_shuffled")
+            c[name] for c in criteria.values() for name in advantage
         ),
     )
+
+    if patch_focus:
+        result["crossed_location_advantage_pass"] = all(
+            c["crossed_diagonal_vs_permuted"] for c in criteria.values()
+        )
+        result["ordinary_uniform_retention_pass"] = all(
+            c["ordinary_uniform_retention"] for c in criteria.values()
+        )
+    return result
 
 
 if __name__ == "__main__":
@@ -152,9 +185,12 @@ if __name__ == "__main__":
     p.add_argument("root", type=Path)
     p.add_argument("arm")
     p.add_argument("step", type=int)
+    p.add_argument("--patch-focus", action="store_true")
     a = p.parse_args()
     print(
         json.dumps(
-            summarize(a.manifest, a.root, a.arm, a.step), allow_nan=False, indent=1
+            summarize(a.manifest, a.root, a.arm, a.step, a.patch_focus),
+            allow_nan=False,
+            indent=1,
         )
     )

@@ -155,9 +155,20 @@ def plot(pair, out):
 
     for i, ax in enumerate(axes[:2]):
         stages = ["visual" + str(i + 1), "state1", "state2", "state3"]
-        marks(ax, lambda p: [p["stages"][s]["bits"][i] for s in stages])
+        marks(
+            ax,
+            lambda p: [p["stages"][s]["bits"][i] for s in stages]
+            + [p["stages"]["state3"][f"paired_rank_{i+1}"]],
+        )
         ax.set_yticks(
-            range(4), ["Visual block " + str(i + 1), "Memory 1", "Memory 2", "Memory 3"]
+            range(5),
+            [
+                "Visual block " + str(i + 1),
+                "Memory 1",
+                "Memory 2",
+                "Memory 3",
+                "Final matched pair",
+            ],
         )
         ax.set_title(
             ("First", "Second")[i] + " trip loaded?", loc="left", fontweight="bold"
@@ -169,17 +180,19 @@ def plot(pair, out):
         lambda p: [
             p["native_count"],
             p["stages"]["state3"]["count"],
+            p["stages"]["change3"]["count"],
             p["stages"]["state3"]["count_on_native_misses"],
-            p["stages"]["state3"]["count_on_one_delivery_misses"],
+            p["always_one_on_native_misses"],
         ],
     )
     axes[2].set_yticks(
-        range(4),
+        range(5),
         [
             "Original choice",
             "Final-state probe",
+            "Final minus initial state",
             "Probe on original misses",
-            "On one-delivery misses",
+            "Always one on misses",
         ],
     )
     axes[2].set_title("How many deliveries?", loc="left", fontweight="bold")
@@ -193,17 +206,17 @@ def plot(pair, out):
         fontsize=18,
         fontweight="bold",
     )
-    fig.tight_layout(rect=(0.015, 0.15, 0.99, 0.88), w_pad=1.4)
+    fig.tight_layout(rect=(0.015, 0.15, 0.99, 0.985), w_pad=1.4)
     fig.text(
         0.045,
         0.078,
-        "Memory 1 follows the first trip’s visible cue. The second cue arrives in block 2. Bars show 95% intervals across 256 layouts.",
+        "Matched pairs compare the loaded score in two movies that differed only on that trip. Other rows score one movie at a time.",
         fontsize=10,
     )
     fig.text(
         0.045,
         0.037,
-        "The count probe reads the absolute final box state and was trained with delivery labels. Misses are specific to each seed’s original forecast.",
+        "Readouts were trained with labels on separate layouts. Misses are specific to each original model. Bars show 95% intervals across layouts.",
         fontsize=10,
     )
     fig.savefig(out, dpi=175, facecolor="white")

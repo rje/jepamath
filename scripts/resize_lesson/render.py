@@ -16,7 +16,6 @@ from inventory_static.render import (
     Reject,
 )
 from scipy.spatial.distance import pdist
-from jepagen.sampler import _project
 
 
 def sizes(rng, n):

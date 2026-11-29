@@ -1,6 +1,6 @@
 """Check generalization of same-stock retrieval using pilot layouts withheld from training."""
 
-import argparse, copy, json
+import argparse, copy
 from pathlib import Path
 import numpy as np
 import torch

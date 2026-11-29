@@ -1,6 +1,6 @@
 """Measure the shortcut on the actual pairings sampled by the training objective."""
 
-import argparse, json, hashlib
+import argparse, json
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw

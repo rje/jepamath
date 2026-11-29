@@ -77,7 +77,7 @@ def run(data, refs, out, parent):
     population = 1024
     families = [117] * population
     study = "2026-11-29-sequence-learning.md"
-    registration = Path(__file__).resolve().parent
+    pin = read(Path(__file__).with_name("fit-identity.json"))
     if (
         sha(manifest) != pin["manifest"]
         or len(m["fit"]) != population

@@ -127,6 +127,27 @@ def summarize(manifest, out, previous):
                         vectors["actual_minus_jittered"] = difference(
                             vectors["actual"], vectors["jittered"]
                         )
+                        if fam == "exact":
+                            # Use the same one-of-four index for both candidate classes.
+                            single = np.array(
+                                [
+                                    r[light][name][mode]["individual_jitters"]
+                                    for r in family
+                                ]
+                            )
+                            assert single.shape == (len(family), 2, 2, 4)
+                            assert np.allclose(single.mean(-1), d, rtol=0, atol=2e-7)
+                            reps = [metrics(single[..., j]) for j in range(4)]
+                            one = {
+                                "exact": {
+                                    k: np.mean([v[k] for v in reps], axis=0)
+                                    for k in KEYS
+                                }
+                            }
+                            vectors["single_jitter"] = one
+                            vectors["actual_minus_single_jitter"] = difference(
+                                vectors["actual"], one
+                            )
                         summary[mode] = {k: estimate(v) for k, v in vectors.items()}
                     summary["movie_minus_still"] = {
                         kind: estimate(

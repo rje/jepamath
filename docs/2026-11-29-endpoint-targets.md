@@ -9,3 +9,5 @@ The primary diagnostic is the intact model's exact-order absolute addition accur
 The numerical replay check allows at most 0.001 absolute distance drift and 2 percentage points of difference in each reported mean judgment against the saved independent-candidate scores. An independent CPU/GPU smoke run on one real layout per family produced distance differences up to 0.000175. The final comparison uses a single forward pass per forecast for both candidate sets.
 
 The two comparators differ in both endpoint realization and number of exemplars per class. A gain identifies sensitivity to that combined change. Under actual targets, success can come from matching an individual clip's settled geometry. An inventory-level claim still requires transfer to independent realizations.
+
+As a secondary check on the exact-order pairs, select one independent jitter per class using the same index for return and addition, calculate classification and ordering, and average the four independent judgments within each layout. Compare this matched one-exemplar score with the realized single future to examine whether averaging four candidates explains the primary result.

@@ -31,10 +31,13 @@ def paired_scores(data, heads, device):
                 return (q[:, None] - ref[None]).abs().mean(-1).mean(-1)
 
             realized = distance(visible)
-            jittered = distance(bank).reshape(len(q), -1, 4).mean(-1)
+            individual = distance(bank).reshape(len(q), -1, 4)
+            jittered = individual.mean(-1)
             result[mode] = dict(
                 actual=realized.cpu().tolist(), jittered=jittered.cpu().tolist()
             )
+            if len(q) == 2:
+                result[mode]["individual_jitters"] = individual.cpu().tolist()
         scored[name] = result
     return scored
 

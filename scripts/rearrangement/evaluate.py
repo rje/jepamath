@@ -88,16 +88,23 @@ def report(rows, weights=None):
     return dict(methods=methods, true_advantage=gains, passed=bool(ok))
 
 
-def run(action, heldout, arrays, models, refs, out):
+def run(action, heldout, arrays, models, refs, out, prefix="plain"):
     manifests = {
         k: bound(path, k) for k, path in (("heldout", heldout), ("arrays", arrays))
     }
     cert = json.loads((models / "models.json").read_text())
     if (
         sha(models / "models.json")
-        != json.loads(Path(__file__).with_name("models-identity.json").read_text())[
-            "manifest"
-        ]
+        != json.loads(
+            (
+                (Path(__file__).with_name("models-identity.json"))
+                if prefix == "plain"
+                else (
+                    Path(__file__).resolve().parents[1]
+                    / "object_pretraining/models-identity.json"
+                )
+            ).read_text()
+        )["manifest"]
     ):
         raise ValueError("Unbound weights")
     with np.load(arrays / "weights.npz") as z:
@@ -110,7 +117,7 @@ def run(action, heldout, arrays, models, refs, out):
     out.mkdir(exist_ok=True, parents=True)
     outcomes = {}
     for i in range(2):
-        parent = f"plain{i}"
+        parent = f"{prefix}{i}"
         if action == "score":
             tgt = encoder(refs / parent, manifests["heldout"][0], parent)
             heads = {}
@@ -193,5 +200,6 @@ if __name__ == "__main__":
     p.add_argument("action", choices=("score", "audit"))
     for k in ("heldout", "arrays", "models", "refs", "out"):
         p.add_argument(k, type=Path)
+    p.add_argument("--prefix", choices=("plain", "object"), default="plain")
     a = p.parse_args()
-    run(a.action, a.heldout, a.arrays, a.models, a.refs, a.out)
+    run(a.action, a.heldout, a.arrays, a.models, a.refs, a.out, a.prefix)

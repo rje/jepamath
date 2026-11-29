@@ -13,14 +13,14 @@ from rearrangement.train import bound, schedule, MILESTONES
 from rearrangement.qualify import ROOT
 
 
-def bind():
-    _, pin = bound(ROOT / "train/inputs", "train")
-    out = ROOT / "weights"
+def bind(root=ROOT, prefix="plain"):
+    _, pin = bound(root / "train/inputs", "train")
+    out = root / "weights"
     out.mkdir(exist_ok=True)
     summary = {"fit": pin, "heads": {}}
     for i in (0, 1):
-        parent = f"plain{i}"
-        results = ROOT / f"s{i}/results"
+        parent = f"{prefix}{i}"
+        results = root / f"s{i}/results"
         c = json.loads((results / "complete.json").read_text())
         draws, permutation = schedule(parent)
         digest = hashlib.sha256(
@@ -30,6 +30,15 @@ def bind():
             "arms"
         ]["true"]["initial"] != c["arms"]["shuffled"]["initial"]:
             raise ValueError("Unmatched or incomplete parent fits")
+        if prefix == "object":
+            original = json.loads((ROOT / f"s{i}/results/complete.json").read_text())
+            if original["draws"] != digest or any(
+                original["arms"][a]["initial"] != c["arms"][a]["initial"]
+                for a in ("true", "shuffled")
+            ):
+                raise ValueError(
+                    "Readout initialization or sample stream differs from plain parent"
+                )
         summary["heads"][parent] = {}
         for arm in ("true", "shuffled"):
             stamp = [pin, parent, arm, digest]
@@ -64,7 +73,11 @@ def bind():
             summary["heads"][parent][arm] = sha(dest)
     atomic_json(out / "models.json", summary)
     atomic_json(
-        Path(__file__).with_name("models-identity.json"),
+        (
+            Path(__file__).with_name("models-identity.json")
+            if prefix == "plain"
+            else Path(__file__).parents[1] / "object_pretraining/models-identity.json"
+        ),
         dict(manifest=sha(out / "models.json")),
     )
     print("Both parents' 12 milestones and four loss curves verified.")

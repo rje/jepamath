@@ -29,7 +29,16 @@ def bound(data, split):
 
 
 def encoder(refs, m, parent):
-    for k, v in m["parents"][parent].items():
+    parents = m["parents"]
+    if parent in ("object0", "object1"):
+        reg_dir = Path(__file__).resolve().parents[1] / "object_pretraining"
+        registered = json.loads((reg_dir / "parents.json").read_text())
+        if registered["protocol"] != sha(
+            reg_dir.parents[1] / "docs/2026-11-29-object-pretraining.md"
+        ):
+            raise ValueError("Changed object-parent registration")
+        parents = registered["parents"]
+    for k, v in parents[parent].items():
         if sha(refs / k) != v:
             raise ValueError("Parent changed")
     _, tgt, _, step = load_run(str(refs), "weights_100000.pt", device="cuda")
@@ -159,6 +168,6 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     for k in ("data", "refs", "out"):
         p.add_argument(k, type=Path)
-    p.add_argument("parent", choices=("plain0", "plain1"))
+    p.add_argument("parent", choices=("plain0", "plain1", "object0", "object1"))
     a = p.parse_args()
     run(a.data, a.refs, a.out, a.parent)

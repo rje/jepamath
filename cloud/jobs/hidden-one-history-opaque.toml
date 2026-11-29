@@ -1,6 +1,6 @@
 [job]
 name = "hidden-one-history-opaque"
-command = "tar xf $DATA/diagnostic/scenes.tar -C $DATA/diagnostic && OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python scripts/history_confirmation/run.py score opaque $DATA/models $DATA/diagnostic $DATA/reference $RUN_DIR --release $DATA/release"
+command = "tar xf $DATA/diagnostic/scenes.tar -C $DATA/diagnostic && PYTHONPATH=$PWD/src:$PWD/scripts OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python scripts/history_confirmation/run.py score opaque $DATA/models $DATA/diagnostic $DATA/reference $RUN_DIR --release $DATA/release"
 setup = ["pip install -q webdataset scikit-learn pyarrow pydantic pyyaml"]
 progress_regex = 'scenes_done (\d+)'
 

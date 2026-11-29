@@ -1,6 +1,6 @@
 [job]
 name = "hidden-one-history-open"
-command = "tar xf $DATA/diagnostic/scenes.tar -C $DATA/diagnostic && OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python scripts/history_confirmation/run.py score open $DATA/models $DATA/diagnostic $DATA/reference $RUN_DIR"
+command = "tar xf $DATA/diagnostic/scenes.tar -C $DATA/diagnostic && PYTHONPATH=$PWD/src:$PWD/scripts OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python scripts/history_confirmation/run.py score open $DATA/models $DATA/diagnostic $DATA/reference $RUN_DIR"
 setup = ["pip install -q webdataset scikit-learn pyarrow pydantic pyyaml"]
 progress_regex = 'scenes_done (\d+)'
 

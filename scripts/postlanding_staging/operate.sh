@@ -16,7 +16,7 @@ job="hidden-one-$profile"
 "$p" "$s/bind.py" "$r" "$r/../late-experience" "$r/../site-choice-s0/payload"
 if test "$stage" = opaque; then
     "$p" "$s/audit.py" "$r" open > "$r/open-release-check.log"
-    "$p" -c 'from pathlib import Path; from postlanding_score import read,verify_open_release; p=Path("/mnt/data/jepamath/postlanding-80m"); verify_open_release(p/"release",read(p/"weights/weights.json"),read(p/"opaque/manifest.json"))'
+    "$p" -c 'from pathlib import Path; from postlanding_score import read,verify_open_release; p=Path("/mnt/data/jepamath/postlanding-80m"); a=read(p/"open-audit.json"); assert a["intact_both_pass"] is True and read(p/"release/release.json")==a; verify_open_release(p/"release",read(p/"weights/weights.json"),read(p/"opaque/manifest.json"))'
 fi
 case "$action" in
     stage)

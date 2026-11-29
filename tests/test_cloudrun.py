@@ -119,6 +119,13 @@ def test_bid_is_floor_times_multiplier():
     assert planned_rate(offer(), M) == (0.25, False)
 
 
+def test_explicit_bid_cannot_fall_back_to_on_demand():
+    machine = dc.replace(M, allow_on_demand_fallback=False)
+    bid_listing = offer(min_bid=0.13333333, dph_total=0.14222222)
+    assert planned_rate(bid_listing, machine) == (0.1667, False)
+    assert planned_rate(offer(min_bid=None, dph_total=0.14222222), machine) is None
+
+
 def test_bid_is_capped_at_the_ceiling():
     assert planned_rate(offer(min_bid=0.39, dph_total=0.9), M) == (0.40, False)
 

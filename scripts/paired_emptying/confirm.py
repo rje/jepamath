@@ -17,11 +17,10 @@ from quantity_material.analyze import outcomes
 from quantity_material.stage import stage
 
 
-def prepare(root):
+def prepare_images(root, first_stream):
     home = root.parent.parent
-    assert all(v["passed"] for v in read(root.parent / "summary.json").values())
     root.mkdir(exist_ok=True, parents=True)
-    render(root, 322)
+    render(root, first_stream)
     stage(
         root,
         home / "quantity-lesson",
@@ -44,6 +43,11 @@ def prepare(root):
                 f = dest / it.name
                 f.write_bytes(tar.extractfile(it).read())
                 assert sha(f) == lock[it.name]
+
+
+def prepare(root):
+    assert all(v["passed"] for v in read(root.parent / "summary.json").values())
+    prepare_images(root, 322)
 
 
 @torch.inference_mode()

@@ -21,7 +21,7 @@ def margins(query, bank):
 
 
 @torch.inference_mode()
-def run(data, out, device, perimeter=False):
+def run(data, out, device, perimeter=False, trace_length=False):
     lock = read(
         Path(__file__).resolve().parent.parent
         / ("perimeter_edit" if perimeter else "quantity_material")
@@ -89,6 +89,13 @@ def run(data, out, device, perimeter=False):
                 query, bank = split(em)
                 score = margins(query, bank)
                 report[arm + "_" + tag] = score
+                if trace_length:
+                    from metric_geometry.score import squared_margin, vectors
+
+                    raw_query, raw_bank = split(vectors(h, (x, mask)))
+                    report[arm + "_raw_" + tag] = (
+                        squared_margin(raw_query, raw_bank).cpu().numpy()
+                    )
                 if arm == "varied":
                     norm2 = bank.double().mean(1).square().sum(-1)
                     shift = ((norm2[:, 1] - norm2[:, 0]) / 2).cpu().numpy()
@@ -105,4 +112,5 @@ if __name__ == "__main__":
         p.add_argument(k, type=Path)
     p.add_argument("--device", default="cuda")
     p.add_argument("--perimeter", action="store_true")
+    p.add_argument("--trace-length", action="store_true")
     run(**vars(p.parse_args()))

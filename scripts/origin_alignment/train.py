@@ -10,11 +10,36 @@ from cylinder_spacing.score import patch_encoder
 from instance_discovery.detect import Detector
 from inventory_static.model import read, sha
 from origin_alignment.trials import schedule
-from shared_origin.train import cache, fit_choices, fit_head
+from set_comparison.train import embed
+from shared_origin.train import cache, fit_head
+
+
+@torch.inference_mode()
+def fit_choices(head, x, valid, origins):
+    em = embed(head, (x, valid))
+    similarity = em[:, :, 0] @ em[:, :, 1].transpose(1, 2)
+    margin = similarity.diagonal(dim1=1, dim2=2)[:, :, None] - similarity
+    score = (margin > 0).float() + 0.5 * (margin == 0)
+    same_origin = origins[:, :, None] == origins[:, None, :]
+    stocks = torch.arange(16, device=x.device)
+    # The input audit verifies the two adjacent physical quantities in this metadata order.
+    same_quantity = (stocks[:, None] // 8 == stocks[None] // 8).expand_as(same_origin)
+    different_branch = stocks[:, None] != stocks[None]
+    return [
+        float(score[subset].mean())
+        for subset in (
+            same_origin & different_branch,
+            ~same_origin & same_quantity,
+            ~same_quantity,
+        )
+    ]
 
 
 def train_heads(x, valid, origins, seed, out, steps=10000):
     cells, aligned, decoupled, siblings = schedule(steps, 128643 + seed, len(x))
+    assert np.array_equal(
+        np.sort(aligned.reshape(-1, 4), 1), np.sort(decoupled.reshape(-1, 4), 1)
+    )
     layout = torch.as_tensor(cells.repeat(2, axis=1), device=x.device)
     expected = torch.as_tensor(siblings.repeat(2, axis=1), device=x.device)
     choices = {}

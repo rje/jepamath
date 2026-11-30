@@ -8,7 +8,7 @@ from mover_identity.render import pair
 from inventory_static.render import Reject
 
 
-def run(root, base, cell, per_stratum):
+def run(root, base, cell, per_stratum, alternate_palette=False):
     folder = root / f"cell-{cell}"
     folder.mkdir(exist_ok=True, parents=True)
     rows = []
@@ -19,8 +19,10 @@ def run(root, base, cell, per_stratum):
         if counts[seed % 8] >= per_stratum:
             continue
         try:
-            usual, a = pair(seed, cell)
-            slow, b = pair(seed, cell, step_fraction=0.25)
+            usual, a = pair(seed, cell, alternate_palette=alternate_palette)
+            slow, b = pair(
+                seed, cell, step_fraction=0.25, alternate_palette=alternate_palette
+            )
         except Reject as e:
             rejections[str(e)] += 1
             continue
@@ -64,4 +66,5 @@ if __name__ == "__main__":
     p.add_argument("root", type=Path)
     for k in ("base", "cell", "per_stratum"):
         p.add_argument(k, type=int)
+    p.add_argument("--alternate-palette", action="store_true")
     run(**vars(p.parse_args()))

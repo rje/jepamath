@@ -11,8 +11,8 @@ from jepatrain.model import Encoder
 from mover_identity.train import Mover, ARMS, evaluate
 
 
-def run(data, out, device):
-    lock = read(Path(__file__).with_name("lock.json"))
+def run(data, out, device, *, arms=ARMS, lock_path=None):
+    lock = read(lock_path or Path(__file__).with_name("lock.json"))
     assert sha(data / "test.json") == lock["test.json"]
     rows = read(data / "test.json")
     assert len({r[0] for r in rows}) == len(rows) == 128
@@ -26,7 +26,7 @@ def run(data, out, device):
         fghead.load_state_dict(
             torch.load(data / name, map_location=device, weights_only=True)["detector"]
         )
-        for i, arm in enumerate(ARMS):
+        for i, arm in enumerate(arms):
             enc = fgenc
             if arm == "random":
                 torch.manual_seed(196811 + s)
@@ -68,7 +68,9 @@ def run(data, out, device):
                     assert np.array_equal(full[:, 1:4], short[:, 1:4])
                     vals.append([full, short])
                 if len(vals) % 16 == 0:
-                    print("tempo_step", (3 * s + i) * 128 + len(vals), flush=True)
+                    print(
+                        "tempo_step", (len(arms) * s + i) * 128 + len(vals), flush=True
+                    )
             np.savez_compressed(
                 out / f"plain{s}-{arm}.npz",
                 scores=vals,

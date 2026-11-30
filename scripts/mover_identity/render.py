@@ -8,9 +8,17 @@ from visible_approach.render import layout
 from inventory_static.render import Reject
 
 
-def pair(seed, cell, *, step_fraction=1.0):
-    a, ra = layout(seed, cell, step_fraction=step_fraction)
-    b, rb = layout(seed, cell, move_neighbor=True, step_fraction=step_fraction)
+def pair(seed, cell, *, step_fraction=1.0, alternate_palette=False):
+    a, ra = layout(
+        seed, cell, step_fraction=step_fraction, alternate_palette=alternate_palette
+    )
+    b, rb = layout(
+        seed,
+        cell,
+        move_neighbor=True,
+        step_fraction=step_fraction,
+        alternate_palette=alternate_palette,
+    )
     j = ra["neighbor"]
     n = ra["n"]
     assert (j, n) == (rb["neighbor"], rb["n"])

@@ -10,12 +10,14 @@ from appearance.frames import visibility, view
 from inventory_static.render import Reject, box_tokens, hopper_px
 from inventory_material.exact import render_stocks
 from cylinder_spacing.render import geometry
-from palette_transfer.render import settings
+from palette_transfer.render import settings, OBJECTS, TRAYS
 from material_lesson.render import FRESH_OBJECTS, FRESH_TRAYS
 from motion_grouping.render import difference, motion_target
 
 
-def layout(seed, cell, *, move_neighbor=False, step_fraction=1.0):
+def layout(
+    seed, cell, *, move_neighbor=False, step_fraction=1.0, alternate_palette=False
+):
     rng = np.random.default_rng(seed)
     base, _, end, r, neighbor = geometry(seed, cell)
     n = 5 + (seed // 4) % 2
@@ -26,7 +28,8 @@ def layout(seed, cell, *, move_neighbor=False, step_fraction=1.0):
         order = np.arange(n)
         order[0], order[neighbor] = neighbor, 0
         end, r = end[order], r[order]
-    base = settings(base, seed, FRESH_OBJECTS, FRESH_TRAYS)[3]
+    colors = (OBJECTS, TRAYS) if alternate_palette else (FRESH_OBJECTS, FRESH_TRAYS)
+    base = settings(base, seed, *colors)[3]
     rim = np.asarray(base.scene.box.inner_size) / 2 - r[0] - 0.009
     fixed = end[1:]
     separation = r[0] + r[1:] + 0.001

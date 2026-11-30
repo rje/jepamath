@@ -7,7 +7,7 @@ from motion_grouping.analyze import describe
 from inventory_static.model import read
 
 
-def analyze(root):
+def analyze(root, base=220000000):
     ids = np.array(
         [
             v["seed"]
@@ -19,7 +19,7 @@ def analyze(root):
     rng = np.random.default_rng(220749)
     q = 5 + ids // 4 % 2
     groups = [
-        np.flatnonzero(((ids - 220000000) // 10000 == c) & (ids % 8 == k))
+        np.flatnonzero(((ids - base) // 10000 == c) & (ids % 8 == k))
         for c in range(4)
         for k in range(8)
     ]
@@ -116,4 +116,5 @@ def analyze(root):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("root", type=Path)
+    p.add_argument("--base", type=int, default=220000000)
     analyze(**vars(p.parse_args()))

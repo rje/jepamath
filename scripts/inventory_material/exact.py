@@ -19,10 +19,16 @@ from inventory_static.render import (
 )
 
 
-def stock_scene(base, height, parts, shape="box", *, posed=False, focal_color=None):
-    tray = base.scene.box
-    origin = np.asarray(tray.center)
-    items = [(origin + xy, np.sqrt(4 * a * b / np.pi), "box") for xy, (a, b) in parts]
+def stock_scene(
+    base, height, parts, shape="box", *, posed=False, focal_color=None, regions=None
+):
+    if regions is None:
+        regions = ["box"] * len(parts)
+    trays = [getattr(base.scene, name) for name in regions]
+    items = [
+        (np.asarray(tray.center) + xy, np.sqrt(4 * a * b / np.pi), name)
+        for (xy, (a, b)), tray, name in zip(parts, trays, regions, strict=True)
+    ]
     ep = episode(base, "static", items)
     objects = [
         o.model_copy(
@@ -36,7 +42,7 @@ def stock_scene(base, height, parts, shape="box", *, posed=False, focal_color=No
                 ),
             )
         )
-        for o, (_, (a, b)) in zip(ep.objects, parts, strict=True)
+        for o, (_, (a, b)), tray in zip(ep.objects, parts, trays, strict=True)
     ]
     if focal_color is not None:
         objects[-1] = objects[-1].model_copy(update=dict(color=focal_color))

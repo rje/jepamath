@@ -77,7 +77,7 @@ def stock(root, s):
     return out
 
 
-def run(root, independent):
+def run(root, independent, *, release=True):
     rd = draws(4, 32, 372913 if independent else 370009)
     out = {}
     rep = []
@@ -127,7 +127,7 @@ def run(root, independent):
         )
     )
     result = dict(systems=out, stock=sc, qualify=ok, absolute=all(absolute))
-    if not independent and ok:
+    if not independent and ok and release:
         lock = {f.name: sha(f) for f in (root / "results").glob("*.pt")}
         assert len(lock) == 4
         (root / "held-lock.json").write_text(json.dumps(lock, indent=2) + "\n")

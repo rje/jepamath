@@ -12,8 +12,8 @@ from dense_motion.profile_transfer import elongation
 
 
 @torch.inference_mode()
-def cache(root, c):
-    models = [load(root, s, "supp") for s in (0, 1)]
+def cache(root, c, arm="supp"):
+    models = [load(root, s, arm) for s in (0, 1)]
     objects = []
     scenes = []
     for sid, owner, ims, z, truth in examples(root.parent, c, "edit"):
@@ -130,8 +130,9 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("root", type=Path)
     p.add_argument("--cell", type=int)
+    p.add_argument("--arm", default="supp")
     a = p.parse_args()
     if a.cell is None:
         run(a.root)
     else:
-        cache(a.root, a.cell)
+        cache(a.root, a.cell, a.arm)

@@ -14,12 +14,13 @@ from motion_grouping.analyze import describe
 from palette_transfer.components import masks
 from pixel_detail.local_contrast import ContrastRefiner, contrast_channels
 from pixel_detail.train import Refiner, luminance
+from pixel_detail.small_proposals import add_regions
 from quantity_material.analyze import outcomes
 from set_comparison.train import Comparator, region_features
 
 
 @torch.inference_mode()
-def extract(home, out, s):
+def extract(home, out, s, supplement=False):
     data = home / "conservation-confirm/trace-input"
     archive = home / "visible-reservoir/results"
     lock = read(Path("scripts/visible_reservoir/edit-lock.json"))
@@ -67,6 +68,8 @@ def extract(home, out, s):
         h.load_state_dict(ck["refiner"])
         heads[k] = h.eval()
     embed = {k: [] for k in ("wide", *heads)}
+    if supplement:
+        embed["small_addition"] = []
     matches = {k: [] for k in embed}
     for _, _, _, sid in rows:
         with np.load(data / f"{sid}.npz") as z:
@@ -92,11 +95,21 @@ def extract(home, out, s):
                 )
             ]
             assert [len(v) for v in refs] == [5, 5, 6] * 2 + [5, 6] * 5
-            for k, pred in maps.items():
-                masks_out = [
+            partitions = {
+                k: [
                     masks(plane, True)
                     for plane in ((pred.sigmoid()[:, 0].numpy() >= 0.5) & keep)
                 ]
+                for k, pred in maps.items()
+            }
+            if supplement:
+                partitions["small_addition"] = [
+                    add_regions(n, r, 21)
+                    for n, r in zip(
+                        partitions["neutral"], partitions["rgb"], strict=True
+                    )
+                ]
+            for k, masks_out in partitions.items():
                 matches[k].append(
                     [
                         (len(p), match(p, r))
@@ -145,7 +158,10 @@ def analyze(out):
         with np.load(out / f"seed-{s}.npz") as z:
             base = outcomes(z["native"])["both"]
             by = {}
-            for k in ("wide", "native", "mixed", "neutral", "luma", "rgb"):
+            modes = ["wide", "native", "mixed", "neutral", "luma", "rgb"]
+            if "small_addition" in z.files:
+                modes.append("small_addition")
+            for k in modes:
                 v = outcomes(z[k])
                 p = z[k + "_masks"][:, :6].reshape(128, 2, 3, 2)
                 complete = (p == np.array([5, 5, 6])[None, None, :, None]).all(-1)
@@ -167,7 +183,7 @@ def analyze(out):
             wrong = np.flatnonzero(disagreement.reshape(64, -1).any(1))
             keep = np.ones(64, bool)
             keep[wrong] = False
-            for mode in ("wide", "native", "mixed", "neutral", "luma", "rgb"):
+            for mode in modes:
                 change = (outcomes(z[mode])["both"] - base).reshape(64, -1).mean(1)
                 by[mode]["joint_gain_without_discordant_blocks"] = float(
                     change[keep].mean()
@@ -190,8 +206,9 @@ if __name__ == "__main__":
     p.add_argument("home", type=Path)
     p.add_argument("out", type=Path)
     p.add_argument("--seed", type=int)
+    p.add_argument("--supplement", action="store_true")
     args = p.parse_args()
     if args.seed is None:
         analyze(args.out)
     else:
-        extract(args.home, args.out, args.seed)
+        extract(args.home, args.out, args.seed, args.supplement)

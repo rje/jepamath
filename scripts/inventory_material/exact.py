@@ -19,7 +19,9 @@ from inventory_static.render import (
 )
 
 
-def render_stocks(base, height, sets, shape="box", *, posed=False, focal_color=None):
+def render_stocks(
+    base, height, sets, shape="box", *, posed=False, focal_color=None, resolution=128
+):
     tray = base.scene.box
     origin = np.asarray(tray.center)
 
@@ -53,7 +55,7 @@ def render_stocks(base, height, sets, shape="box", *, posed=False, focal_color=N
         for s in sims:
             s.step_to(0.75)
     rgb, seg = jepamath_engine.render_batch([s.eng for s in sims])
-    return downsample(rgb, 128), seg
+    return downsample(rgb, resolution), seg
 
 
 def layout(seed, cell, family="ordinary", match_aspect=False):

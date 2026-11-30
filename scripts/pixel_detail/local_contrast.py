@@ -34,8 +34,12 @@ def contrast_channels(frames, z, device):
     band = np.concatenate((ordered, luma(ordered)[..., None]), axis=-1)
     im = torch.from_numpy(band).to(device).permute(0, 3, 1, 2).float() / 255
     padded = F.pad(im, (5, 5, 5, 5), mode="replicate")
+    height, width = im.shape[-2:]
     samples = torch.stack(
-        [padded[:, :, 5 + y : 5 + y + 128, 5 + x : 5 + x + 128] for y, x in OFFSETS],
+        [
+            padded[:, :, 5 + y : 5 + y + height, 5 + x : 5 + x + width]
+            for y, x in OFFSETS
+        ],
         dim=-1,
     )
     # Match the midpoint median on an even number of surrounding samples.

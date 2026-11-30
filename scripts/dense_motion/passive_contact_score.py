@@ -11,20 +11,41 @@ from dense_motion.two_weak_probes import components
 
 @torch.inference_mode()
 def assess(root,weights):
-    cuts=json.loads((root.parent/'localized-probes/locked.json').read_text())
     models={}
     for s in (0,1):
         for arm in ARMS:
-            ck=torch.load(weights/f'{s}-{arm}-8000.pt',weights_only=True,map_location='cpu')
-            model=PassiveReader(len(ck['center']));model.load_state_dict(ck);models[s,arm]=model.eval()
+            models[s,arm]=load_reader(weights/f'{s}-{arm}-8000.pt')
+    out,data,known,failures,iv=evaluate(root,models,ARMS,510,root)
+    comparisons={};gates={}
+    for s in (0,1):
+        for q in (0,1):
+            k=f'{s}_{q}';v=np.array(data[k+'_contact'])[:,0]
+            comparisons[k]={a:iv(v-np.array(data[k+'_'+a])[:,0]) for a in ('lift','shuffled','native','fractional','appearance')}
+        tray,prom=(comparisons[f'{s}_{q}'] for q in (0,1))
+        gates[s]=dict(signal=bool(np.mean(known)>=.95 and prom['shuffled'][0]>=.10 and prom['shuffled'][1]>0),
+            practical=bool(np.mean(known)>=.95 and prom['native'][0]>=.10 and prom['native'][1]>0 and tray['native'][0]>=-.05),
+            absolute=bool(np.mean(known)>=.95 and min(out[f'{s}_{q}_contact']['complete'][0] for q in (0,1))>=.75))
+    (root/'final.json').write_text(json.dumps(dict(layouts=64,verified=sum(known),failed=[p.stem for p in failures],systems=out,
+                                                  differences=comparisons,gates=gates),indent=2)+'\n')
+
+def load_reader(path):
+    ck=torch.load(path,weights_only=True,map_location='cpu')
+    model=PassiveReader(len(ck['center']))
+    model.load_state_dict(ck)
+    return model.eval()
+
+
+@torch.inference_mode()
+def evaluate(root,models,arms,panel,dest):
+    cuts=json.loads((root.parent/'localized-probes/locked.json').read_text())
     data={};pair_stats={};ids=[];sizes=[];known=[]
-    for file in sorted(root.glob('510*.pkl.gz')):
-        ident=int(file.name.split('.')[0]);cell,rem=divmod(ident-510000000,200000);rank=rem//1000
+    for file in sorted(root.glob(f'{panel}*.pkl.gz')):
+        ident=int(file.name.split('.')[0]);cell,rem=divmod(ident-panel*1000000,200000);rank=rem//1000
         ids.append(ident);sizes.append(3+(rank//4+cell)%2)
         rows=read(file)['rows'];obs={};verified=True
         for (s,q,t,d,w),r in rows.items():
             app=r['app']<.5;join={'appearance':app,'observed_lift':r['y']==0}
-            for arm in ARMS:
+            for arm in arms:
                 join[arm]=models[s,arm](torch.from_numpy(r['x'])).numpy()>0
             for arm in ('native','fractional'):
                 one,valid,two,match=r[arm];low,high=cuts[arm][str(s)]
@@ -44,31 +65,23 @@ def assess(root,weights):
                                             *[ok[a[:,1]==i].mean() for i in (0,1)],
                                             *[ok[a[:,0]==i].all() for i in (0,1)]]
             data.setdefault(k,[]).append(record)
-    failures=list(root.glob('510*.rejected'))
+    failures=list(root.glob(f'{panel}*.rejected'))
     for file in sorted(failures):
-        ident=int(file.stem);cell,rem=divmod(ident-510000000,200000);rank=rem//1000
+        ident=int(file.stem);cell,rem=divmod(ident-panel*1000000,200000);rank=rem//1000
         ids.append(ident);sizes.append(3+(rank//4+cell)%2);known.append(False)
         for a in data.values():a.append([0.]*8)
     assert len(ids)==len(set(ids))==64
-    np.savez_compressed(root/'layouts.npz',ids=ids,cap_count=sizes,verified=known,**{k:np.array(v) for k,v in data.items()})
-    boot=np.random.default_rng(510).integers(64,size=(10000,64))
+    np.savez_compressed(dest/'layouts.npz',ids=ids,cap_count=sizes,verified=known,**{k:np.array(v) for k,v in data.items()})
+    boot=np.random.default_rng(panel).integers(64,size=(10000,64))
     def iv(v):return [float(v.mean()),*np.quantile(v[boot].mean(1),[.025,.975]).tolist()]
-    out={};comparisons={};gates={}
+    out={}
     for k,v in data.items():
         a=np.array(v);ps=pair_stats[k]
         out[k]=dict(complete=iv(a[:,0]),count_only=iv(a[:,1]),per_world=iv(a[:,2]),count_per_world=iv(a[:,3]),
             forward=iv(a[:,4]),reverse=iv(a[:,5]),turns=[iv(a[:,i]) for i in (6,7)],
             by_size={n:[int(a[np.array(sizes)==n,0].sum()),sizes.count(n)] for n in (3,4)},pair_counts=ps.tolist())
-    for s in (0,1):
-        for q in (0,1):
-            k=f'{s}_{q}';v=np.array(data[k+'_contact'])[:,0]
-            comparisons[k]={a:iv(v-np.array(data[k+'_'+a])[:,0]) for a in ('lift','shuffled','native','fractional','appearance')}
-        tray,prom=(comparisons[f'{s}_{q}'] for q in (0,1))
-        gates[s]=dict(signal=bool(np.mean(known)>=.95 and prom['shuffled'][0]>=.10 and prom['shuffled'][1]>0),
-            practical=bool(np.mean(known)>=.95 and prom['native'][0]>=.10 and prom['native'][1]>0 and tray['native'][0]>=-.05),
-            absolute=bool(np.mean(known)>=.95 and min(out[f'{s}_{q}_contact']['complete'][0] for q in (0,1))>=.75))
-    (root/'final.json').write_text(json.dumps(dict(layouts=64,verified=sum(known),failed=[p.stem for p in failures],systems=out,
-                                                  differences=comparisons,gates=gates),indent=2)+'\n')
+    return out,data,known,failures,iv
+
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('weights',type=Path)

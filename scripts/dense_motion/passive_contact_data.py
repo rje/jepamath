@@ -43,7 +43,7 @@ def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coa
         net=LocalCenter()
         net.load_state_dict(torch.load(h/'precise-centers-505/results'/f'{s}-fractional-8000.pt',map_location='cpu',weights_only=True))
         models.append(net.eval())
-    train=panel==509
+    train=panel in (509,511,512)
     for rank in (range(fold,24 if train else 16,2) if only_rank is None else (only_rank,)):
         ident=panel*1000000+c*200000+rank*1000;dest=root/f'{ident}.pkl.gz'
         if dest.exists():continue
@@ -124,15 +124,15 @@ def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coa
             tmp.replace(dest);print(c,rank,ident,flush=True)
 
 
-def prepare(root):
-    active=root.parent/'contact-training-509';pilot=root.parent/'contact-unscreened-507'
+def prepare(root,panel=509):
+    active=root.parent/f'contact-training-{panel}';pilot=root.parent/'contact-unscreened-507'
     held=root.parent/'contact-unscreened-508'
     assert all(json.loads((held/'first-calibrated.json').read_text())['gates'].values())
     assert all(json.loads((held/'repeat.json').read_text())['gates'].values())
     cuts=json.loads((pilot/'first-cuts.json').read_text())['all']
     banks={s:dict(x=[],y=[],ids=[],coat=[]) for s in (0,1)};skipped=[]
-    for p in sorted(root.glob('509*.pkl.gz')):
-        ident=int(p.name.split('.')[0]);cell,rem=divmod(ident-509000000,200000);rank=rem//1000
+    for p in sorted(root.glob(f'{panel}*.pkl.gz')):
+        ident=int(p.name.split('.')[0]);cell,rem=divmod(ident-panel*1000000,200000);rank=rem//1000
         cp=active/p.name
         if not cp.exists():
             assert (active/f'{ident}.rejected').exists()
@@ -152,7 +152,7 @@ def prepare(root):
             bank=banks[s]
             bank['x'].append(r['x'][use]);bank['y'].append(np.stack((y[use],1-r['y'][use]),axis=1))
             bank['ids'].extend([ident]*int(use.sum()));bank['coat'].extend([q]*int(use.sum()))
-    residual=list(root.glob('509*.rejected'));assert len(list(root.glob('509*.pkl.gz')))+len(residual)==96
+    residual=list(root.glob(f'{panel}*.rejected'));assert len(list(root.glob(f'{panel}*.pkl.gz')))+len(residual)==96
     dest=root/'upload';dest.mkdir(exist_ok=True);quality={}
     for s,bank in banks.items():
         x=np.concatenate(bank['x']);y=np.concatenate(bank['y']);ids=np.array(bank['ids']);q=np.array(bank['coat'])
@@ -171,12 +171,12 @@ def prepare(root):
     (root/'quality.json').write_text(json.dumps(dict(seeds=quality,no_contact=skipped,unrenderable=[p.stem for p in residual]),indent=2)+'\n')
     if all(z['qualified'] for z in quality.values()):
         lock={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(dest.glob('*.npz'))}
-        Path(__file__).with_name('contact-passive-lock.json').write_text(json.dumps(lock,indent=2)+'\n')
+        (Path(__file__).with_name('contact-passive-lock.json') if panel==509 else root/'bank-lock.json').write_text(json.dumps(lock,indent=2)+'\n')
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--panel',type=int,choices=(509,510))
+    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--panel',type=int,choices=(509,510,511,512,513))
     p.add_argument('--cell',type=int);p.add_argument('--fold',type=int)
     a=p.parse_args();a.root.mkdir(exist_ok=True)
-    if a.cell is None:prepare(a.root)
+    if a.cell is None:prepare(a.root,a.panel or 509)
     else:collect(a.root,a.panel,a.cell,a.fold)

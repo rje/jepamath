@@ -11,7 +11,8 @@ from dense_motion.covered_assemblies import model,BindingModel,patches,patch_sco
 ARMS=('start','reference','mixed')
 
 
-def build_chain(ident,c,rank,scale,touching,n):
+def build_chain(ident,c,rank,scale,touching,n,*,nudge=None):
+    if nudge is None:nudge=touching
     rng=np.random.default_rng(ident);b=scene(ident,c);tray=b.scene.box
     meta={'box':box_tokens(b),'hopper':hopper_px(b,128,8)[0]};keep=window(meta)
     radius=rng.uniform(.0095,.013)*scale;thick=rng.uniform(.010,.014)*scale
@@ -27,7 +28,7 @@ def build_chain(ident,c,rank,scale,touching,n):
         owner=np.r_[0,np.cumsum(bits)];stages=[];without=[]
         for time in range(5):
             phase=max(time/2-1,0);ang=theta+phase*turn;axis=rotation(ang)[:,0]
-            lens=2*radius+gaps+touching*np.array(bits)*step*phase
+            lens=2*radius+gaps+nudge*np.array(bits)*step*phase
             d=np.r_[0,np.cumsum(lens)];points=center+time/4*movement+(d-d.mean())[:,None]*axis
             shapes=[(pos,np.array([radius,thick]),paint,ang) for pos in points];keys=list(owner)
             for j,is_open in enumerate(bits):
@@ -55,12 +56,11 @@ def build_chain(ident,c,rank,scale,touching,n):
 
 
 @torch.inference_mode()
-def read_scene(z,det,nets):
+def observed_pairs(z,det):
     frames=z['movies'].reshape(-1,128,128,3);ch=abs(frames.astype(np.int16)-z['empty']).max(-1)>10
     masks=[]
     for logits,delta in zip(det(torch.from_numpy(frames)).numpy(),ch,strict=True):
         m=partition(logits,window(z))[0];masks.append(m[(m&delta).sum((1,2))>=.5*m.sum((1,2))])
-    out={a:[] for a in (*ARMS,'departure')};known=total=0
     for w in range(len(z['movies'])):
         ms=masks[w*5:w*5+5];loc=np.full((5,max(map(len,ms)),2),np.nan)
         for t,m in enumerate(ms):
@@ -68,10 +68,19 @@ def read_scene(z,det,nets):
         n,pairs,x=candidates(loc,16);m=ms[0]
         gone=abs(z['movies'][w,0].astype(np.int16)-z['departures'][w]).max(-1)>10
         flags=(m[:,None]&gone).sum((-1,-2))>=.5*m.sum((-1,-2))[:,None]
-        ok=flags.sum(1)==1;known+=ok.sum();total+=len(ok)
-        links=[(a,b) for a,b in pairs if ok[a] and ok[b] and flags[a].argmax()==flags[b].argmax()]
+        ok=flags.sum(1)==1
+        labels=np.array([float(flags[a].argmax()!=flags[b].argmax()) if ok[a] and ok[b] else np.nan for a,b in pairs])
+        rgb=np.array(patches(loc[0],pairs,z['movies'][w,0],z['empty']))
+        yield n,pairs,x,rgb,labels,int(ok.sum())
+
+
+@torch.inference_mode()
+def read_scene(z,det,nets):
+    out={a:[] for a in (*nets,'departure')};known=total=0
+    for n,pairs,x,rgb,labels,mapped in observed_pairs(z,det):
+        known+=mapped;total+=n
+        links=[e for e,y in zip(pairs,labels,strict=True) if y==0]
         out['departure'].append(components(n,links)[0])
-        if pairs:rgb=np.array(patches(loc[0],pairs,z['movies'][w,0],z['empty']))
         for arm,(mot,app) in nets.items():
             if pairs:
                 yes=(batch_scores(mot,np.array(x))<.5)&(patch_scores(app,rgb,'full')<.5)

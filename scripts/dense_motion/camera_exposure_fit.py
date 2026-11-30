@@ -34,13 +34,15 @@ def select(rng,index,n,arm):
     return index[cell,view,(rng.random(64)*n[cell,view]).astype(int)]
 
 
-def train(root,old_patch,old_fresh,old_replay,start,out):
-    for folder,name in [(root,'camera-exposure-lock.json'),(old_patch,'appearance-lesson-lock.json'),
+def train(root,old_patch,old_fresh,old_replay,start,out,*,lesson='camera-exposure',panel=429):
+    # Both controlled comparisons share this sampler. Axis 1 denotes camera
+    # for the camera study and number of visible parts for the chain study.
+    for folder,name in [(root,f'{lesson}-lock.json'),(old_patch,'appearance-lesson-lock.json'),
                         (old_fresh,'direction-curriculum-lock.json'),(old_replay,'crowded-binding-lock.json'),
-                        (start,'camera-exposure-start-lock.json')]:verify(folder,name)
+                        (start,f'{lesson}-start-lock.json')]:verify(folder,name)
     out.mkdir(exist_ok=True,parents=True)
     for s in (0,1):
-        data=read(root,s);assert len(set(data['ids']))==len(data['ids'])==192 and np.all(data['ids']//1000000==429)
+        data=read(root,s);assert len(set(data['ids']))==len(data['ids'])==192 and np.all(data['ids']//1000000==panel)
         prior=read(old_patch,s);ok=np.isfinite(prior['y'])
         px=inputs(torch.from_numpy(prior['x'][ok]).cuda(),'full')
         py=torch.from_numpy(prior['y'][ok].astype(np.float32)).cuda()
@@ -54,7 +56,7 @@ def train(root,old_patch,old_fresh,old_replay,start,out):
             mot.load_state_dict(torch.load(start/f'{s}-motion.pt',map_location='cuda',weights_only=True))
             app.load_state_dict(torch.load(start/f'{s}-appearance.pt',map_location='cuda',weights_only=True))
             opts=[torch.optim.AdamW(net.parameters(),lr=.00015) for net in (mot,app)]
-            rng=np.random.default_rng(429123+s)
+            rng=np.random.default_rng(panel*1000+123+s)
             for step in range(1,END+1):
                 ix=select(rng,index,n,arm)
                 old,y=sample_batch(rng,*legacy,'both_mixed')
@@ -76,4 +78,6 @@ def train(root,old_patch,old_fresh,old_replay,start,out):
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     for name in ('root','old_patch','old_fresh','old_replay','start','out'):p.add_argument(name,type=Path)
-    a=p.parse_args();train(a.root,a.old_patch,a.old_fresh,a.old_replay,a.start,a.out)
+    p.add_argument('--chain-length',action='store_true')
+    a=p.parse_args();kwargs=dict(lesson='chain-length',panel=435) if a.chain_length else {}
+    train(a.root,a.old_patch,a.old_fresh,a.old_replay,a.start,a.out,**kwargs)

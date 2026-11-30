@@ -31,6 +31,7 @@ def run(root, preflight=False):
         assert not set(hi) & set(ei) and len(hi) == len(ei) == 128
         summary = {}
         scores = {}
+        margins = {}
         modes = ("frozen",) if preflight else ("frozen", *MODES)
         for mode in modes:
             path = (
@@ -63,6 +64,7 @@ def run(root, preflight=False):
                     assert np.array_equal(
                         ei.astype(str), old["ids"].astype(str)
                     ) and np.array_equal(np.sign(m), np.sign(old["completion"]))
+            margins[mode] = m
             scores[mode] = outcomes(m)
             summary[mode] = dict(
                 cosine=float(similar.mean()),
@@ -75,6 +77,7 @@ def run(root, preflight=False):
             )
         res[s] = dict(methods=summary)
         if not preflight:
+            np.savez_compressed(root / f"choices-{s}.npz", ids=ei, **margins)
             eff = {
                 k: {
                     j: stat(scores["shared"][j] - scores[k][j])

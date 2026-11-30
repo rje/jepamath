@@ -142,9 +142,7 @@ def frame_grid(frames, z, target):
 
 
 @torch.inference_mode()
-def predict(grid, keep, model, group, cut, off):
-    fg, center = model(grid[None]).sigmoid()[0].cpu().numpy()
-    pts = peaks(center, keep, cut)
+def group_masks(grid, keep, pts, group, off):
     masks = []
     for start in range(0, len(pts), 24):
         p = torch.as_tensor(pts[start : start + 24], device=grid.device)
@@ -155,11 +153,19 @@ def predict(grid, keep, model, group, cut, off):
             m = np.zeros((128, 128), bool)
             m[q[:, 1], q[:, 0]] = True
             masks.append(m & keep)
+    return np.asarray(masks, bool).reshape(-1, 128, 128)
+
+
+@torch.inference_mode()
+def predict(grid, keep, model, group, cut, off):
+    fg, center = model(grid[None]).sigmoid()[0].cpu().numpy()
+    pts = peaks(center, keep, cut)
+    masks = group_masks(grid, keep, pts, group, off)
     cc, n = label((fg >= 0.5) & keep, np.ones((3, 3)))
     comp = [cc == j for j in range(1, n + 1) if (cc == j).sum() >= 8]
     return (
         pts,
-        np.asarray(masks, bool).reshape(-1, 128, 128),
+        masks,
         np.asarray(comp, bool).reshape(-1, 128, 128),
     )
 

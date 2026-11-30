@@ -37,15 +37,17 @@ def count(bank,join):
     return np.array(pred),np.array(diagnostics)
 
 
-def run(root,ready):
+def run(root,ready,partial=None):
     systems={};training={};effects={};invariance={};gates={};records={};coverage={}
     for s in (0,1):
         nets={}
-        if ready:
+        if ready or partial:
             train=read(root/'upload',s);y=train['y'];valid=np.isfinite(y)
             for name in ARMS:
+                path=(partial or root/'results')/f'{s}-{name}.pt'
+                if partial and not path.exists():continue
                 net=nets[name]=model().eval()
-                net.load_state_dict(torch.load(root/'results'/f'{s}-{name}.pt',map_location='cpu',weights_only=True))
+                net.load_state_dict(torch.load(path,map_location='cpu',weights_only=True))
                 p=scores(net,train['x'],name);training[f'{s}_{name}']=float(.5*((p[valid&(y==0)]<.5).mean()+(p[valid&(y==1)]>=.5).mean()))
         basic=json.loads((root.parent/'common-motion/initial-results.json').read_text())['training'][str(s)]
         for cohort,nprof,base in [('held',3,425),('secondary',1,424)]:
@@ -90,7 +92,7 @@ def run(root,ready):
                             effects[key]=describe(left.astype(float)-right,rd)
                             if b=='shuffled':gates[key]=bool(effects[key][0]>=.1 and effects[key][1]>0)
             records[cohort+'_ids']=ids
-    tag='final' if ready else 'controls'
+    tag='interim' if partial else 'final' if ready else 'controls'
     np.savez_compressed(root/f'{tag}-layouts.npz',**records)
     (root/f'{tag}-results.json').write_text(json.dumps(dict(systems=systems,training=training,effects=effects,
                                                             scale=invariance,gates=gates,coverage=coverage),indent=2)+'\n')
@@ -98,4 +100,5 @@ def run(root,ready):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--ready',action='store_true')
-    a=p.parse_args();run(a.root,a.ready)
+    p.add_argument('--partial',type=Path)
+    a=p.parse_args();run(a.root,a.ready,a.partial)

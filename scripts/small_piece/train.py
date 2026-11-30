@@ -15,17 +15,29 @@ PANELS = ("box", "cylinder", "dominant", "dispersed")
 ARMS = ("ordinary", "small")
 
 
-def train_pair(data, out, device, lock, arms, encoder_for_seed, *, progress_base=0):
+def train_pair(
+    data,
+    out,
+    device,
+    lock,
+    arms,
+    encoder_for_seed,
+    *,
+    progress_base=0,
+    shared_extra=(),
+    panels=PANELS,
+    score_panel=score,
+):
     layer = lock["layer"]
     assert layer in ("early", "final")
     out.mkdir(exist_ok=True, parents=True)
     files = {}
-    for k in ("base", "broader", *arms, *PANELS):
+    for k in ("base", "broader", *shared_extra, *arms, *panels):
         m = data / k / "manifest.json"
         assert sha(m) == lock[k]
         rows = read(m)
         files[k] = [m.parent / name for name, _ in rows]
-        assert len(rows) == (128 if k in PANELS else 256)
+        assert len(rows) == (128 if k in panels else 256)
         assert all(sha(p) == h for p, (_, h) in zip(files[k], rows, strict=True))
     assert [p.stem for p in files[arms[0]]] == [p.stem for p in files[arms[1]]]
     ids = [p.stem for k in files if k != arms[0] for p in files[k]]
@@ -36,7 +48,13 @@ def train_pair(data, out, device, lock, arms, encoder_for_seed, *, progress_base
             cache(data / "base", enc, device, True),
             cache(data / "broader", enc, device, True, max_extent=None),
         )
-        base_views = transformed_features(files["base"] + files["broader"], enc)
+        shared_files = files["base"] + files["broader"]
+        for subset in shared_extra:
+            shared = training_data(
+                shared, cache(data / subset, enc, device, True, max_extent=None)
+            )
+            shared_files += files[subset]
+        base_views = transformed_features(shared_files, enc)
         rng = torch.Generator(device=device).manual_seed(168911 + seed)
         schedule = torch.randint(3, (4000, 24), generator=rng, device=device)
         for i, arm in enumerate(arms):
@@ -44,7 +62,7 @@ def train_pair(data, out, device, lock, arms, encoder_for_seed, *, progress_base
             tr = training_data(shared, extra)
             assert np.array_equal(
                 tr["ids"],
-                [int(p.stem) for p in files["base"] + files["broader"] + files[arm]],
+                [int(p.stem) for p in shared_files + files[arm]],
             )
             extra_views = transformed_features(files[arm], enc)
             views = torch.stack(
@@ -70,10 +88,10 @@ def train_pair(data, out, device, lock, arms, encoder_for_seed, *, progress_base
             )
             arrays = {}
             done = 0
-            for k in PANELS:
+            for k in panels:
                 rows = []
                 for f in files[k]:
-                    rows.append(score(f, k, enc, det))
+                    rows.append(score_panel(f, k, enc, det))
                     done += 1
                     if done % 32 == 0:
                         print(

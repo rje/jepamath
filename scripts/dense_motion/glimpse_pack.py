@@ -17,7 +17,7 @@ def main(root, c, split):
     rejected = Counter()
     for rank in range(24 if split == 'upload' else 16):
         for attempt in range(500):
-            sid = {'upload':386, 'held':387, 'update':388}[split]*1000000 + c*200000 + rank*1000 + attempt
+            sid = {'upload':386, 'held':387, 'update':388, 'transfer':389}[split]*1000000 + c*200000 + rank*1000 + attempt
             try:
                 z = build(sid, c, rank)
                 break
@@ -44,6 +44,6 @@ if __name__ == '__main__':
     p=argparse.ArgumentParser()
     p.add_argument('root',type=Path)
     p.add_argument('cell',type=int)
-    p.add_argument('split',choices=['upload','held','update'])
+    p.add_argument('split',choices=['upload','held','update','transfer'])
     a=p.parse_args()
     main(a.root,a.cell,a.split)

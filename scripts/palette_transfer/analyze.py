@@ -56,6 +56,11 @@ def analyze(root):
                     and (y >= 0).all()
                 )
                 gaps[arm] = (q == p) & (q == m)
+                focal_stats[arm] = dict(
+                    joined=describe(j[:, 0, 3], draws[0]),
+                    extra=describe(p[:, 0, 3] > q[:, 0, 3], draws[0]),
+                    exact=describe(p[:, 0, 3] == q[:, 0, 3], draws[0]),
+                )
                 for si, k in enumerate(shapes):
                     x = z[k + "_palette"]
                     assert x.shape == (128, 2, 4, 7, 5) and (x >= 0).all()

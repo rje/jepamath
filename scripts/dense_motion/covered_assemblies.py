@@ -12,11 +12,12 @@ from dense_motion.crowded_binding_data import candidates
 from dense_motion.appearance_lesson_data import patches
 from dense_motion.binding_curves_fit import BindingModel
 from dense_motion.appearance_lesson_fit import model
+from dense_motion.assembly_score import components
 from dense_motion.direction_curriculum_score import batch_scores
 from dense_motion.appearance_lesson_score import scores as patch_scores
 
 
-def stock(ident,c,rank):
+def stock(ident,c,rank,trace=False):
     b=scene(ident,c);scale=(.85,1.15)[rank%2];height=.009*scale
     lids=[(np.array([x,0.]),np.array([.067,.108])) for x in (-.073,.073)]
     sites=[build(ident,c,rank,scale=scale,matched=True,touching=j==(rank//2)%2,
@@ -25,7 +26,7 @@ def stock(ident,c,rank):
     closed=render_rows(b,[[]],height,lids)[0]
     all_closed=render_rows(b,[g[0][w][0]+g[1][v][0] for w,v in product(range(4),repeat=2)],height,lids)
     if np.any(all_closed!=closed):raise Reject('closed stock leaks')
-    movies=[]
+    movies=[];refs=[];anchors=[]
     for j in (0,1):
         # The hidden site stays in its initial pose until it is seen again.
         hidden=1-j;open_rows=[stage for stages in g[j] for stage in stages]
@@ -34,7 +35,12 @@ def stock(ident,c,rank):
             both=render_rows(b,[row+g[hidden][other][0] for row in open_rows],height,[lids[hidden]])
             if np.any(clean!=both):raise Reject('occluded stock leaks during visit')
         movies.append(clean.reshape(4,5,128,128,3))
-    return dict(movies=np.array(movies),closed=closed,empty=sites[0]['empty'],box=sites[0]['box'],hopper=sites[0]['hopper'])
+        if trace:
+            refs.append(render_rows(b,[[]],height,[lids[hidden]])[0])
+            removed=render_rows(b,[stages[0][:a]+stages[0][a+1:] for stages in g[j] for a in range(3)],height,[lids[hidden]])
+            masks=abs(movies[-1][:,0,None].astype(np.int16)-removed.reshape(4,3,128,128,3)).max(-1)>10
+            anchors.extend([[np.argwhere(mask).mean(0) if mask.any() else (np.nan,np.nan) for mask in row] for row in masks])
+    return dict(refs=np.asarray(refs),anchors=np.asarray(anchors),movies=np.array(movies),closed=closed,empty=sites[0]['empty'],box=sites[0]['box'],hopper=sites[0]['hopper'])
 
 
 def excursions(frames,closed):
@@ -45,7 +51,7 @@ def excursions(frames,closed):
 
 
 @torch.inference_mode()
-def observe(z,det,mot,app):
+def visible_tracks(z,det):
     # The scanner sees RGB input with closed intervals, independently of the later
     # history labels. Cache each deterministic excursion measurement for replay.
     seq=[z['closed']]
@@ -59,14 +65,26 @@ def observe(z,det,mot,app):
     for logits,delta in zip(det(torch.from_numpy(frames)).numpy(),ch,strict=True):
         regions=partition(logits,window(z))[0];regions=regions[(regions&delta).sum((1,2))>=.5*regions.sum((1,2))]
         centers.append(np.array([np.argwhere(m).mean(0) for m in regions]).reshape(-1,2))
-    pred=[];counts=[]
-    from dense_motion.assembly_score import components
+    tracks=[]
     for o in range(8):
         ps=centers[o*5:o*5+5];loc=np.full((5,max(map(len,ps)),2),np.nan)
         for k,p in enumerate(ps):loc[k,:len(p)]=p
+        tracks.append(loc)
+    return tracks,frames[::5],xy
+
+
+@torch.inference_mode()
+def observe(z,det,mot,app):
+    return read_visits(z,*visible_tracks(z,det),mot,app)
+
+
+@torch.inference_mode()
+def read_visits(z,tracks,starts,xy,mot,app):
+    pred=[];counts=[]
+    for o,loc in enumerate(tracks):
         n,pairs,x=candidates(loc,16);counts.append(n)
         if pairs:
-            rgb=patches(loc[0],pairs,frames[5*o],z['empty'])
+            rgb=patches(loc[0],pairs,starts[o],z['empty'])
             m=batch_scores(mot,np.array(x))<.5;a=patch_scores(app,np.array(rgb),'full')<.5
             edges=[e for e,ok in zip(pairs,m&a,strict=True) if ok]
         else:edges=[]

@@ -42,11 +42,12 @@ def metrics(p,k,rd):
                 contrast=describe((abs(v[:,:,1]-v[:,:,0]-1)<.5).mean(1),rd))
 
 
-def score(root):
+def score(root,panel=431,home=None):
+    home=root.parent if home is None else home
     folds=[np.load(root/f'cell-{c}.npz') for c in range(4)]
     z={k:np.concatenate([d[k] for d in folds]) for k in folds[0].files}
-    assert len(set(z['ids']))==64 and np.all(z['ids']//1000000==431)
-    weights=np.load(root.parent/'revisit-gate/results/weights.npz')
+    assert len(set(z['ids']))==64 and np.all(z['ids']//1000000==panel)
+    weights=np.load(home/'revisit-gate/results/weights.npz')
     out={};gates={};evidence={};archive={'ids':z['ids']}
     for q,s in product((0,1),(0,1)):
         idx=(np.arange(64)%2)==q;counts=z['counts'][idx,s];loc=z['locations'][idx,s]

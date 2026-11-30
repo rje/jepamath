@@ -28,7 +28,7 @@ def place(rng, dims, inner):
     return centers
 
 
-def shoot(seed, cell, n, large, long):
+def shoot(seed, cell, n, large, long, *, shrink=False):
     rng = np.random.default_rng(seed)
     base = scene(seed, cell)
     inner = np.asarray(base.scene.box.inner_size) / 2
@@ -39,6 +39,8 @@ def shoot(seed, cell, n, large, long):
     sign = rng.choice([-1, 1])
     shape[focal] = rng.uniform(1.05, 1.65) ** sign
     normal = np.c_[scale * np.sqrt(shape), scale / np.sqrt(shape)]
+    if shrink:
+        scale[focal] = rng.uniform(0.008, 0.012)
     if large:
         scale[focal] = rng.uniform(0.030, 0.037)
     if long:

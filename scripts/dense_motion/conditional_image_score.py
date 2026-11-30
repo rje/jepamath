@@ -27,15 +27,15 @@ def world_counts(b,joins,shape):
     return counts
 
 
-def physical_queries(b,vote):
+def physical_queries(b,vote,settings=5):
     ids={v:i for i,v in enumerate(b['ids'])}
-    exact=np.zeros((64,2,5,8,4),bool);iou=np.zeros(exact.shape);seen=set();off=region=0
+    exact=np.zeros((64,2,settings,8,4),bool);iou=np.zeros(exact.shape);seen=set();off=region=0
     for j,(ident,q,g,w,n,k,_) in enumerate(b['rows']):
         sl=slice(off,off+k);rs=slice(region,region+n);region+=n;off+=k
         _,parts=components(n,b['pair'][sl][vote[sl]])
         ix=ids[ident],q,g,w;assert ix not in seen;seen.add(ix)
         exact[ix],iou[ix],_=one_world(parts,b['anchors'][j],b['owner'][j],b['region_area'][rs],b['cap_overlap'][rs],b['event_overlap'][rs],b['cap_area'][j],b['event_area'][j])
-    assert len(seen)==64*2*5*8 and off==len(vote) and region==len(b['region_area'])
+    assert len(seen)==64*2*settings*8 and off==len(vote) and region==len(b['region_area'])
     return exact,iou
 
 

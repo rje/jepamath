@@ -16,14 +16,15 @@ from dense_motion.turn_nudge_fit import ARMS
 
 
 @torch.inference_mode()
-def pack(root, cell):
-    detectors = [load(root.parent / 'near-pair-fit', s, 'near') for s in (0, 1)]
+def pack(root, cell, *, panel=444, home=None):
+    home = root.parent if home is None else home
+    detectors = [load(home / 'near-pair-fit', s, 'near') for s in (0, 1)]
     banks = [{k: [] for k in ('ids','rows','pair','x','patch','y')} for _ in detectors]
     rejected = Counter()
     for rank in range(16):
         signs = np.array([1, -1, (-1)**(rank//2)]) * (-1)**(rank+cell)
         for attempt in range(1800):
-            ident = 444000000 + cell*200000 + rank*1000 + (attempt//1000)*65000 + attempt%1000
+            ident = panel*1000000 + cell*200000 + rank*1000 + (attempt//1000)*65000 + attempt%1000
             try:
                 variants = [build(ident,cell,rank,direction=sign,balanced=True,departures=True) for sign in (1,-1,signs)]
                 break

@@ -11,10 +11,10 @@ from dense_motion.connector_coat_data import label_graph
 
 
 @torch.inference_mode()
-def assess(root,panel,regime):
-    source=root.parent/f'passive-directions-{panel}-{regime}'
-    lesson=root.parent/'directional-lesson-517';models=frozen_readers(lesson,lesson/'results')
-    arms=('calibrated','mixed_vector')
+def assess(root,panel,regime,*,source=None,models=None,arms=('calibrated','mixed_vector')):
+    if source is None:source=root.parent/f'passive-directions-{panel}-{regime}'
+    if models is None:
+        lesson=root.parent/'directional-lesson-517';models=frozen_readers(lesson,lesson/'results')
     bins=defaultdict(list);conf=defaultdict(Counter);layout_complete=Counter();verified=0
     for cell,rank in np.ndindex(4,16):
         ident=panel*1000000+cell*200000+rank*1000;n=3+(rank//4+cell)%2

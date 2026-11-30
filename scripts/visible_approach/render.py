@@ -15,12 +15,17 @@ from material_lesson.render import FRESH_OBJECTS, FRESH_TRAYS
 from motion_grouping.render import difference, motion_target
 
 
-def layout(seed, cell):
+def layout(seed, cell, *, move_neighbor=False):
     rng = np.random.default_rng(seed)
     base, _, end, r, neighbor = geometry(seed, cell)
     n = 5 + (seed // 4) % 2
     end = end[:n]
     r = r[:n]
+    if move_neighbor:
+        # Internally place the approaching cylinder first, keeping the same final geometry.
+        order = np.arange(n)
+        order[0], order[neighbor] = neighbor, 0
+        end, r = end[order], r[order]
     base = settings(base, seed, FRESH_OBJECTS, FRESH_TRAYS)[3]
     rim = np.asarray(base.scene.box.inner_size) / 2 - r[0] - 0.009
     fixed = end[1:]

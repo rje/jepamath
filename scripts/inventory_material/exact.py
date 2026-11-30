@@ -19,7 +19,7 @@ from inventory_static.render import (
 )
 
 
-def render_stocks(base, height, sets, shape="box"):
+def render_stocks(base, height, sets, shape="box", *, posed=False):
     tray = base.scene.box
     origin = np.asarray(tray.center)
 
@@ -38,7 +38,7 @@ def render_stocks(base, height, sets, shape="box"):
                     * height,
                     start_pos=(
                         *o.start_pos[:2],
-                        tray.wall_thickness + height / 2 + 0.004,
+                        tray.wall_thickness + height / 2 + (0.0 if posed else 0.004),
                     ),
                 )
             )
@@ -47,8 +47,9 @@ def render_stocks(base, height, sets, shape="box"):
         return RustBackend(ep.model_copy(update=dict(objects=objects)), None)
 
     sims = [construct(s) for s in sets]
-    for s in sims:
-        s.step_to(0.75)
+    if not posed:
+        for s in sims:
+            s.step_to(0.75)
     rgb, seg = jepamath_engine.render_batch([s.eng for s in sims])
     return downsample(rgb, 128), seg
 

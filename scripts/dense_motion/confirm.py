@@ -9,6 +9,7 @@ import torch
 from torch.nn.utils.rnn import pad_sequence
 from dense_motion.data import window
 from dense_motion.evaluate import load, partition
+from dense_motion.unit_transfer import direct_scores
 from instance_discovery.detect import match
 from inventory_static.model import read, sha
 from learned_contributions.evaluate import draws
@@ -106,6 +107,7 @@ def score(root, s, primary="supp"):
     def stat(x):
         return describe(x.reshape(64, -1).mean(1), rd)
 
+    np.savez_compressed(dest / f"raw-{s}.npz", ids=[r[3] for r in rows], **data)
     rates = {}
     out = {}
     keys = ("both", "enlarged_five", "added_six")
@@ -128,6 +130,11 @@ def score(root, s, primary="supp"):
         and min(eff[k][1] for k in keys[1:]) > -0.05
     )
     by = [{k: stat(rates["new"][k][:, j]) for k in keys} for j in (0, 1)]
+    unit = read(root.parent / "terminal-confirm/screen.json")["units"][str(s)]
+    out["direct_units"] = {
+        arm: direct_scores(np.array(data[arm])[:, :6].reshape(-1, 3) / unit, stat)
+        for arm in ("old", "new")
+    }
     out["constructions"] = by
     out["absolute"] = all(q[1] > 0.75 for b in by for q in b.values())
     (dest / f"score-{s}.json").write_text(json.dumps(out, indent=2) + "\n")

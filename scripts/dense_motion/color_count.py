@@ -22,19 +22,29 @@ from set_comparison.train import region_features
 
 
 @torch.inference_mode()
-def cache(root, c, latest):
+def cache(root, c, latest, *, paint=False, independent=False):
     home = root.parent
     model = FrozenModels(home)
     units = read(home / "terminal-confirm/screen.json")["units"]
     prefix = "new" if latest else "old"
+    folder_root = home / "detail-transfer/scenes"
+    if paint:
+        latest = True
+        prefix = "confirm" if independent else "dev"
+        if independent:
+            folder_root = root / "held-scenes"
     for s in (0, 1):
         dense = (
             {a: load(home / "thin-motion", s, a) for a in ("compact", "thin")}
             if latest
             else {"supp": load(home / "dense-motion", s, "supp")}
         )
+        if paint:
+            dense = {a: load(root, s, a) for a in ("replay", "paint")}
+            if independent:
+                dense["thin"] = load(home / "thin-motion", s, "thin")
         for shape in ("box", "cylinder"):
-            folder = home / "detail-transfer/scenes" / shape / f"cell-{c}"
+            folder = folder_root / shape / f"cell-{c}"
             data = {}
             for r in read(folder / "manifest.json")["rows"]:
                 with np.load(folder / f"{r['seed']}.npz") as z:

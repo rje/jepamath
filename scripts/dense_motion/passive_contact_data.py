@@ -124,7 +124,7 @@ def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coa
             tmp.replace(dest);print(c,rank,ident,flush=True)
 
 
-def prepare(root,panel=509):
+def prepare(root,panel=509,*,pair_keys=None):
     active=root.parent/f'contact-training-{panel}';pilot=root.parent/'contact-unscreened-507'
     held=root.parent/'contact-unscreened-508'
     assert all(json.loads((held/'first-calibrated.json').read_text())['gates'].values())
@@ -150,6 +150,11 @@ def prepare(root,panel=509):
             y[aligned]=matrix[i[aligned],j[aligned]]
             use=np.isfinite(y)&np.isfinite(r['y'])
             bank=banks[s]
+            if pair_keys is not None:
+                ordered=np.sort(r['start'][use],axis=1)
+                meta=np.full((len(ordered),7),[ident,q,t,d,w,0,0],dtype=np.int64)
+                meta[:,5:]=ordered
+                bank.setdefault('pair_keys',[]).append(meta)
             bank['x'].append(r['x'][use]);bank['y'].append(np.stack((y[use],1-r['y'][use]),axis=1))
             bank['ids'].extend([ident]*int(use.sum()));bank['coat'].extend([q]*int(use.sum()))
     residual=list(root.glob(f'{panel}*.rejected'));assert len(list(root.glob(f'{panel}*.pkl.gz')))+len(residual)==96
@@ -167,7 +172,16 @@ def prepare(root,panel=509):
         labels3=np.column_stack((y,perm)).astype(np.float32);count=np.array([(ids==i).sum() for i in unique])
         table=np.zeros((len(count),max(count)),np.int32)
         for k,i in enumerate(unique):table[k,:count[k]]=np.flatnonzero(ids==i)
-        np.savez_compressed(dest/f'{s}.npz',x=x,y=labels3,count=count,table=table)
+        if pair_keys is None:
+            np.savez_compressed(dest/f'{s}.npz',x=x,y=labels3,count=count,table=table)
+        else:
+            with np.load(dest/f'{s}.npz') as locked:
+                for key,val in [('x',x),('y',labels3),('count',count),('table',table)]:
+                    np.testing.assert_array_equal(locked[key],val)
+            metadata=np.concatenate(bank['pair_keys'])
+            np.testing.assert_array_equal(metadata[:,0],ids)
+            np.save(pair_keys/f'{panel}-{s}.npy',metadata)
+    if pair_keys is not None:return
     (root/'quality.json').write_text(json.dumps(dict(seeds=quality,no_contact=skipped,unrenderable=[p.stem for p in residual]),indent=2)+'\n')
     if all(z['qualified'] for z in quality.values()):
         lock={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(dest.glob('*.npz'))}

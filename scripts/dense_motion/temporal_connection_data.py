@@ -22,19 +22,21 @@ def encode(app,raw):
     return torch.cat((logits,torch.stack(views).mean(0).asinh()),1).numpy()
 
 
-def freeze_scene(z,det,mot,app):
+def freeze_scene(z,det,mot,app,appearance=None):
+    image=z if appearance is None else appearance
     records=[];raw=[];offset=0
     for w,(n,pairs,x,initial,y,known,masks) in enumerate(observed_pairs(z,det,return_masks=True)):
         if not pairs:
             records.append((n,pairs,x,y,known,masks,None,None));continue
         motion=batch_scores(mot,np.array(x))
         centers=np.array([np.argwhere(m).mean(0) for m in masks]);available=np.ones((len(pairs),5),bool)
+        if appearance is not None:initial=patches(centers,pairs,image['movies'][w,0],image['empty'])
         for i,(a,b) in enumerate(pairs):
             anchor=(centers[a]+centers[b])/2
             raw.append(initial[i])
             for t in range(1,5):
                 feat=x[i][t,:2];valid=bool(feat[:,2].all());available[i,t]=valid
-                native=patches(32*feat[:,:2].astype(float)+anchor,[(0,1)],z['movies'][w,t],z['empty'])[0] if valid else initial[i]
+                native=patches(32*feat[:,:2].astype(float)+anchor,[(0,1)],image['movies'][w,t],image['empty'])[0] if valid else initial[i]
                 raw.append(native)
         sl=slice(offset,offset+5*len(pairs));offset=sl.stop
         records.append((n,pairs,motion,y,known,masks,available,sl))

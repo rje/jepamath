@@ -11,7 +11,7 @@ from dense_motion.covered_assemblies import model,BindingModel,patches,patch_sco
 ARMS=('start','reference','mixed')
 
 
-def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False):
+def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False):
     if nudge is None:nudge=touching
     rng=np.random.default_rng(ident);b=scene(ident,c);tray=b.scene.box
     meta={'box':box_tokens(b),'hopper':hopper_px(b,128,8)[0]};keep=window(meta)
@@ -30,6 +30,7 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
     center=rng.uniform(-.018,.018,2);paint=((.95,.54,.12,1.),(.26,.90,.55,1.))[(rank+c)%2]
     if paint_override is not None:paint=paint_override
     coats=np.broadcast_to(np.asarray(paint),(n,4))
+    connector=tray.color if link_paint is None else link_paint
     if expansion is not None:
         if n!=4 or not touching or graph is not None:raise ValueError('expansion study requires a touching four-cap chain')
         if expansion not in ('reference','weak','matched'):raise ValueError(expansion)
@@ -44,7 +45,7 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
             directions[2]=[0.,(-1.)**rank]
             if graph=='branch':parents[2]=1
     limits=np.asarray(tray.inner_size)/2-.004;height=.009*scale;empty=render_rows(b,[[]],height)[0]
-    movies=[];departures=[];material=[];cap_masks=[];track_masks=[]
+    movies=[];departures=[];material=[];cap_masks=[];track_masks=[];without_links=[];final_removals=[]
     for bits in product((0,1),repeat=n-1):
         owner=[0];groups=1
         for parent,separate in zip(parents,bits,strict=True):
@@ -74,13 +75,16 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
                     half=gaps[j]*(.25 if touching else .10)
                     width=thick*(.28 if touching else .70)
                     for idx,sign in ((parent,1),(j+1,-1)):
-                        shapes.append((points[idx]+sign*(radius+half)*axis,np.array([half,width]),tray.color,link_angle));keys.append(owner[idx])
+                        shapes.append((points[idx]+sign*(radius+half)*axis,np.array([half,width]),connector,link_angle));keys.append(owner[idx])
                 else:
-                    shapes.append(((points[parent]+points[j+1])/2,np.array([gaps[j]/2,.28*thick]),tray.color,link_angle));keys.append(owner[parent])
+                    shapes.append(((points[parent]+points[j+1])/2,np.array([gaps[j]/2,.28*thick]),connector,link_angle));keys.append(owner[parent])
             if any(np.any(abs(p)+abs(rotation(a))@e>limits) for p,e,_,a in shapes):raise Reject('wall')
             material.append(sum(4*np.prod(v[1]) for v in shapes))
             stages.append(shapes);without.extend([shapes[:i]+shapes[i+1:] for i in range(n)])
             if time==0:after=[[v for k,v in zip(keys,shapes,strict=True) if k!=removed] for removed in range(groups)]
+            if end_departures and time==4:
+                lifted=[[v for k,v in zip(keys,shapes,strict=True) if k!=removed] for removed in range(groups)]
+                final_removals.append(render_rows(b,lifted,height))
         raw=render_rows(b,stages+without+after,height);frames=raw[:5]
         visible=abs(frames[:,None].astype(np.int16)-raw[5:5+5*n].reshape(5,n,128,128,3)).max(-1)>10
         if expansion is not None:
@@ -89,6 +93,7 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
         if ((abs(frames.astype(np.int16)-empty).max(-1)>10)&~keep).any():raise Reject('outside observed tray')
         if cap_evidence:cap_masks.append(visible[0])
         if track_evidence:track_masks.append(visible)
+        if link_evidence:without_links.append(render_rows(b,[stages[0][:n]],height)[0])
         removed=raw[5+5*n:]
         if len(removed)==1:np.testing.assert_array_equal(removed[0],empty)
         departures.append(removed);movies.append(frames)
@@ -98,7 +103,9 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
         if np.max(abs(np.asarray(edge_paths)[1:]-edge_paths[1]))>1e-12:raise AssertionError('physical endpoints differ')
         if np.any(np.asarray(edge_masks)[1:]!=edge_masks[1]):raise Reject('endpoint masks differ')
     if cap_evidence:meta['cap_masks']=np.stack(cap_masks)
+    if end_departures:meta['end_departures']=final_removals
     if track_evidence:meta['track_masks']=np.stack(track_masks)
+    if link_evidence:meta['without_links']=np.stack(without_links)
     return dict(**meta,empty=empty,movies=np.stack(movies),departures=departures,area=material[0])
 
 

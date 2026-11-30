@@ -35,7 +35,7 @@ def distance_features(dist,visible):
 
 
 @torch.inference_mode()
-def collect(root,panel,c,fold,only_rank=None,renderer=None):
+def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coat_reserved=None):
     from functools import partial
     renderer=renderer or fixed_film
     h=root.parent;nets=networks(h);models=[]
@@ -47,7 +47,9 @@ def collect(root,panel,c,fold,only_rank=None,renderer=None):
     for rank in (range(fold,24 if train else 16,2) if only_rank is None else (only_rank,)):
         ident=panel*1000000+c*200000+rank*1000;dest=root/f'{ident}.pkl.gz'
         if dest.exists():continue
-        n=3+(rank//4+c)%2;paint=settings(c+101,rank,n,not train);co=coatings(ident,c,rank,not train)
+        n=3+(rank//4+c)%2
+        paint=settings(c+101,rank,n,not train if cap_reserved is None else cap_reserved)
+        co=coatings(ident,c,rank,not train if coat_reserved is None else coat_reserved)
         try:
             clips={(q,t):renderer(ident,c,rank,n,paint,co[q],sign=t) for q,t in np.ndindex(2,2)}
         except Reject as exc:

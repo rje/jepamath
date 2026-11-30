@@ -16,12 +16,12 @@ PAINTS=('familiar','blue')
 METHODS=('camera','current','crossed')
 
 
-def pack(root,c):
+def pack(root,c,panel=455):
     folder=root/f'cell-{c}';folder.mkdir(exist_ok=True,parents=True)
     ids=[];bad=Counter()
     for rank in range(16):
         for at in range(2000):
-            ident=455000000+c*200000+rank*1000+(at//1000)*65000+at%1000
+            ident=panel*1000000+c*200000+rank*1000+(at//1000)*65000+at%1000
             try:
                 zs=[stock(ident,c,rank,paint_override=p) for p in (None,BLUE)]
                 np.testing.assert_array_equal(zs[0]['closed'],zs[1]['closed'])

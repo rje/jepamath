@@ -46,7 +46,7 @@ def capture(base, parts, regions, shape):
     return im, m
 
 
-def make(sid, c, n, shape):
+def setup(sid, c, n, shape):
     base = scene(sid, c)
     tr = base.scene.box
     second = base.scene.hopper
@@ -65,7 +65,11 @@ def make(sid, c, n, shape):
     dims = np.stack((side * np.sqrt(ratio), side / np.sqrt(ratio)), 1)
     inner = np.minimum(tr.inner_size, second.inner_size) / 2
     xy = positions(rng, np.linalg.norm(dims, axis=1), 0.10, inner)
-    parts = list(zip(xy, dims, strict=True))
+    return base, list(zip(xy, dims, strict=True))
+
+
+def make(sid, c, n, shape):
+    base, parts = setup(sid, c, n, shape)
     empty = render_stocks(base, 0.018, [[]], shape)[0][0]
     imgs = []
     masks = []

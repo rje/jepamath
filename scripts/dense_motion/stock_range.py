@@ -23,14 +23,15 @@ from motion_grouping.analyze import describe
 from set_comparison.train import region_features
 
 
-def physical_parts(sid, c, shape, *, green=False):
+def physical_parts(sid, c, shape, *, green=False, orange=False):
     rng = np.random.default_rng(sid)
     base = scene(sid, c)
-    if green:
+    if green or orange:
+        color = (0.26, 0.90, 0.55, 1.0) if green else (0.95, 0.54, 0.12, 1.0)
         base = base.model_copy(
             update={
                 "objects": [
-                    o.model_copy(update={"color": (0.26, 0.90, 0.55, 1.0)})
+                    o.model_copy(update={"color": color})
                     for o in base.objects
                 ]
             }
@@ -47,8 +48,8 @@ def physical_parts(sid, c, shape, *, green=False):
     return base, list(zip(xy, dims, strict=True))
 
 
-def layout(sid, c, shape, *, green=False):
-    base, parts = physical_parts(sid, c, shape, green=green)
+def layout(sid, c, shape, *, green=False, orange=False):
+    base, parts = physical_parts(sid, c, shape, green=green, orange=orange)
     ims = render_stocks(base, 0.018, [parts[:i] for i in range(10)], shape)[0]
     removed = render_stocks(
         base, 0.018, [parts[:i] + parts[i + 1 :] for i in range(9)], shape

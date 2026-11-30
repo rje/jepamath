@@ -9,7 +9,7 @@ import torch
 from dense_motion.model import DenseMotion, loss
 
 
-def run(data, out, thin=False, paint=False, background=False, local=False):
+def run(data, out, thin=False, paint=False, background=False, local=False, trays=False):
     out.mkdir(parents=True, exist_ok=True)
     arms = ("compact", "thin") if thin else ("wide", "supp")
     lock = "thin-fit-lock.json" if thin else "fit-lock.json"
@@ -22,7 +22,10 @@ def run(data, out, thin=False, paint=False, background=False, local=False):
     if local:
         arms = ("local_close",)
         lock = "background-fit-lock.json"
-    finetune = paint or background or local
+    if trays:
+        arms = ("original", "repaint")
+        lock = "tray-paint-lock.json"
+    finetune = paint or background or local or trays
     book = json.loads(Path(__file__).with_name(lock).read_text())
     sets = {}
     for arm in ("wide", "close") if background else ("close",) if local else arms:
@@ -97,4 +100,5 @@ if __name__ == "__main__":
     mode.add_argument("--paint", action="store_true")
     mode.add_argument("--background", action="store_true")
     mode.add_argument("--local", action="store_true")
+    mode.add_argument("--trays", action="store_true")
     run(**vars(p.parse_args()))

@@ -23,7 +23,7 @@ def assess(root,weights):
         ids.append(ident);sizes.append(3+(rank//4+cell)%2)
         rows=read(file)['rows'];obs={};verified=True
         for (s,q,t,d,w),r in rows.items():
-            app=r['app']<.5;join={'appearance':app}
+            app=r['app']<.5;join={'appearance':app,'observed_lift':r['y']==0}
             for arm in ARMS:
                 join[arm]=models[s,arm](torch.from_numpy(r['x'])).numpy()>0
             for arm in ('native','fractional'):

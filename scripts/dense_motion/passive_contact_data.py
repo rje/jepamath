@@ -35,8 +35,9 @@ def distance_features(dist,visible):
 
 
 @torch.inference_mode()
-def collect(root,panel,c,fold,only_rank=None):
+def collect(root,panel,c,fold,only_rank=None,renderer=None):
     from functools import partial
+    renderer=renderer or fixed_film
     h=root.parent;nets=networks(h);models=[]
     for s in (0,1):
         net=LocalCenter()
@@ -48,19 +49,20 @@ def collect(root,panel,c,fold,only_rank=None):
         if dest.exists():continue
         n=3+(rank//4+c)%2;paint=settings(c+101,rank,n,not train);co=coatings(ident,c,rank,not train)
         try:
-            clips={(q,t):fixed_film(ident,c,rank,n,paint,co[q],sign=t) for q,t in np.ndindex(2,2)}
+            clips={(q,t):renderer(ident,c,rank,n,paint,co[q],sign=t) for q,t in np.ndindex(2,2)}
         except Reject as exc:
             (root/f'{ident}.rejected').write_text(str(exc));continue
-        rows={};bases={};pixels={}
+        rows={};bases={};pixels={};starts={}
         for q in (0,1):
             origin_image=clips[q,0]['movies'][0,0]
+            starts[q]=hashlib.sha256(origin_image.tobytes()).hexdigest()
             if train:
                 try:reference=touch(ident,c,rank,n,paint,co[q],True)
                 except Reject as exc:
                     (root/f'{ident}.rejected').write_text(str(exc));break
                 np.testing.assert_array_equal(reference['movies'][0,0],origin_image)
             try:
-                truth=np.array([painted_owners(clips[q,t],ident,c,rank,paint,co[q],partial(fixed_film,sign=t)) for t in (0,1)])
+                truth=np.array([painted_owners(clips[q,t],ident,c,rank,paint,co[q],partial(renderer,sign=t)) for t in (0,1)])
             except Reject as exc:
                 (root/f'{ident}.rejected').write_text(str(exc));break
             by={}
@@ -116,7 +118,7 @@ def collect(root,panel,c,fold,only_rank=None):
                 rows[s,q,t,d,w]=dict(**keep,x=obs,start=index)
         else:
             tmp=dest.with_suffix('.tmp')
-            with gzip.open(tmp,'wb',compresslevel=1) as f:pickle.dump(dict(rows=rows,pixels=pixels),f,protocol=5)
+            with gzip.open(tmp,'wb',compresslevel=1) as f:pickle.dump(dict(rows=rows,pixels=pixels,starts=starts),f,protocol=5)
             tmp.replace(dest);print(c,rank,ident,flush=True)
 
 

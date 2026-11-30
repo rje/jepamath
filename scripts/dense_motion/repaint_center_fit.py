@@ -11,7 +11,7 @@ from torch import nn
 from dense_motion.model import DenseMotion
 from dense_motion.direction_curriculum_fit import verify
 from dense_motion.binding_curves_fit import save
-from instance_discovery.detect import detector_loss
+from instance_discovery.objective import detector_loss
 
 ARMS=('tray','varied')
 END=2000

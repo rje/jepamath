@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import torch
 from torch import nn
-from torch.nn import functional as F
+from instance_discovery.objective import detector_loss
 from scipy.ndimage import label, maximum_filter
 from scipy.optimize import linear_sum_assignment
 from inventory_static.model import read, sha, load_nets
@@ -45,12 +45,6 @@ def targets(d):
             out=result[i, 1],
         )
     return torch.as_tensor(result, device=d["grid"].device)
-
-
-def detector_loss(logits, y):
-    p = logits.sigmoid()
-    dice = (2 * (p * y).sum((2, 3)) + 1) / (p.sum((2, 3)) + y.sum((2, 3)) + 1)
-    return (1 - dice).mean() + 0.25 * F.binary_cross_entropy_with_logits(logits, y)
 
 
 def fit(d, seed, steps=4000, *, view_grids=None, view_schedule=None):

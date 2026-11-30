@@ -35,7 +35,7 @@ def distance_features(dist,visible):
 
 
 @torch.inference_mode()
-def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coat_reserved=None,marker_readout=None,include_direction=False):
+def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coat_reserved=None,marker_readout=None,include_direction=False,select_marker=None):
     from functools import partial
     renderer=renderer or fixed_film
     h=root.parent;nets=networks(h);models=[]
@@ -54,7 +54,7 @@ def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coa
             clips={(q,t):renderer(ident,c,rank,n,paint,co[q],sign=t) for q,t in np.ndindex(2,2)}
         except Reject as exc:
             (root/f'{ident}.rejected').write_text(str(exc));continue
-        rows={};bases={};pixels={};starts={}
+        rows={};bases={};pixels={};starts={};choices={}
         for q in (0,1):
             origin_image=clips[q,0]['movies'][0,0]
             starts[q]=hashlib.sha256(origin_image.tobytes()).hexdigest()
@@ -73,7 +73,13 @@ def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coa
                 frames=z['movies'].reshape(-1,128,128,3);keep=window(z)
                 for s,(mark,cut,appearance) in enumerate(nets):
                     obs=torch.from_numpy(frames)
-                    heat=mark(obs)[:,0].sigmoid().numpy() if marker_readout is None else marker_readout(mark,obs)
+                    readout=marker_readout
+                    if select_marker is not None:
+                        use,measurement=select_marker(mark,cut,obs[0],z['empty'],keep,s)
+                        if (s,q) in choices:assert choices[s,q]==(use,measurement)
+                        choices[s,q]=(use,measurement)
+                        if not use:readout=None
+                    heat=mark(obs)[:,0].sigmoid().numpy() if readout is None else readout(mark,obs)
                     positions=[];masks=[];offsets=[];patches=[];origins=[]
                     for hmap,im in zip(heat,frames):
                         marks=locations(hmap,keep,'centroid',cut)
@@ -126,7 +132,9 @@ def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coa
                 rows[s,q,t,d,w]=dict(**keep,x=obs,start=index)
         else:
             tmp=dest.with_suffix('.tmp')
-            with gzip.open(tmp,'wb',compresslevel=1) as f:pickle.dump(dict(rows=rows,pixels=pixels,starts=starts),f,protocol=5)
+            payload=dict(rows=rows,pixels=pixels,starts=starts)
+            if select_marker is not None:payload['scale_choices']=choices
+            with gzip.open(tmp,'wb',compresslevel=1) as f:pickle.dump(payload,f,protocol=5)
             tmp.replace(dest);print(c,rank,ident,flush=True)
 
 

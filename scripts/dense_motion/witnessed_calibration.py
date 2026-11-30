@@ -31,6 +31,8 @@ def lock(root):
 def assess(root):
     movies=load_movies(root,503);assert len(movies)==64
     cuts=json.loads((root/'locked.json').read_text())
+    prior=json.loads((root.parent/'cap-surface-flow/thresholds.json').read_text())
+    cuts['incumbent']={str(s):[prior[f'{s}_0']['threshold']]*2 for s in (0,1)}
     for arm,v in cuts.items():
         dest=root/arm;dest.mkdir(exist_ok=True);score(dest,503,movies,[v]*4)
     boot=np.random.default_rng(503197).integers(64,size=(10000,64))
@@ -44,6 +46,8 @@ def assess(root):
         for q in (0,1):
             key=f'{s}_{q}_two';w=data['witnessed'][key][:,0]
             effects[f'{s}_{q}']=bounds(w-data['original'][key][:,0],boot)
+            effects[f'{s}_{q}_versus_incumbent_single']=bounds(w-data['incumbent'][f'{s}_{q}_one'][:,0],boot)
+            effects[f'{s}_{q}_versus_incumbent_paired']=bounds(w-data['incumbent'][key][:,0],boot)
             adequate.append(w.mean()>=.75)
         delta=effects[f'{s}_1'];gates[s]=dict(reference_quality=bool(accept),paired_benefit=bool(accept and reports['witnessed']['gates'][str(s)]),
                 calibration_benefit=bool(accept and ((delta[0]>=.10 and delta[1]>0) if s==0 else delta[0]>=-.05)),adequate=bool(accept and all(adequate)))

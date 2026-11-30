@@ -158,7 +158,7 @@ def score(root,panel,movies=None,thresholds_override=None):
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--panel',type=int,choices=(501,502,503),required=True);p.add_argument('--cell',type=int);p.add_argument('--fold',type=int,choices=(0,1))
+    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--panel',type=int,choices=(501,502,503,506),required=True);p.add_argument('--cell',type=int);p.add_argument('--fold',type=int,choices=(0,1))
     a=p.parse_args()
     if a.cell is None:score(a.root,a.panel)
     else:collect(a.root,a.panel,a.cell,a.fold)

@@ -11,7 +11,7 @@ from dense_motion.covered_assemblies import model,BindingModel,patches,patch_sco
 ARMS=('start','reference','mixed')
 
 
-def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False,require_cap_visibility=True,steady_phase=False,turn_scale=1.):
+def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False,require_cap_visibility=True,steady_phase=False,turn_scale=1.,all_departures=False):
     if nudge is None:nudge=touching
     rng=np.random.default_rng(ident);b=scene(ident,c);tray=b.scene.box
     meta={'box':box_tokens(b),'hopper':hopper_px(b,128,8)[0]};keep=window(meta)
@@ -45,12 +45,12 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
             directions[2]=[0.,(-1.)**rank]
             if graph=='branch':parents[2]=1
     limits=np.asarray(tray.inner_size)/2-.004;height=.009*scale;empty=render_rows(b,[[]],height)[0]
-    movies=[];departures=[];material=[];cap_masks=[];track_masks=[];without_links=[];final_removals=[]
+    movies=[];departures=[];material=[];cap_masks=[];track_masks=[];without_links=[];final_removals=[];pose_lifts=[]
     for bits in product((0,1),repeat=n-1):
         owner=[0];groups=1
         for parent,separate in zip(parents,bits,strict=True):
             owner.append(groups if separate else owner[parent]);groups+=separate
-        stages=[];without=[];endpoints=[]
+        stages=[];without=[];endpoints=[];middle_lifts=[]
         steps=step*nudge_scale
         if expansion is not None:
             divisor={'reference':2.,'weak':3.,'matched':float(np.dot(weights,bits))}[expansion]
@@ -82,7 +82,9 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
             material.append(sum(4*np.prod(v[1]) for v in shapes))
             stages.append(shapes);without.extend([shapes[:i]+shapes[i+1:] for i in range(n)])
             if time==0:after=[[v for k,v in zip(keys,shapes,strict=True) if k!=removed] for removed in range(groups)]
-            if end_departures and time==4:
+            if all_departures and time in (1,2,3):
+                middle_lifts.append(render_rows(b,[[v for k,v in zip(keys,shapes,strict=True) if k!=removed] for removed in range(groups)],height))
+            if (end_departures or all_departures) and time==4:
                 lifted=[[v for k,v in zip(keys,shapes,strict=True) if k!=removed] for removed in range(groups)]
                 final_removals.append(render_rows(b,lifted,height))
         raw=render_rows(b,stages+without+after,height);frames=raw[:5]
@@ -96,12 +98,14 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
         if link_evidence:without_links.append(render_rows(b,[stages[0][:n]],height)[0])
         removed=raw[5+5*n:]
         if len(removed)==1:np.testing.assert_array_equal(removed[0],empty)
+        if all_departures:pose_lifts.append([removed,*middle_lifts,final_removals[-1]])
         departures.append(removed);movies.append(frames)
     np.testing.assert_allclose(material,material[0],rtol=1e-12,atol=0)
     if touching:np.testing.assert_array_equal(np.stack(movies)[:,0],np.repeat(movies[0][None,0],len(movies),axis=0))
     if expansion=='matched':
         if np.max(abs(np.asarray(edge_paths)[1:]-edge_paths[1]))>1e-12:raise AssertionError('physical endpoints differ')
         if np.any(np.asarray(edge_masks)[1:]!=edge_masks[1]):raise Reject('endpoint masks differ')
+    if all_departures:meta['pose_lifts']=pose_lifts
     if cap_evidence:meta['cap_masks']=np.stack(cap_masks)
     if end_departures:meta['end_departures']=final_removals
     if track_evidence:meta['track_masks']=np.stack(track_masks)

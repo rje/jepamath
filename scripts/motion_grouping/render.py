@@ -9,12 +9,7 @@ from inventory_material.exact import render_stocks, scene
 from inventory_static.render import Reject, positions, box_tokens, hopper_px
 
 
-def difference(a, b):
-    return np.abs(a.astype(np.int16) - b).max(-1) > 10
-
-
-def motion_target(clip):
-    return difference(clip[0], clip[4]) & difference(clip[0], clip[8])
+from motion_grouping.footprints import difference, motion_target
 
 
 def path(rng, xy, dims, j, inner):

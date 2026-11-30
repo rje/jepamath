@@ -8,7 +8,7 @@ from appearance.frames import view
 from cylinder_spacing.score import patch_encoder
 from instance_discovery.detect import Detector, frame_grid, match
 from inventory_static.model import read, sha
-from motion_grouping.render import motion_target
+from motion_grouping.footprints import motion_target
 from palette_transfer.components import masks
 
 METHODS = ("still", "repeated", "aligned", "mismatch", "carry")

@@ -1,5 +1,5 @@
 [job]
-name = "visible-approach"
+name = "visible-approach-r1"
 command = "tar xf $DATA/arrays/scenes.tar -C $DATA/arrays && PYTHONPATH=$PWD/src:$PWD/scripts OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python scripts/visible_approach/score.py $DATA/arrays $RUN_DIR"
 setup = ["pip install -q --only-binary=:all: pillow scipy==1.13.1", "python -c 'from scipy.ndimage import label, maximum_filter; from scipy.optimize import linear_sum_assignment'"]
 progress_regex = 'approach_step (\d+)'

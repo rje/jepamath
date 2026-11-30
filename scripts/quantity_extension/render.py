@@ -136,5 +136,5 @@ if __name__ == "__main__":
         p.add_argument(k, type=Path)
     for k in ("cell", "limit"):
         p.add_argument(k, type=int)
-    p.add_argument("--additions", type=int, choices=(2, 3), default=2)
+    p.add_argument("--additions", type=int, choices=(1, 2, 3), default=2)
     run(**vars(p.parse_args()))

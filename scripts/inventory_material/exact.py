@@ -19,38 +19,37 @@ from inventory_static.render import (
 )
 
 
+def stock_scene(base, height, parts, shape="box", *, posed=False, focal_color=None):
+    tray = base.scene.box
+    origin = np.asarray(tray.center)
+    items = [(origin + xy, np.sqrt(4 * a * b / np.pi), "box") for xy, (a, b) in parts]
+    ep = episode(base, "static", items)
+    objects = [
+        o.model_copy(
+            update=dict(
+                shape=shape,
+                size=(a, b, height / 2) if shape == "box" else (a, height / 2),
+                mass=1200 * (4 * a * b if shape == "box" else np.pi * a * a) * height,
+                start_pos=(
+                    *o.start_pos[:2],
+                    tray.wall_thickness + height / 2 + (0.0 if posed else 0.004),
+                ),
+            )
+        )
+        for o, (_, (a, b)) in zip(ep.objects, parts, strict=True)
+    ]
+    if focal_color is not None:
+        objects[-1] = objects[-1].model_copy(update=dict(color=focal_color))
+    return RustBackend(ep.model_copy(update=dict(objects=objects)), None)
+
+
 def render_stocks(
     base, height, sets, shape="box", *, posed=False, focal_color=None, resolution=128
 ):
-    tray = base.scene.box
-    origin = np.asarray(tray.center)
-
-    def construct(parts):
-        items = [
-            (origin + xy, np.sqrt(4 * a * b / np.pi), "box") for xy, (a, b) in parts
-        ]
-        ep = episode(base, "static", items)
-        objects = [
-            o.model_copy(
-                update=dict(
-                    shape=shape,
-                    size=(a, b, height / 2) if shape == "box" else (a, height / 2),
-                    mass=1200
-                    * (4 * a * b if shape == "box" else np.pi * a * a)
-                    * height,
-                    start_pos=(
-                        *o.start_pos[:2],
-                        tray.wall_thickness + height / 2 + (0.0 if posed else 0.004),
-                    ),
-                )
-            )
-            for o, (_, (a, b)) in zip(ep.objects, parts, strict=True)
-        ]
-        if focal_color is not None:
-            objects[-1] = objects[-1].model_copy(update=dict(color=focal_color))
-        return RustBackend(ep.model_copy(update=dict(objects=objects)), None)
-
-    sims = [construct(s) for s in sets]
+    sims = [
+        stock_scene(base, height, s, shape, posed=posed, focal_color=focal_color)
+        for s in sets
+    ]
     if not posed:
         for s in sims:
             s.step_to(0.75)

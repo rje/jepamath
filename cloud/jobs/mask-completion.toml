@@ -1,0 +1,34 @@
+[job]
+name = "mask-completion"
+command = "export PYTHONPATH=$PWD/src:$PWD/scripts OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 && python scripts/pixel_detail/completion_train.py $DATA/crops $RUN_DIR"
+progress_regex = 'completion_step (\d+)'
+
+[[data]]
+remote = "data/motion-completion-crops-v1"
+local = "crops"
+
+[machine]
+gpus = ["RTX 3090","RTX 4090"]
+max_price_per_gpu = 0.35
+interruptible = false
+bid_multiplier = 1.25
+min_reliability = 0.98
+min_disk_gb = 32
+min_gpu_ram_gb = 20
+min_ram_gb = 16
+min_cpu_cores = 4
+min_inet_down_mbps = 300
+min_cuda = 12.6
+episode_hours = 0.25
+upload_gb = 0.004
+
+[budget]
+max_spend = 0.50
+max_hours = 1.00
+
+[watch]
+poll_s = 15
+boot_min = 12
+setup_grace_min = 24
+stall_min = 8
+max_failures = 0

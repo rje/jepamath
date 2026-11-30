@@ -97,7 +97,9 @@ def run(root):
         receiver_gaps={a: stat(g) for a, g in gaps.items()},
         average_cold_gap=stat(mean_cold),
         gap_reduction=stat(gaps["warm"] - mean_cold),
-        cold_gap_below_half=abs(mean_cold.mean()) < 0.5 * abs(gaps["warm"].mean()),
+        cold_gap_below_half=bool(
+            abs(mean_cold.mean()) < 0.5 * abs(gaps["warm"].mean())
+        ),
         confirm=all(triggers),
     )
     (root / "summary.json").write_text(

@@ -10,6 +10,7 @@ from inventory_static.model import read, sha
 from motion_grouping.analyze import describe
 from set_comparison.train import Comparator, embed
 from visible_reservoir.train import cache
+from quantity_material.cues import describe as geometry
 
 
 @torch.inference_mode()
@@ -36,6 +37,22 @@ def run(root, weights):
     draws = np.concatenate(
         [rng.integers(c * 32, c * 32 + 32, (10000, 32)) for c in range(4)], axis=1
     )
+    outline_margins = []
+    for (_, row), name in zip(rows, names, strict=True):
+        with np.load(name) as movie:
+            flags = abs(movie["frames"].astype(np.int16) - movie["empty"]).max(-1) > 10
+            main = movie["box"].repeat(8, 0).repeat(8, 1) & ~movie["hopper"]
+            outlines = geometry(flags & main)[:, 1]
+        scores = -abs(outlines[:2, None] - outlines[None, 2:])
+        direction = 1 if row["side_order"][0] == row["side_order"][2] else -1
+        outline_margins.append((scores[:, 0] - scores[:, 1]) * [direction, -direction])
+    margins = np.array(outline_margins)
+    strata = {"agrees": margins > 0, "opposes": margins < 0, "ties": margins == 0}
+    conflict = {}
+    for label, selected in strata.items():
+        conflict[label] = dict(
+            anchors=int(selected.sum()), movies=int(selected.any(1).sum()), heads={}
+        )
     report = {}
     for s in (0, 1):
         enc = patch_encoder(weights, s, lock, "cpu")
@@ -67,7 +84,18 @@ def run(root, weights):
                 ("raw", -(raw[:, :2, None] - raw[:, None, 2:]).square().sum(-1)),
             ]:
                 margin = (score[:, :, 0] - score[:, :, 1]) * direction
-                hits = ((margin > 0).float() + 0.5 * (margin == 0)).mean(1).numpy()
+                credit = ((margin > 0).float() + 0.5 * (margin == 0)).numpy()
+                hits = credit.mean(1)
+                for stratum, selected in strata.items():
+                    if selected.any():
+                        numerator = (credit * selected).sum(1)
+                        denominator = selected.sum(1)
+                        n = denominator[draws].sum(1)
+                        boot = numerator[draws].sum(1)[n > 0] / n[n > 0]
+                        conflict[stratum]["heads"][f"{s}_{arm}_{label}"] = [
+                            float(numerator.sum() / denominator.sum()),
+                            *np.quantile(boot, [0.025, 0.975]).tolist(),
+                        ]
                 k = f"{arm}_{label}"
                 values[k] = hits
                 by[k] = describe(hits, draws)
@@ -79,6 +107,7 @@ def run(root, weights):
                 )
         report[s] = by
         print(s, by["side_unit"], by["side_raw"], flush=True)
+    (root / "outline-conflict.json").write_text(json.dumps(conflict, indent=2) + "\n")
     (root / "movie-transfer.json").write_text(json.dumps(report, indent=2) + "\n")
 
 

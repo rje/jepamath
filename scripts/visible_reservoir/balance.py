@@ -11,7 +11,7 @@ from visible_reservoir.pilot import build
 from visible_reservoir.audit import check
 
 
-def select(pool, out, count):
+def select(pool, out, count, include_shape=False):
     result = {}
     for cell in range(4):
         src = pool / f"cell-{cell}"
@@ -19,7 +19,7 @@ def select(pool, out, count):
         dst.mkdir(parents=True, exist_ok=True)
         raw = json.loads((src / "manifest.json").read_text())
         rows = raw["rows"]
-        assert len(rows) == 2 * count and count % 4 == 0
+        assert len(rows) >= count and count % 4 == 0
         order = np.array([r["side_order"] for r in rows])
         total = np.array([r["total"] for r in rows])
         cues = np.array(
@@ -28,6 +28,11 @@ def select(pool, out, count):
                 for r in rows
             ]
         )
+        if include_shape:
+            from visible_reservoir.shape_cues import shape_scores
+
+            shape = [shape_scores(src / f"{r['seed']}.npz", r)[1:] for r in rows]
+            cues = np.column_stack((cues, shape))
         weights = [np.ones(len(rows))]
         lo = [count]
         hi = [count]
@@ -97,4 +102,5 @@ if __name__ == "__main__":
     for k in ("pool", "out"):
         p.add_argument(k, type=Path)
     p.add_argument("count", type=int)
+    p.add_argument("--include-shape", action="store_true")
     select(**vars(p.parse_args()))

@@ -41,7 +41,7 @@ def camera_frames(base, poses):
     return np.stack(chunks), np.stack(ids)
 
 
-def build(seed, cell, total, first_occupied, reverse_final):
+def build(seed, cell, total, first_occupied, reverse_final, *, endpoint_scene=None):
     base = scene(seed, cell)
     bx = np.array(base.scene.box.center)
     hp = np.array(base.scene.hopper.center)
@@ -231,15 +231,20 @@ def build(seed, cell, total, first_occupied, reverse_final):
         center_score=branch_score(center),
         pixel_score=branch_score(imgs[:, keep].astype(np.int32).reshape(4, -1)),
     )
-    return dict(
-        frames=imgs,
-        movie=rgb,
-        anchor_ix=anchor_ix,
-        empty=empty,
-        hopper=hopper,
-        ring=ring,
-        box=box,
-    ), summary
+    if endpoint_scene is not None:
+        endpoint_scene.update(base=base, poses=[poses[i] for i in anchor_ix])
+    return (
+        dict(
+            frames=imgs,
+            movie=rgb,
+            anchor_ix=anchor_ix,
+            empty=empty,
+            hopper=hopper,
+            ring=ring,
+            box=box,
+        ),
+        summary,
+    )
 
 
 def run(root, cell, count, base):

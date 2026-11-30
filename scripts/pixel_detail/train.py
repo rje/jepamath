@@ -12,6 +12,7 @@ from instance_discovery.detect import Detector, detector_loss, frame_grid, targe
 from inventory_static.model import read, sha
 from motion_grouping.footprints import motion_target
 from small_piece.grid_phase import score_map
+from pixel_detail.object_weight import foreground_weights, weighted_loss
 
 
 class Refiner(nn.Module):
@@ -60,7 +61,8 @@ def files_for(data, key, lock):
 
 
 @torch.no_grad()
-def cache(files, enc, det, device):
+def cache(files, enc, det, device, *, equal_object=False):
+    weights = []
     logs = []
     channels = []
     labels = []
@@ -70,7 +72,10 @@ def cache(files, enc, det, device):
             assert "reference" not in z.files
             clips = z["clips"]
             assert 2 <= len(clips) <= 5
-            labels.extend(motion_target(clip) for clip in clips)
+            masks = [motion_target(clip) for clip in clips]
+            labels.extend(masks)
+            if equal_object:
+                weights.append(foreground_weights(masks))
             owners.extend([i] * len(clips))
             first = clips[:1, 0]
             frames = np.concatenate([view(first, k) for k in ("color", "half", "gray")])
@@ -84,7 +89,10 @@ def cache(files, enc, det, device):
         grid=logs[0],
     )
     y = targets(d)
-    return torch.stack(logs, 1), torch.stack(channels, 1), y
+    arrays = torch.stack(logs, 1), torch.stack(channels, 1), y
+    if equal_object:
+        return (*arrays, torch.from_numpy(np.stack(weights)).to(device))
+    return arrays
 
 
 @torch.no_grad()
@@ -109,7 +117,7 @@ def evaluate(files, enc, det, models, device, out):
     np.savez_compressed(out, ids=[int(p.stem) for p in files], **reports)
 
 
-def run(data, extra, out, device):
+def run(data, extra, out, device, equal_object=False):
     lock = read(Path(__file__).with_name("lock.json"))
     prior = read(Path("scripts/small_piece/thin-lock.json"))
     files = [
@@ -132,7 +140,8 @@ def run(data, extra, out, device):
         assert ck["lock"] == prior
         det = Detector().to(device).eval()
         det.load_state_dict(ck["detector"])
-        logs, channels, y = cache(files, enc, det, device)
+        values = cache(files, enc, det, device, equal_object=equal_object)
+        logs, channels, y = values[:3]
         cams = torch.randint(
             3,
             (4000, 24),
@@ -140,7 +149,9 @@ def run(data, extra, out, device):
             device=device,
         )
         models = {}
-        for j, mode in enumerate(("coarse", "native")):
+        for j, mode in enumerate(
+            ("native", "object") if equal_object else ("coarse", "native")
+        ):
             torch.manual_seed(286442 + s)
             h = Refiner().to(device)
             opt = torch.optim.AdamW(h.parameters(), lr=0.001, weight_decay=0.01)
@@ -153,7 +164,11 @@ def run(data, extra, out, device):
                 pred = h(parent, image)
                 if step == 0:
                     assert torch.equal(parent, pred)
-                loss = detector_loss(pred, y[ix])
+                loss = (
+                    weighted_loss(pred, y[ix], values[3][ix])
+                    if mode == "object"
+                    else detector_loss(pred, y[ix])
+                )
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
                 opt.step()
@@ -169,7 +184,7 @@ def run(data, extra, out, device):
                 dict(refiner=h.state_dict(), seed=s, mode=mode, lock=lock),
                 out / f"plain{s}-{mode}.pt",
             )
-        del logs, channels, y
+        del logs, channels, y, values
         evaluate(test, enc, det, models, device, out / f"plain{s}.npz")
         print("detail_step", (s * 2 + 1) * 4200 + 4128, flush=True)
 
@@ -179,4 +194,5 @@ if __name__ == "__main__":
     for k in ("data", "extra", "out"):
         p.add_argument(k, type=Path)
     p.add_argument("--device", default="cuda")
+    p.add_argument("--equal-object", action="store_true")
     run(**vars(p.parse_args()))

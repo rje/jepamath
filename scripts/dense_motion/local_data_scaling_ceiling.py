@@ -13,10 +13,11 @@ from dense_motion.neighbor_context import MOTIONS
 from dense_motion.passive_proposal_ceiling import outcome
 
 
-def inspect(root, panel, m):
+def inspect(root, panel, m, *, by_view=False):
     n = 64 if panel == 532 else 96
     possible = np.zeros((n, 2, 2), bool)
     counts = {(s,q): Counter() for s,q in np.ndindex(2,2)}
+    views = np.zeros((n,2,2,5),bool) if by_view else None
     verified = 0
     for i in range(n):
         cell,rank = divmod(i,n//4)
@@ -30,10 +31,17 @@ def inspect(root, panel, m):
             continue
         verified += 1
         possible[i] = True
+        if by_view:
+            flags = np.zeros((2,2,2,2,len({k[-1] for k in rows})),bool)
         for (s,q,t,d,w),row in rows.items():
             result = outcome(row)
             possible[i,s,q] &= result == 'possible'
             counts[s,q][result] += 1
+            if by_view:flags[s,q,t,d,w] = result == 'possible'
+        if by_view:
+            views[i] = np.stack([flags.all((2,3,4)),flags.any(3).all((2,3)),flags.any((2,3)).all(2),
+                                 flags[:,:,:,0].all((2,3)),flags[:,:,:,1].all((2,3))],axis=-1)
+    if by_view:return views
     return possible, verified, {f'{s}_{q}':dict(v) for (s,q),v in counts.items()}
 
 

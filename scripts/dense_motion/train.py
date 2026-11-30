@@ -9,10 +9,13 @@ import torch
 from dense_motion.model import DenseMotion, loss
 
 
-def run(data, out, thin=False):
+def run(data, out, thin=False, paint=False):
     out.mkdir(parents=True, exist_ok=True)
     arms = ("compact", "thin") if thin else ("wide", "supp")
     lock = "thin-fit-lock.json" if thin else "fit-lock.json"
+    if paint:
+        arms = ("replay", "paint")
+        lock = "paint-fit-lock.json"
     book = json.loads(Path(__file__).with_name(lock).read_text())
     sets = {}
     for arm in arms:
@@ -20,6 +23,8 @@ def run(data, out, thin=False):
         for fn, sha in sorted(book.items()):
             path = data / fn
             assert hashlib.sha256(path.read_bytes()).hexdigest() == sha
+            if path.suffix == ".pt":
+                continue
             with np.load(path) as z:
                 ix = z[arm]
                 for k in arrays:
@@ -33,9 +38,15 @@ def run(data, out, thin=False):
             torch.manual_seed(367119 + s)
             rng = np.random.default_rng(367211 + s)
             net = DenseMotion().cuda().to(memory_format=torch.channels_last)
-            opt = torch.optim.AdamW(net.parameters(), lr=0.001)
+            if paint:
+                net.load_state_dict(
+                    torch.load(
+                        data / f"start-{s}.pt", weights_only=True, map_location="cpu"
+                    )
+                )
+            opt = torch.optim.AdamW(net.parameters(), lr=0.0003 if paint else 0.001)
             im, lab, keep = sets[arm]
-            for step in range(2000):
+            for step in range(1500 if paint else 2000):
                 ids = torch.from_numpy(rng.integers(len(im), size=16)).cuda()
                 opt.zero_grad(set_to_none=True)
                 with torch.autocast("cuda", dtype=torch.bfloat16):
@@ -67,5 +78,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("data", type=Path)
     p.add_argument("out", type=Path)
-    p.add_argument("--thin", action="store_true")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--thin", action="store_true")
+    mode.add_argument("--paint", action="store_true")
     run(**vars(p.parse_args()))

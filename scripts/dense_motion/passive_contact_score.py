@@ -29,12 +29,13 @@ def assess(root,weights):
             for arm in ('native','fractional'):
                 one,valid,two,match=r[arm];low,high=cuts[arm][str(s)]
                 join[arm]=app&~np.where(match,two>high,valid&(one>low))
-            tr=r['tr'];verified&=(tr>=0).all()
+            tr=r['tr'];reference_ok=(tr>=0).all() and np.array_equal(tr,rows[s,1-q,t,d,w]['tr'])
+            verified&=reference_ok
             for name,edges in join.items():
                 k=f'{s}_{q}_{name}';valid=r['known'];split=r['target']
                 a=pair_stats.setdefault(k,np.zeros(4,int))
                 a+=np.array([(valid&split).sum(),(valid&split&~edges).sum(),(valid&~split).sum(),(valid&~split&edges).sum()])
-                count=components(r['n'],r['pair'][edges])[0];right=(tr>=0).all() and count==len(set(tr))
+                count=components(r['n'],r['pair'][edges])[0];right=reference_ok and count==len(set(tr))
                 complete=right and label_graph(r['n'],r['pair'],edges,r['anchor'],r['ov'],r['area'],tr)
                 obs.setdefault(k,[]).append([t,d,int(complete),int(right)])
         known.append(bool(verified))

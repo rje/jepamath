@@ -10,6 +10,10 @@ LOCK='constant-area-lessons-lock.json'
 
 def describe(tracks,pairs):
     vec=tracks[:,:,:,pairs[:,0]]-tracks[:,:,:,pairs[:,1]]  # turn,world,time,pair,xy
+    return describe_vectors(vec)
+
+
+def describe_vectors(vec):
     start=vec[0,0,0];length=np.linalg.norm(start,axis=-1)
     unit=start/length[:,None];normal=unit[:,::-1]*np.array([-1.,1.])
     delta=vec[:,:,1:]-vec[:,:,:1]
@@ -17,7 +21,7 @@ def describe(tracks,pairs):
     distance=np.linalg.norm(vec[:,:,1:],axis=-1)-np.linalg.norm(vec[:,:,:1],axis=-1)
     def pack(a,b):
         by_t=np.stack((a.mean(0),b.mean(0),abs(a[0]-a[1]),abs(b[0]-b[1])),-1)
-        arr=by_t.transpose(0,2,1,3).reshape(len(by_t),len(pairs),16)
+        arr=by_t.transpose(0,2,1,3).reshape(len(by_t),len(start),16)
         return np.concatenate((np.broadcast_to(length[None,:,None],(*arr.shape[:2],1)),arr),axis=2).astype(np.float32)
     return pack(par,trans),pack(distance,np.zeros_like(distance)),np.abs(trans.mean(0)).max(1)
 

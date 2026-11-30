@@ -35,7 +35,7 @@ def distance_features(dist,visible):
 
 
 @torch.inference_mode()
-def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coat_reserved=None,marker_readout=None,include_direction=False,select_marker=None,training_layouts=None):
+def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coat_reserved=None,marker_readout=None,include_direction=False,select_marker=None,training_layouts=None,clean_transfer=False):
     from functools import partial
     renderer=renderer or fixed_film
     h=root.parent;nets=networks(h);models=[]
@@ -129,6 +129,9 @@ def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coa
                 if include_direction:
                     from dense_motion.opposed_turn_features import transverse_features
                     keep['direction']=transverse_features(v,ov,i,j)
+                if clean_transfer:
+                    from dense_motion.constant_area_native import encode
+                    keep['clean_transfer']=encode(v,ov,i,j)
                 rows[s,q,t,d,w]=dict(**keep,x=obs,start=index)
         else:
             tmp=dest.with_suffix('.tmp')

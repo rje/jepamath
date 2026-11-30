@@ -34,7 +34,12 @@ def collect(root,panel,cell):
         x,dist,score=describe(tracks,pairs)
         y=truth[:,pairs[:,0]]==truth[:,pairs[:,1]]
         assert x.shape==dist.shape and x.shape[:2]==score.shape==y.shape
-        np.savez_compressed(path,x=x,distance=dist,score=score,y=y,ref=truth,pairs=pairs,start=start,frames=stats['frames'],swaps=stats['swapped_frames'])
+        ablations={}
+        if panel==534:
+            for t in (0,1):
+                v,ds,sc=describe(np.repeat(tracks[t:t+1],2,axis=0),pairs)
+                ablations.update({f'x{t}':v,f'distance{t}':ds,f'score{t}':sc})
+        np.savez_compressed(path,x=x,distance=dist,score=score,y=y,ref=truth,pairs=pairs,start=start,frames=stats['frames'],swaps=stats['swapped_frames'],**ablations)
 
 
 def prepare(root):

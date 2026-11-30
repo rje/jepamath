@@ -36,17 +36,18 @@ def playback(sequence, partial_sites, mode, rng):
     return np.concatenate(pieces, axis=1)
 
 
-def scan(area):
+def scan(area, priority=None):
     """Return time of maximum change in each excursion, finalized only upon closure."""
     batch, length = area.shape
     rows = np.arange(batch)
-    best = np.zeros(batch, dtype=area.dtype)
+    rank = area if priority is None else priority
+    best = np.full(batch, -np.inf)
     peak = np.zeros(batch, dtype=int)
     count = np.zeros(batch, dtype=int)
     found = []
     for t in range(length):
         changed = area[:, t] >= 12
-        closed = (~changed) & (best >= 12)
+        closed = (~changed) & np.isfinite(best)
         if closed.any():
             while len(found) <= count[closed].max():
                 found.append(np.full(batch, -1))
@@ -54,9 +55,9 @@ def scan(area):
                 mask = closed & (count == index)
                 found[index][rows[mask]] = peak[mask]
             count[closed] += 1
-        improved = changed & (area[:, t] > best)
+        improved = changed & (rank[:, t] > best)
         peak[improved] = t
-        best = np.where(changed, np.maximum(best, area[:, t]), 0)
+        best = np.where(changed, np.maximum(best, rank[:, t]), -np.inf)
     return np.stack(found, axis=1) if found else np.empty((batch, 0), dtype=int)
 
 
@@ -95,14 +96,15 @@ def metrics(pred, labels):
 
 
 @torch.inference_mode()
-def run(root):
+def run(root, learned=None):
     stable = [(tuple(2*j+n-1 for j,n in zip(sites, counts, strict=True)), stock)
               for counts,sites,_,stock in histories()]
     panels = [('stable', stable), ('revised', [r for pair in schedule() for r in pair])]
     weights = np.load(root.parent / 'revisit-gate/results/weights.npz')
     records, trace, ids = {}, {}, []
     for camera in range(4):
-        data = np.load(root / f'cell-{camera}.npz')
+        folder = root / 'held' if learned is not None else root
+        data = np.load(folder / f'cell-{camera}.npz')
         for k, ident in enumerate(data['ids']):
             layout = 16 * camera + k
             ids.append(int(ident))
@@ -138,8 +140,20 @@ def run(root):
                                                 weights[f'{seed}_supplement'])
                                 name = f'{seed}_{key}_{arm}'
                                 records.setdefault(name, []).append(metrics(pred, labels))
-    assert len(set(ids)) == 64 and all(i//1000000 == 403 for i in ids)
-    rd = draws(4, 16, 403311)
+                        if learned is not None:
+                            for (seed, arm), all_quality in learned.items():
+                                quality = all_quality[layout]
+                                timing = scan(area[frames], quality[frames])
+                                seen = timing >= 0
+                                index = np.take_along_axis(frames, timing.clip(0), axis=1)
+                                for suffix, mask in [('all', seen), ('trusted', seen & (quality[index] >= .8))]:
+                                    pred = forecast(data[f'v{seed}'][k][index], xy[index], mask,
+                                                    weights[f'{seed}_supplement'])
+                                    name = f'{seed}_{key}_{arm}_{suffix}'
+                                    records.setdefault(name, []).append(metrics(pred, labels))
+    base = 405 if learned is not None else 403
+    assert len(set(ids)) == 64 and all(i//1000000 == base for i in ids)
+    rd = draws(4, 16, base*1000+311)
     def summarize(bank, names):
         return {key: {n: describe(col, rd) for n,col in zip(names, np.array(v).T, strict=True)}
                 for key,v in bank.items()}
@@ -147,15 +161,28 @@ def run(root):
     diagnostics = summarize(trace, ['full_frames_per_expected', 'correct_event_count', 'inserted_partial_kept'])
     gates = {}
     for key, scores in summary.items():
-        if key.endswith('_filtered'):
-            oracle = key.removesuffix('_filtered') + '_oracle'
+        expected = '_filtered' if learned is None else '_future_trusted'
+        if key.endswith(expected):
+            oracle = key.removesuffix(expected) + '_oracle'
             loss = np.array(records[oracle])[:,1] - np.array(records[key])[:,1]
             scores['joint_loss_to_oracle'] = describe(loss, rd)
             gates[key] = bool(scores['direct'][0] >= .85 and scores['joint'][0] >= .75
                               and scores['unit'][0] >= .75 and loss.mean() <= .05)
+    effects = {}
+    if learned is not None:
+        for seed in (0,1):
+            gains = []
+            for task, _ in panels:
+                for anchor in (1,2):
+                    prefix = f'{seed}_{task}_{anchor}_suffix_'
+                    gains.append(np.array(records[prefix+'future_trusted'])[:,1] -
+                                 np.array(records[prefix+'filtered'])[:,1])
+            effect = describe(np.mean(gains,axis=0), rd)
+            effects[f'{seed}_suffix_gain'] = effect
+            gates[f'{seed}_suffix_gain'] = effect[0] >= .10 and effect[1] > 0
     np.savez_compressed(root/'layouts.npz', ids=ids, **records, **trace)
     (root/'summary.json').write_text(json.dumps(dict(systems=summary, diagnostics=diagnostics,
-                                     gates=gates, qualify=all(gates.values())), indent=2)+'\n')
+                                     gates=gates, effects=effects, qualify=all(gates.values())), indent=2)+'\n')
 
 
 if __name__ == '__main__':

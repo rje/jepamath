@@ -36,6 +36,14 @@ def layouts(bank,votes):
     return grouped
 
 
+def measure(p,n,rd):
+    bits=np.array(list(product((0,1),repeat=n-1)))
+    hit=p==1+bits.sum(1)
+    changes=[describe(p[:,i+(1<<(n-2-j))]-p[:,i]==1,rd) for i,w in enumerate(bits) for j in np.flatnonzero(w==0)]
+    v=dict(joint=describe(hit.all(1),rd),direct=describe(hit.mean(1),rd),units=changes,full_count=describe(hit[:,-1],rd))
+    return v,bool(v['joint'][0]>=.75 and v['direct'][0]>=.85 and min(x[0] for x in changes)>=.75)
+
+
 def run(root,finished):
     rd=draws(4,16,436733);stats={};records={};gates={};effects={};retention={}
     for s in (0,1):
@@ -57,12 +65,8 @@ def run(root,finished):
                     for k,v in hits.items():retention[f'{s}_{arm}_{k}']=describe(v.astype(float)-prior[k],rd)
         for name,mask in masks.items():
             for (q,t,n),p in layouts(bank,mask).items():
-                bits=np.array(list(product((0,1),repeat=n-1)));truth=1+bits.sum(1);hit=p==truth
                 key=f'{s}_{q}_{t}_{n}_{name}';records[key]=p
-                units=[describe(p[:,i+(1<<(n-2-j))]-p[:,i]==1,rd) for i,w in enumerate(bits) for j in np.flatnonzero(w==0)]
-                stats[key]=dict(joint=describe(hit.all(1),rd),direct=describe(hit.mean(1),rd),units=units,
-                                full_count=describe(hit[:,-1],rd))
-                gates[key]=bool(stats[key]['joint'][0]>=.75 and stats[key]['direct'][0]>=.85 and min(x[0] for x in units)>=.75)
+                stats[key],gates[key]=measure(p,n,rd)
         if finished:
             gain=[]
             for q,t,n in product((0,1),(0,1),(3,4)):

@@ -11,7 +11,7 @@ from dense_motion.covered_assemblies import model,BindingModel,patches,patch_sco
 ARMS=('start','reference','mixed')
 
 
-def build_chain(ident,c,rank,scale,touching,n,*,nudge=None):
+def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None):
     if nudge is None:nudge=touching
     rng=np.random.default_rng(ident);b=scene(ident,c);tray=b.scene.box
     meta={'box':box_tokens(b),'hopper':hopper_px(b,128,8)[0]};keep=window(meta)
@@ -22,29 +22,61 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None):
     theta=rng.uniform(0,2*np.pi);turn=rng.choice((-1,1))*np.deg2rad(rng.uniform(25,40))
     movement=rotation(rng.uniform(0,2*np.pi))[:,0]*rng.uniform(.019,.031)
     center=rng.uniform(-.018,.018,2);paint=((.95,.54,.12,1.),(.26,.90,.55,1.))[(rank+c)%2]
+    if expansion is not None:
+        if n!=4 or not touching or graph is not None:raise ValueError('expansion study requires a touching four-cap chain')
+        if expansion not in ('reference','weak','matched'):raise ValueError(expansion)
+        travel=rng.uniform(.018,.030)*scale;weights=rng.uniform(.8,1.2,3)
+    edge_paths=[];edge_masks=[]
+    parents=np.arange(n-1)
+    if graph is not None:
+        if n!=4 or graph not in ('straight','bend','branch'):raise ValueError((n,graph))
+        thick=radius
+        directions=np.array([[1.,0.],[1.,0.],[1.,0.]])
+        if graph!='straight':
+            directions[2]=[0.,(-1.)**rank]
+            if graph=='branch':parents[2]=1
     limits=np.asarray(tray.inner_size)/2-.004;height=.009*scale;empty=render_rows(b,[[]],height)[0]
     movies=[];departures=[];material=[]
     for bits in product((0,1),repeat=n-1):
-        owner=np.r_[0,np.cumsum(bits)];stages=[];without=[]
+        owner=[0];groups=1
+        for parent,separate in zip(parents,bits,strict=True):
+            owner.append(groups if separate else owner[parent]);groups+=separate
+        stages=[];without=[];endpoints=[]
+        steps=step
+        if expansion is not None:
+            divisor={'reference':2.,'weak':3.,'matched':float(np.dot(weights,bits))}[expansion]
+            steps=travel*weights/(divisor if divisor>0 else 1.)
         for time in range(5):
             phase=max(time/2-1,0);ang=theta+phase*turn;axis=rotation(ang)[:,0]
-            lens=2*radius+gaps+nudge*np.array(bits)*step*phase
+            lens=2*radius+gaps+nudge*np.array(bits)*steps*phase
             d=np.r_[0,np.cumsum(lens)];points=center+time/4*movement+(d-d.mean())[:,None]*axis
+            if expansion is not None:
+                points=center+time/4*movement+(d-d[-1]/2)[:,None]*axis
+                endpoints.append(points[[0,-1]].copy())
+            angles=np.full(n-1,ang);axes=np.broadcast_to(axis,(n-1,2))
+            if graph is not None:
+                axes=directions@rotation(ang).T;angles=np.arctan2(axes[:,1],axes[:,0])
+                base=np.zeros((n,2))
+                for i,parent in enumerate(parents):base[i+1]=base[parent]+lens[i]*axes[i]
+                points=center+time/4*movement+(base-base.mean(0))
             shapes=[(pos,np.array([radius,thick]),paint,ang) for pos in points];keys=list(owner)
             for j,is_open in enumerate(bits):
+                parent=parents[j];axis=axes[j];link_angle=angles[j]
                 if touching or is_open:
                     half=gaps[j]*(.25 if touching else .10)
                     width=thick*(.28 if touching else .70)
-                    for idx,sign in ((j,1),(j+1,-1)):
-                        shapes.append((points[idx]+sign*(radius+half)*axis,np.array([half,width]),tray.color,ang));keys.append(owner[idx])
+                    for idx,sign in ((parent,1),(j+1,-1)):
+                        shapes.append((points[idx]+sign*(radius+half)*axis,np.array([half,width]),tray.color,link_angle));keys.append(owner[idx])
                 else:
-                    shapes.append(((points[j]+points[j+1])/2,np.array([gaps[j]/2,.28*thick]),tray.color,ang));keys.append(owner[j])
+                    shapes.append(((points[parent]+points[j+1])/2,np.array([gaps[j]/2,.28*thick]),tray.color,link_angle));keys.append(owner[parent])
             if any(np.any(abs(p)+abs(rotation(a))@e>limits) for p,e,_,a in shapes):raise Reject('wall')
             material.append(sum(4*np.prod(v[1]) for v in shapes))
             stages.append(shapes);without.extend([shapes[:i]+shapes[i+1:] for i in range(n)])
-            if time==0:after=[[v for k,v in zip(keys,shapes,strict=True) if k!=removed] for removed in range(owner[-1]+1)]
+            if time==0:after=[[v for k,v in zip(keys,shapes,strict=True) if k!=removed] for removed in range(groups)]
         raw=render_rows(b,stages+without+after,height);frames=raw[:5]
         visible=abs(frames[:,None].astype(np.int16)-raw[5:5+5*n].reshape(5,n,128,128,3)).max(-1)>10
+        if expansion is not None:
+            edge_paths.append(endpoints);edge_masks.append(visible[:,[0,-1]])
         if (visible.sum((-1,-2))<12).any() or (visible.sum(1)>1).any():raise Reject('cap visibility')
         if ((abs(frames.astype(np.int16)-empty).max(-1)>10)&~keep).any():raise Reject('outside observed tray')
         removed=raw[5+5*n:]
@@ -52,7 +84,10 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None):
         departures.append(removed);movies.append(frames)
     np.testing.assert_allclose(material,material[0],rtol=1e-12,atol=0)
     if touching:np.testing.assert_array_equal(np.stack(movies)[:,0],np.repeat(movies[0][None,0],len(movies),axis=0))
-    return dict(**meta,empty=empty,movies=np.stack(movies),departures=departures)
+    if expansion=='matched':
+        if np.max(abs(np.asarray(edge_paths)[1:]-edge_paths[1]))>1e-12:raise AssertionError('physical endpoints differ')
+        if np.any(np.asarray(edge_masks)[1:]!=edge_masks[1]):raise Reject('endpoint masks differ')
+    return dict(**meta,empty=empty,movies=np.stack(movies),departures=departures,area=material[0])
 
 
 @torch.inference_mode()

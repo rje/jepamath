@@ -12,7 +12,7 @@ from dense_motion.two_groups import (scene,box_tokens,hopper_px,window,rotation,
                                      render_rows,Reject,load,partition)
 
 
-def build(ident,c,rank,direction=None,departures=False,balanced=False,resident=None,paint_override=None):
+def build(ident,c,rank,direction=None,departures=False,balanced=False,resident=None,paint_override=None,all_poses=False):
     rng=np.random.default_rng(ident)
     b=scene(ident,c);tray=b.scene.box
     meta=dict(box=box_tokens(b));meta['hopper'],_=hopper_px(b,128,8)
@@ -52,7 +52,7 @@ def build(ident,c,rank,direction=None,departures=False,balanced=False,resident=N
         worlds=list(product((0,1),repeat=n))
         if resident is not None and n==3:
             worlds=[(*w,0) for w in product((0,1),repeat=2)]
-        movies=[];truth=[];futures=[]
+        movies=[];truth=[];futures=[];pose_truth=[]
         for world in worlds:
             scenes=[];removed=[]
             for t in range(5):
@@ -77,8 +77,11 @@ def build(ident,c,rank,direction=None,departures=False,balanced=False,resident=N
                         for excluded in range(len(members))]
                 trials.extend([scenes[0]]*(2*n-len(members)))
                 futures.append(render_rows(b,trials))
+            if all_poses:
+                pose_truth.append(np.array([[np.argwhere(cap).mean(0) for cap in pose] for pose in masks]))
             movies.append(ims);truth.append(np.stack([np.argwhere(v).mean(0) for v in masks[0]]))
         out[f'movies{n}']=np.stack(movies);out[f'physical{n}']=np.stack(truth)
+        if all_poses:out[f'all_physical{n}']=np.stack(pose_truth)
         if departures:out[f'departures{n}']=np.stack(futures)
     return out
 

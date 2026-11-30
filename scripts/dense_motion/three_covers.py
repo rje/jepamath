@@ -51,19 +51,26 @@ def histories():
     return data
 
 
-def build(sid, c, rank):
+def build(sid, c, rank, places=3):
     rng = np.random.default_rng(sid)
     b = scene(sid, c)
     tr = b.scene.box
-    coords = np.array(
-        [[-0.073, -0.054], [0.075, -0.052], [0.001, 0.075]]
-    ) + rng.uniform(-0.007, 0.007, (3, 2))
-    if (rank // 2) % 2:
-        coords[:, 1] *= -1
+    if places == 3:
+        coords = np.array([[-0.073, -0.054], [0.075, -0.052], [0.001, 0.075]])
+        coords += rng.uniform(-0.007, 0.007, (3, 2))
+        if (rank // 2) % 2:
+            coords[:, 1] *= -1
+    elif places == 4:
+        coords = np.array(list(product((-0.064, 0.064), (-0.061, 0.061))))
+        coords += rng.uniform(-0.007, 0.007, (4, 2))
+        coords = rng.permutation(coords)
+    else:
+        raise ValueError("expected three or four covered groups")
+    assignments = list(product((1, 2), repeat=places))
     loose = (0.95, 0.54, 0.12, 1.0) if rank % 2 == 0 else (0.26, 0.90, 0.55, 1.0)
     plate = (0.31, 0.38, 0.43, 1.0)
     shape = ("box", "cylinder")[(rank // 2 + c) % 2]
-    rr = rng.uniform(0.0105, 0.0145, 3)
+    rr = rng.uniform(0.0105, 0.0145, places)
     items = []
     for j, center in enumerate(coords):
         shift = np.array([rng.uniform(0.018, 0.022), rng.uniform(-0.003, 0.003)])
@@ -133,7 +140,7 @@ def build(sid, c, rank):
     def render(settings):
         nonlocal max_cull_diff
         native = raster(settings, False)
-        if all(len(opened) == 3 for _, opened, _ in settings):
+        if all(len(opened) == places for _, opened, _ in settings):
             return native
         observed = raster(settings, True)
         delta = int(abs(native.astype(np.int16) - observed).max())
@@ -146,19 +153,19 @@ def build(sid, c, rank):
     hopper, ring = hopper_px(b, 128, 8)
     info = dict(box=box, hopper=hopper, ring=ring)
     keep = window(info)
-    closed = render([(cnt, (), None) for cnt in ASSIGN])
+    closed = render([(cnt, (), None) for cnt in assignments])
     if not np.all(closed == closed[0]):
         raise Reject("closed RGB reveals contents")
     seen = []
     truth = []
     centers = []
-    for j in range(3):
-        images = render([(cnt, (j,), None) for cnt in ASSIGN])
+    for j in range(places):
+        images = render([(cnt, (j,), None) for cnt in assignments])
         for n in (1, 2):
-            sub = images[np.array([a[j] == n for a in ASSIGN])]
+            sub = images[np.array([a[j] == n for a in assignments])]
             if not np.all(sub == sub[0]):
                 raise Reject("hidden site leaks")
-            cnt = [1] * 3
+            cnt = [1] * places
             cnt[j] = n
             empty = cnt.copy()
             empty[j] = 0
@@ -187,7 +194,7 @@ def build(sid, c, rank):
         truth=np.stack(truth),
         centers=centers,
         cull_rgb_diff=max_cull_diff,
-        future=render([(cnt, (0, 1, 2), None) for cnt in ASSIGN]),
+        future=render([(cnt, tuple(range(places)), None) for cnt in assignments]),
         **info,
     )
 

@@ -50,7 +50,7 @@ def scale_scores(root, tag):
         if key == 'assembly_ids':
             np.testing.assert_array_equal(readers[0][key],ids[0])
             np.testing.assert_array_equal(readers[1][key],ids[1])
-        else:
+        elif key.startswith('assembly_'):
             pred[key] = np.stack([r[key] for r in readers])
     features = np.stack(data)
     for k, name in enumerate(('cap_pixels', 'foreground_pixels', 'bounding_area')):

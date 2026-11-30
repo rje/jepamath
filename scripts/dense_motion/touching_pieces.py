@@ -11,6 +11,17 @@ from dense_motion.common_motion import gap_features
 from dense_motion.crowded_binding_data import candidates
 
 
+def extract(out,z,rank,q,t,m,nets):
+    bank={};record(bank,z,rank,nets)
+    for s in (0,1):
+        k=f'{rank}_{q}_{t}_{m}_{s}';pts=bank[f'{s}_{rank}']
+        out[k]=pts;out['gone_'+k]=bank[f'gone_{s}_{rank}']
+        for w,clip in enumerate(pts):
+            _,pairs,_=candidates(clip,16)
+            out[f'patch_{k}_{w}']=np.array(patches(clip[0],pairs,z['movies'][w,0],z['empty']),np.uint8).reshape(-1,6,16,24)
+            out[f'gap_{k}_{w}']=gap_features(clip[0],pairs,z['movies'][w,0],z['empty'])
+
+
 @torch.inference_mode()
 def pack(root,c):
     nets=[load(root.parent/'near-pair-fit',s,'near') for s in (0,1)]
@@ -35,14 +46,7 @@ def pack(root,c):
                 np.testing.assert_array_equal(common,np.broadcast_to(common[0],common.shape))
             if rank==0:
                 np.savez_compressed(root/f'example-{c}-{q}-{t}-{m}.npz',movies=z['movies'],empty=z['empty'],departures=z['departures'])
-            bank={};record(bank,z,rank,nets)
-            for s in (0,1):
-                k=f'{rank}_{q}_{t}_{m}_{s}';pts=bank[f'{s}_{rank}']
-                out[k]=pts;out['gone_'+k]=bank[f'gone_{s}_{rank}']
-                for w,clip in enumerate(pts):
-                    _,pairs,_=candidates(clip,16)
-                    out[f'patch_{k}_{w}']=np.array(patches(clip[0],pairs,z['movies'][w,0],z['empty']),np.uint8).reshape(-1,6,16,24)
-                    out[f'gap_{k}_{w}']=gap_features(clip[0],pairs,z['movies'][w,0],z['empty'])
+            extract(out,z,rank,q,t,m,nets)
     np.savez_compressed(root/f'cell-{c}.npz',ids=ids,**out)
     (root/f'render-{c}.json').write_text(json.dumps(dict(rejected=bad))+'\n')
 

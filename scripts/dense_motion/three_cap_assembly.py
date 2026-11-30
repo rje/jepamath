@@ -8,9 +8,18 @@ import torch
 from dense_motion.third_group_data import scene,box_tokens,hopper_px,rotation,window,render_rows,load,partition,Reject
 
 
-def build(ident,c,rank,scale=1.,matched=False,with_removals=False,common_motion=False,bridge_width=.28,tab_fraction=.20,touching=False,outward=False):
+def build(ident,c,rank,scale=1.,matched=False,with_removals=False,common_motion=False,bridge_width=.28,tab_fraction=.20,touching=False,outward=False,view="reference"):
     rng=np.random.default_rng(ident);b=scene(ident,c)
-    meta=dict(box=box_tokens(b));meta['hopper'],_=hopper_px(b,128,8)
+    if view!='reference':
+        cam=b.scene.camera;target=np.array(cam.lookat);v=np.array(cam.pos)-target
+        az=np.arctan2(v[1],v[0]);tilt=np.arctan2(np.linalg.norm(v[:2]),v[2])
+        if view=='azimuth':az+=np.deg2rad(55)
+        elif view=='tilt':tilt=np.deg2rad(32)
+        else:raise ValueError(view)
+        offset=np.linalg.norm(v)*np.array([np.sin(tilt)*np.cos(az),np.sin(tilt)*np.sin(az),np.cos(tilt)])
+        cam=cam.model_copy(update=dict(pos=tuple(target+offset)))
+        b=b.model_copy(update=dict(scene=b.scene.model_copy(update=dict(camera=cam))))
+    meta=dict(camera_pos=np.array(b.scene.camera.pos),camera_target=np.array(b.scene.camera.lookat),box=box_tokens(b));meta['hopper'],_=hopper_px(b,128,8)
     keep=window(meta);tray=b.scene.box;limits=np.asarray(tray.inner_size)/2
     radius=rng.uniform(.0095,.013);thick=rng.uniform(.01,.014)
     gap=rng.uniform(.022,.029,2)

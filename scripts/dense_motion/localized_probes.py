@@ -174,6 +174,8 @@ def evaluate(root,results):
     cuts = json.loads((root/'locked.json').read_text())
     panels,errors = measure(root,506,results)
     np.save(root/'errors.npy',errors)
+    with gzip.open(root/'fractional-motion.pkl.gz','wb',compresslevel=1) as f:
+        pickle.dump({i:{k:r['fractional'] for k,r in records.items()} for i,records in panels},f,protocol=5)
     for arm in ARMS:
         for _,records in panels:
             for r in records.values():

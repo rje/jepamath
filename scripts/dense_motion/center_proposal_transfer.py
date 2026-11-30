@@ -7,7 +7,7 @@ import numpy as np
 import torch
 from scipy.ndimage import label
 from scipy.spatial.distance import cdist
-from instance_discovery.detect import peaks
+from dense_motion.center_readout_score import locations
 from dense_motion.temporal_connection_data import networks,freeze_scene
 from dense_motion.four_cap_transfer import window,partition,build_chain
 from dense_motion.connector_contrast_data import BLUE,scene,queries
@@ -18,12 +18,12 @@ from dense_motion.departure_forecast_score import one_world
 from dense_motion.covered_memory_score import draws,describe
 
 
-def seeded_masks(rgb,empty,keep,det_logits,center_logits):
+def seeded_masks(rgb,empty,keep,det_logits,center_logits,rule='peak',cut=.50):
     masks=partition(det_logits,keep)[0];delta=abs(rgb.astype(np.int16)-empty).max(-1)>10
     masks=masks[(masks&delta).sum((1,2))>=.5*masks.sum((1,2))]
     foreground=masks.any(0)
     regions,_=label(foreground,structure=np.ones((3,3),bool))
-    yx=peaks(center_logits,keep,.50)[:,::-1]
+    yx=locations(center_logits,keep,rule,cut)
     pixels=np.argwhere(foreground)
     if not len(pixels) or not len(yx):return np.zeros((0,*keep.shape),bool)
     dist=cdist(yx,pixels);idx=dist.argmin(1)
@@ -50,21 +50,24 @@ def collect(root,c,arm):
         heads=[]
         for p in (home/'temporal-connection/results'/f'{s}-temporal-8000.pt',home/'direction-balanced-practice/results'/f'{s}-balanced-8000.pt'):
             net=reader().eval();net.load_state_dict(torch.load(p,weights_only=True,map_location='cpu'));heads.append(net)
-        mark=None
+        mark=None;cut=.50
+        trained_arm='varied' if arm=='centroid' else arm
+        if arm=='centroid':
+            cut=json.loads((home/'center-readout-481/thresholds.json').read_text())[str(s)]['centroid']['threshold']
         if arm!='physical':
-            mark=model().eval();mark.load_state_dict(torch.load(home/'repaint-centers/results'/f'{s}-{arm}-2000.pt',weights_only=True,map_location='cpu'))
-        nets.append((det,mot,apps['start'],heads,mark))
+            mark=model().eval();mark.load_state_dict(torch.load(home/'repaint-centers/results'/f'{s}-{trained_arm}-2000.pt',weights_only=True,map_location='cpu'))
+        nets.append((det,mot,apps['start'],heads,mark,cut))
     out={}
     for rank,ident in enumerate(ids):
         gray=.98 if np.dot(scene(ident,c).scene.box.color[:3],[.2126,.7152,.0722])<.5 else .02
         for t,q in product((0,1),repeat=2):
             z=build_chain(ident,c,rank,(.85,1.15)[rank%2],bool(t),4,graph='branch',nudge_scale=(.48,1.)[(rank//2+c)%2],paint_override=BLUE,cap_evidence=True,track_evidence=True,link_paint=(gray,gray,gray,1.) if q else None)
             truth=[queries(z,w) for w in range(8)]
-            for s,(det,mot,app,heads,mark) in enumerate(nets):
+            for s,(det,mot,app,heads,mark,cut) in enumerate(nets):
                 if arm=='physical':masks=z['track_masks'].reshape(-1,4,128,128)
                 else:
                     frames=z['movies'].reshape(-1,128,128,3);obs=torch.from_numpy(frames);logits=det(obs).numpy();ctr=mark(obs)[:,0].sigmoid().numpy();keep=window(z)
-                    masks=[seeded_masks(pic,z['empty'],keep,l,m) for pic,l,m in zip(frames,logits,ctr,strict=True)]
+                    masks=[seeded_masks(pic,z['empty'],keep,l,m,'centroid' if arm=='centroid' else 'peak',cut) for pic,l,m in zip(frames,logits,ctr,strict=True)]
                 for w,(n,pairs,m,y,known,ms,valid,feat) in enumerate(freeze_scene(z,det,mot,app,proposal_masks=masks)):
                     coords,owner,events=truth[w];caps=z['cap_masks'][w]
                     anc=np.max(np.where(ms[:,coords[:,0],coords[:,1]],np.arange(n)[:,None],-1),axis=0,initial=-1)
@@ -98,6 +101,6 @@ def score(root,arm):
     np.savez_compressed(root/f'{arm}-layouts.npz',**archive)
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('arm',choices=('physical','tray','varied'));p.add_argument('--cell',type=int);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('arm',choices=('physical','tray','varied','centroid'));p.add_argument('--cell',type=int);a=p.parse_args()
     if a.cell is None:score(a.root,a.arm)
     else:collect(a.root,a.cell,a.arm)

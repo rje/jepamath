@@ -17,7 +17,7 @@ from dense_motion.direction_curriculum_score import batch_scores
 from dense_motion.appearance_lesson_score import scores as patch_scores
 
 
-def stock(ident,c,rank,trace=False,matched_sites=False,paint_override=None):
+def stock(ident,c,rank,trace=False,matched_sites=False,paint_override=None,endpoint_masks=False):
     b=scene(ident,c);scale=(.85,1.15)[rank%2];height=.009*scale
     lids=[(np.array([x,0.]),np.array([.067,.108])) for x in (-.073,.073)]
     sites=[build(ident,c,rank,scale=scale,matched=True,touching=j==(rank//2)%2,
@@ -35,7 +35,7 @@ def stock(ident,c,rank,trace=False,matched_sites=False,paint_override=None):
     closed=render_rows(b,[[]],height,lids)[0]
     all_closed=render_rows(b,[g[0][w][0]+g[1][v][0] for w,v in product(range(4),repeat=2)],height,lids)
     if np.any(all_closed!=closed):raise Reject('closed stock leaks')
-    movies=[];refs=[];anchors=[]
+    movies=[];refs=[];anchors=[];endpoint_evidence=[]
     for j in (0,1):
         # The hidden site stays in its initial pose until it is seen again.
         hidden=1-j;open_rows=[stage for stages in g[j] for stage in stages]
@@ -48,12 +48,20 @@ def stock(ident,c,rank,trace=False,matched_sites=False,paint_override=None):
             without=render_rows(b,[stage[:a]+stage[a+1:] for stage in open_rows for a in range(3)],height,[lids[hidden]])
             masks=abs(clean[:,None].astype(np.int16)-without.reshape(20,3,128,128,3)).max(-1)>10
             if (masks.sum((-1,-2))<12).any() or (masks.sum(1)>1).any():raise Reject('translated cap visibility')
+        if endpoint_masks:
+            stages=[world[t] for world in g[j] for t in (0,4)]
+            stripped=render_rows(b,[stage[:i]+stage[i+1:] for stage in stages for i in range(3)],height,[lids[hidden]])
+            images=movies[-1][:,[0,4],None].astype(np.int16)
+            endpoint_evidence.append(abs(images-stripped.reshape(4,2,3,128,128,3)).max(-1)>10)
         if trace:
             refs.append(render_rows(b,[[]],height,[lids[hidden]])[0])
             removed=render_rows(b,[stages[0][:a]+stages[0][a+1:] for stages in g[j] for a in range(3)],height,[lids[hidden]])
             masks=abs(movies[-1][:,0,None].astype(np.int16)-removed.reshape(4,3,128,128,3)).max(-1)>10
             anchors.extend([[np.argwhere(mask).mean(0) if mask.any() else (np.nan,np.nan) for mask in row] for row in masks])
-    return dict(refs=np.asarray(refs),anchors=np.asarray(anchors),movies=np.array(movies),closed=closed,empty=sites[0]['empty'],box=sites[0]['box'],hopper=sites[0]['hopper'])
+    result=dict(refs=np.asarray(refs),anchors=np.asarray(anchors),movies=np.array(movies),closed=closed,empty=sites[0]['empty'],box=sites[0]['box'],hopper=sites[0]['hopper'])
+    if endpoint_masks:
+        result['endpoint_masks']=np.array(endpoint_evidence)
+    return result
 
 
 def excursions(frames,closed):

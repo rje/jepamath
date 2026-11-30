@@ -31,17 +31,17 @@ def raw_track(z, w, pairs, x, initial, masks):
 
 
 @torch.inference_mode()
-def collect(root,c):
+def collect(root,c,panel=490):
     home=root.parent;cuts=json.loads((home/'center-readout-481/thresholds.json').read_text())
     nets=[]
     for s in (0,1):
         mark=model().eval()
         mark.load_state_dict(torch.load(home/'repaint-centers/results'/f'{s}-varied-2000.pt',map_location='cpu',weights_only=True))
         nets.append((mark,cuts[str(s)]['centroid']['threshold']))
-    for rank in range(16):
+    for rank in range(32 if panel==491 else 16):
         n=3+(rank//4+c)%2;paint=settings(c+101,rank,n,True)
         for attempt in range(1000):
-            ident=490000000+c*200000+rank*1000+attempt;coats=coatings(ident,c,rank,True)
+            ident=panel*1000000+c*200000+rank*1000+attempt;coats=coatings(ident,c,rank,True)
             try:
                 films=[render(ident,c,rank,n,paint,coat) for coat in coats];break
             except Reject:pass
@@ -68,15 +68,16 @@ def collect(root,c):
         print(c,rank,ident,flush=True)
 
 
-def score(root,s,trained):
+def score(root,s,trained,panel=490):
     nets={'start':system(root,s,'varied')}
     if trained:
         for arm in ('colift','direct'):
             from dense_motion.appearance_lesson_fit import model as appearance_model
             net=appearance_model().eval();net.load_state_dict(torch.load(root.parent/'direct-connection-489/results'/f'{s}-{arm}-8000.pt',map_location='cpu',weights_only=True));nets[arm]=net
-    files=sorted(root.glob('490*.npz'));assert len(files)==64
-    hist={}; count_metrics={}; sizes=[]
+    files=sorted(root.glob(f'{panel}*.npz'));total=len(files);assert total==(128 if panel==491 else 64)
+    hist={}; count_metrics={}; sizes=[]; verified=[]
     for file in files:
+        layout_ok=True
         with np.load(file) as z:
             for q in (0,1):
                 pre=f'{s}_{q}_'
@@ -89,6 +90,7 @@ def score(root,s,trained):
                     if av.any():prob[av]=np.clip(scores(net,raw[av],'full'),1/(1+np.exp(12)),1/(1+np.exp(-12)))
                     votes[arm+'_single']=prob[:,0]<.5;votes[arm+'_pooled']=prob.sum(1)/av.sum(1)<.5
                 observed = np.array([len(set(r['truth'])) if np.all(r['truth'] >= 0) else -1 for r in rows])
+                layout_ok=layout_ok and np.all(observed>=0)
                 n_caps = len(rows[0]['truth'])
                 if q == 0:
                     sizes.append(n_caps)
@@ -114,7 +116,8 @@ def score(root,s,trained):
                                  joined=all(exact[indices[d,0]] for d in (0,1)),
                                  released=all(exact[indices[d,(1<<(n_caps-1))-1]] for d in (0,1)))
                     for name,val in metrics.items():count_metrics.setdefault(f'{key}_{name}',[]).append(float(val))
-    rd=np.random.default_rng(490418).integers(64,size=(10000,64))
+        verified.append(bool(layout_ok))
+    rd=np.random.default_rng(panel*1000+418).integers(total,size=(10000,total))
     stats={k:bounds(np.array(v),rd) for k,v in hist.items()};out=dict(systems=stats)
     if trained:
         effects={q:bounds(np.array(hist[f'{q}_direct_pooled'])-hist[f'{q}_colift_pooled'],rd) for q in (0,1)}
@@ -125,6 +128,20 @@ def score(root,s,trained):
         take=(np.asarray(sizes)==n) if n else np.ones(len(files),bool)
         draws=np.random.default_rng(490418+n).integers(take.sum(),size=(10000,take.sum()))
         summary[str(n)]={key:bounds(np.asarray(v)[take],draws) for key,v in count_metrics.items()}
+    if panel==491 and trained:
+        ident=np.array([int(f.stem) for f in files]);camera=(ident%1000000)//200000;rank=(ident%200000)//1000
+        scale=(rank//2+camera)%2
+        out['verified_layouts']=int(sum(verified))
+        out['strata']={}
+        for feature,classes in [('scale',scale),('camera',camera)]:
+            for value in np.unique(classes):
+                mask=classes==value
+                out['strata'][f'{feature}_{value}']={k:float(np.mean(np.array(v)[mask])) for k,v in count_metrics.items() if k.endswith('counts_and_grouping')}
+        out['absolute_confirmation']={}
+        for arm in ('start','colift','direct'):
+            values=[summary['0'][f'{q}_{arm}_pooled_counts_and_grouping'] for q in (0,1)]
+            sub=[summary[str(n)][f'{q}_{arm}_pooled_counts_and_grouping'][0] for q in (0,1) for n in (3,4)]
+            out['absolute_confirmation'][arm]=bool(min(v[0] for v in values)>=.75 and min(v[1] for v in values)>=.70 and min(sub)>=.65)
     (root/f'counts-{tag}-{s}.json').write_text(json.dumps(summary,indent=2)+'\n')
     np.savez_compressed(root/f'counts-{tag}-{s}-layouts.npz',ids=[int(f.stem) for f in files],n=sizes,**count_metrics)
     (root/f'{tag}-{s}.json').write_text(json.dumps(out,indent=2)+'\n')
@@ -132,6 +149,6 @@ def score(root,s,trained):
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('root',type=Path);g=p.add_mutually_exclusive_group(required=True);g.add_argument('--cell',type=int);g.add_argument('--seed',type=int);p.add_argument('--trained',action='store_true');a=p.parse_args()
-    if a.cell is not None:collect(a.root,a.cell)
-    else:score(a.root,a.seed,a.trained)
+    p=argparse.ArgumentParser();p.add_argument('root',type=Path);g=p.add_mutually_exclusive_group(required=True);g.add_argument('--cell',type=int);g.add_argument('--seed',type=int);p.add_argument('--trained',action='store_true');p.add_argument('--panel',type=int,choices=(490,491),default=490);a=p.parse_args()
+    if a.cell is not None:collect(a.root,a.cell,a.panel)
+    else:score(a.root,a.seed,a.trained,a.panel)

@@ -12,7 +12,7 @@ from dense_motion.temporal_connection_data import freeze_scene
 
 
 @torch.inference_mode()
-def run(root,c):
+def run(root,c,reader='start'):
     ids=json.loads((root.parent/'connector-contrast/bank'/f'audit-{c}.json').read_text())['ids']
     cuts=json.loads((root.parent/'center-readout-481/thresholds.json').read_text())
     nets=[]
@@ -20,7 +20,13 @@ def run(root,c):
         det,mot,_=networks(root.parent/'mixed-paint-lesson',s,False)
         mark=model().eval()
         mark.load_state_dict(torch.load(root.parent/'repaint-centers/results'/f'{s}-varied-2000.pt',map_location='cpu',weights_only=True))
-        nets.append((det,mot,mark,cuts[str(s)]['centroid']['threshold'],system(root,s,'varied')))
+        if reader=='start':
+            net=system(root,s,'varied')
+        else:
+            from dense_motion.appearance_lesson_fit import model as appearance_model
+            net=appearance_model().eval()
+            net.load_state_dict(torch.load(root.parent/'direct-connection-489/results'/f'{s}-{reader}-8000.pt',weights_only=True,map_location='cpu'))
+        nets.append((det,mot,mark,cuts[str(s)]['centroid']['threshold'],net))
     rows=[]
     for rank,ident in enumerate(ids):
         gray=.98 if np.dot(scene(ident,c).scene.box.color[:3],[.2126,.7152,.0722])<.5 else .02
@@ -49,7 +55,7 @@ def run(root,c):
     np.savez_compressed(root/f'{c}.npz',rows=rows)
 
 
-def score(root):
+def score(root,reader='start'):
     a=np.concatenate([np.load(root/f'{c}.npz')['rows'] for c in range(4)]);ids=np.unique(a[:,0]);assert len(ids)==64
     rd=np.random.default_rng(466488).integers(64,size=(10000,64));stats={};bank={}
     for s,q,t,m in np.ndindex(2,2,2,2):
@@ -57,7 +63,10 @@ def score(root):
         for j,name in enumerate(('single','pooled','motion','single_veto','pooled_veto','removal'),6):
             k=f'{s}_{q}_{t}_{m}_{name}';v=np.array([sub[sub[:,0]==i,j].all() for i in ids])
             bank[k]=v;stats[k]=bounds(v,rd)
-            if m==1 and name in ('single','motion','removal'):
+            if reader!='start' and name in ('motion','removal'):
+                baseline=json.loads((root.parent/'connector-multiview-blue/final.json').read_text())
+                assert baseline[k][0]==stats[k][0]
+            if reader=='start' and m==1 and name in ('single','motion','removal'):
                 prev=json.loads((root.parent/'connector-coat-transfer'/f'final-{s}.json').read_text())
                 ref=prev[f'{t}_{q}_1_{"varied" if name=="single" else name}'][0]
                 assert ref==stats[k][0]
@@ -65,5 +74,5 @@ def score(root):
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--cell',type=int);a=p.parse_args()
-    score(a.root) if a.cell is None else run(a.root,a.cell)
+    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--cell',type=int);p.add_argument('--reader',choices=('start','colift','direct'),default='start');a=p.parse_args()
+    score(a.root,a.reader) if a.cell is None else run(a.root,a.cell,a.reader)

@@ -18,7 +18,7 @@ from dense_motion.visible_connector_pilot import (
 SLOTS = {483: 8, 484: 8, 485: 24, 486: 16, 489: 24}
 
 
-def painted_owners(z, ident, c, rank, paint, coat):
+def painted_owners(z, ident, c, rank, paint, coat, render_film=render):
     views = (z['departures'], z['end_departures'])
     owners = np.full((2, len(z['movies']), len(paint)), -1, int)
     for i in range(len(paint)):
@@ -26,7 +26,7 @@ def painted_owners(z, ident, c, rank, paint, coat):
         for pigment in PIGMENTS:
             other = paint.copy()
             other[i] = pigment
-            edits.append(render(ident, c, rank, len(paint), other, coat, True))
+            edits.append(render_film(ident, c, rank, len(paint), other, coat, True))
         for d, post in enumerate(('departures', 'end_departures')):
             for w, after in enumerate(views[d]):
                 before = z['movies'][w, 4*d]

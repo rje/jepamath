@@ -14,6 +14,8 @@ def camera_view(b,view):
         az=np.arctan2(v[1],v[0]);tilt=np.arctan2(np.linalg.norm(v[:2]),v[2])
         if view=='azimuth':az+=np.deg2rad(55)
         elif view=='tilt':tilt=np.deg2rad(32)
+        elif view=='intermediate':tilt=np.deg2rad(24)
+        elif view=='steep':tilt=np.deg2rad(38);az+=np.deg2rad(30)
         else:raise ValueError(view)
         offset=np.linalg.norm(v)*np.array([np.sin(tilt)*np.cos(az),np.sin(tilt)*np.sin(az),np.cos(tilt)])
         cam=cam.model_copy(update=dict(pos=tuple(target+offset)))

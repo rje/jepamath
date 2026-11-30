@@ -65,5 +65,5 @@ def assess(root,panel):
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('panel',type=int,choices=(512,526));a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('panel',type=int,choices=(512,526,527));a=p.parse_args()
     (a.root/f'{a.panel}.json').write_text(json.dumps(assess(a.root,a.panel),indent=2)+'\n')

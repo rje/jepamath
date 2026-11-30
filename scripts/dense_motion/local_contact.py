@@ -53,9 +53,11 @@ def scenes(ident,c,rank,n,paint,coats,first_draw=False):
 
 
 @torch.inference_mode()
-def collect(root,panel,c,fold,first_draw=False):
+def collect(root,panel,c,fold,first_draw=False,only_rank=None):
     nets=networks(root.parent);slots={507:8,508:16,509:24}[panel];reserved=panel==508
-    for rank in range(fold,slots,2):
+    for rank in (range(fold,slots,2) if only_rank is None else (only_rank,)):
+        prefix=panel*1000000+c*200000+rank*1000
+        if any(root.glob(f'{str(prefix)[:-3]}???.pkl.gz')) or (root/f'{prefix}.rejected').exists():continue
         n=3+(rank//4+c)%2;paint=settings(c+101,rank,n,reserved);rejects=Counter()
         for at in range(1000):
             ident=panel*1000000+c*200000+rank*1000+at
@@ -65,7 +67,9 @@ def collect(root,panel,c,fold,first_draw=False):
                 rejects[str(err)]+=1
                 if first_draw:
                     (root/f'{ident}.rejected').write_text(str(err));break
-        else:raise RuntimeError((panel,c,rank))
+        else:
+            (root/f'{prefix}.rejected').write_text(json.dumps(dict(rejects)))
+            continue
         if first_draw and rejects:continue
         rows={}
         truth=np.array([painted_owners(films[q],ident,c,rank,paint,co[q],film) for q in (0,1)])
@@ -121,7 +125,7 @@ def assess(root,panel,first_draw=False,calibration=None):
     for p in sorted(root.glob(f'{panel}*.pkl.gz')):
         with gzip.open(p,'rb') as f:bad,rows=pickle.load(f)
         rejects.update(bad);data.append((int(p.name.split('.')[0]),rows))
-    N=32 if panel==507 else 64;failed=sorted(root.glob(f'{panel}*.rejected')) if first_draw else []
+    N=32 if panel==507 else 64;failed=sorted(root.glob(f'{panel}*.rejected'))
     assert len(data)+len(failed)==N
     cell=lambda i:(i-panel*1000000)//200000
     if first_draw:
@@ -181,6 +185,6 @@ def assess(root,panel,first_draw=False,calibration=None):
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--panel',type=int,required=True)
     p.add_argument('--cell',type=int);p.add_argument('--fold',type=int)
-    p.add_argument('--first-draw',action='store_true');p.add_argument('--calibration',choices=['first','selected'],default='selected');a=p.parse_args();a.root.mkdir(exist_ok=True)
+    p.add_argument('--only-rank',type=int);p.add_argument('--first-draw',action='store_true');p.add_argument('--calibration',choices=['first','selected'],default='selected');a=p.parse_args();a.root.mkdir(exist_ok=True)
     if a.cell is None:assess(a.root,a.panel,a.first_draw,a.calibration)
-    else:collect(a.root,a.panel,a.cell,a.fold,a.first_draw)
+    else:collect(a.root,a.panel,a.cell,a.fold,a.first_draw,a.only_rank)

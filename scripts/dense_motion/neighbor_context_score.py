@@ -14,6 +14,28 @@ from dense_motion.passive_contact_score import load_reader
 
 
 @torch.inference_mode()
+def score_layouts(panel,n,arms,folder,predict):
+    values=np.zeros((n,2,2,2,arms),dtype=bool)
+    verified=np.zeros(2,int)
+    for i in range(n):
+        cell,rank=divmod(i,n//4);ident=panel*1000000+cell*200000+rank*1000
+        for m,motion in enumerate(MOTIONS):
+            path=folder(motion)/f'{ident}.pkl.gz'
+            if not path.exists():
+                assert path.with_name(f'{ident}.rejected').exists();continue
+            rows=read(path)['rows']
+            if any((v['tr']<0).any() or not np.array_equal(v['tr'],rows[s,1-q,t,d,w]['tr']) for (s,q,t,d,w),v in rows.items()):
+                continue
+            values[i,m]=True;verified[m]+=1
+            for (s,q,t,d,w),r in rows.items():
+                x=torch.from_numpy(features(r))
+                adj=torch.from_numpy(adjacency(r['pair'])).float()[None]
+                pred=predict(s,x,adj)
+                values[i,m,s,q]&=[correct(r,v.numpy()>0) for v in pred]
+    return values,verified
+
+
+@torch.inference_mode()
 def assess(root,panel):
     home=root.parent
     n=96 if panel==512 else 64
@@ -24,23 +46,9 @@ def assess(root,panel):
             ck=torch.load(root/'results'/f'{s}-{arm}.pt',map_location='cpu',weights_only=True)
             net=Reader(len(ck['center']),arm=='context')
             net.load_state_dict(ck);heads[s,arm]=net.eval()
-    values=np.zeros((n,2,2,2,3),dtype=bool)
-    verified=np.zeros(2,int)
-    for i in range(n):
-        cell,rank=divmod(i,n//4);ident=panel*1000000+cell*200000+rank*1000
-        for m,motion in enumerate(MOTIONS):
-            path=home/f'stopping-{panel}-{motion}'/f'{ident}.pkl.gz'
-            if not path.exists():
-                assert path.with_name(f'{ident}.rejected').exists();continue
-            rows=read(path)['rows']
-            if any((v['tr']<0).any() or not np.array_equal(v['tr'],rows[s,1-q,t,d,w]['tr']) for (s,q,t,d,w),v in rows.items()):
-                continue
-            values[i,m]=True;verified[m]+=1
-            for (s,q,t,d,w),r in rows.items():
-                x=torch.from_numpy(features(r))
-                adj=torch.from_numpy(adjacency(r['pair'])).float()[None]
-                pred=[heads[s,'wider'](x),*[heads[s,arm](x[None],adj)[0] for arm in ('local','context')]]
-                values[i,m,s,q]&=[correct(r,v.numpy()>0) for v in pred]
+    def predict(s,x,adj):
+        return [heads[s,'wider'](x),*[heads[s,arm](x[None],adj)[0] for arm in ('local','context')]]
+    values,verified=score_layouts(panel,n,3,lambda m:home/f'stopping-{panel}-{m}',predict)
     boot=np.random.default_rng(panel).integers(n,size=(10000,n));summary={}
     for m,s,q in np.ndindex(2,2,2):
         scores=values[:,m,s,q].astype(int)

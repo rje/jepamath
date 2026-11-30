@@ -35,7 +35,7 @@ def distance_features(dist,visible):
 
 
 @torch.inference_mode()
-def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coat_reserved=None,marker_readout=None,include_direction=False,select_marker=None):
+def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coat_reserved=None,marker_readout=None,include_direction=False,select_marker=None,training_layouts=None):
     from functools import partial
     renderer=renderer or fixed_film
     h=root.parent;nets=networks(h);models=[]
@@ -43,7 +43,7 @@ def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coa
         net=LocalCenter()
         net.load_state_dict(torch.load(h/'precise-centers-505/results'/f'{s}-fractional-8000.pt',map_location='cpu',weights_only=True))
         models.append(net.eval())
-    train=panel in (509,511,512)
+    train=panel in (509,511,512) if training_layouts is None else training_layouts
     for rank in (range(fold,24 if train else 16,2) if only_rank is None else (only_rank,)):
         ident=panel*1000000+c*200000+rank*1000;dest=root/f'{ident}.pkl.gz'
         if dest.exists():continue

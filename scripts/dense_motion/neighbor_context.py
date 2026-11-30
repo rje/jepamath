@@ -46,14 +46,16 @@ class Reader(nn.Module):
         return self.output(observed).squeeze(-1)
 
 
-def prepare(root):
+def prepare(root,panels=(509,511),*,upload=None,quality_path=None,lock_name=LOCK):
     from dense_motion.localized_probes import read
     from dense_motion.learn_directional_motion import features
     home=root.parent
-    upload=root/'upload';upload.mkdir(exist_ok=True)
+    upload=root/'upload' if upload is None else upload
+    quality_path=root/'quality.json' if quality_path is None else quality_path
+    upload.mkdir(exist_ok=True)
     quality={};banks=[[],[]]
-    for panel in (509,511):
-        source='selected-lesson' if panel==509 else 'stopping'
+    for panel in panels:
+        source='selected-lesson' if panel==509 else ('stopping' if panel==511 else 'data-scaling')
         counts=np.zeros((2,2,3),int)
         mixed=np.zeros(2,int);neighbors=[set(),set()];verified=0
         for cell,rank in np.ndindex(4,24):
@@ -89,8 +91,8 @@ def prepare(root):
                               (counts[s,:,2]>=.97*counts[s,:,1]).all() and mixed[s]>=1000 and len(neighbors[s])>=80))
         quality[panel]=dict(verified=verified,counts=counts.tolist(),mixed_queries=mixed.tolist(),
                             layouts_with_neighbors=[len(v) for v in neighbors],seed_gates=gates)
-    (root/'quality.json').write_text(json.dumps(quality,indent=2)+'\n')
-    if not all(all(v['seed_gates']) for v in quality.values()):return
+    quality_path.write_text(json.dumps(quality,indent=2)+'\n')
+    if not all(all(v['seed_gates']) for v in quality.values()):return False
     for s,bank in enumerate(banks):
         width=bank[0][3].shape[-1];n=len(bank);edges=max(len(v[3]) for v in bank)
         x=np.zeros((n,edges,width),np.float32);a=np.zeros((n,2,edges,edges),bool);y=np.full((n,edges),-1,np.float32)
@@ -108,7 +110,9 @@ def prepare(root):
             np.savez_compressed(upload/f'{s}.npz',x=x,adj=a,y=y,center=norm['center'],scale=norm['scale'],**tables)
     lock={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in upload.glob('*.npz')}
     assert len(lock)==2
-    Path(__file__).with_name(LOCK).write_text(json.dumps(lock,indent=2)+'\n')
+    if lock_name is not None:
+        Path(__file__).with_name(lock_name).write_text(json.dumps(lock,indent=2)+'\n')
+    return True
 
 
 def train(data,out):

@@ -12,8 +12,8 @@ def labels(response,cut):
     return pair,votes[i,j],admitted
 
 
-def assess(root,panel):
-    locked=json.loads((root.parent/'local-contact-507/cuts.json').read_text())
+def assess(root,panel,first=False):
+    locked=json.loads((root.parent/('contact-unscreened-507/first-cuts.json' if first else 'local-contact-507/cuts.json')).read_text())
     data={}
     for path in sorted(root.glob(f'{panel}*.pkl.gz')):
         ident=int(path.name.split('.')[0]);c=(ident-panel*1000000)//200000
@@ -29,7 +29,9 @@ def assess(root,panel):
                            (take&~together&join).sum(),(take&together&~join).sum(),(take&~together&~join).sum()])
             obs.setdefault(f'{s}_{q}',np.zeros(7,int))[:]+=sums
         for key,v in obs.items():data.setdefault(key,[]).append(v)
-    N=32 if panel==507 else 64;assert len(data['0_0'])==N
+    N=32 if panel==507 else 64
+    for v in data.values():v.extend([np.zeros(7,int) for _ in root.glob(f'{panel}*.rejected')])
+    assert len(data['0_0'])==N
     boot=np.random.default_rng(panel).integers(N,size=(10000,N))
     def metrics(arr):
         all_pairs,verified,take,tp,fp,fn,tn=arr.T
@@ -42,9 +44,9 @@ def assess(root,panel):
         result[key]={k:[float(e),float(l),float(h)] for k,e,(l,h) in zip(names,estimates,ci.T)}
         result[key]['counts']=total.tolist()
         gates[key]=bool(estimates[1]>=.90 and (estimates[2:]>=.95).all())
-    (root/'teacher.json').write_text(json.dumps(dict(gates=gates,systems=result),indent=2)+'\n')
+    (root/('first-teacher.json' if first else 'teacher.json')).write_text(json.dumps(dict(gates=gates,systems=result),indent=2)+'\n')
 
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--panel',type=int,required=True)
-    a=p.parse_args();assess(a.root,a.panel)
+    p.add_argument('--first-calibrated',action='store_true');a=p.parse_args();assess(a.root,a.panel,a.first_calibrated)

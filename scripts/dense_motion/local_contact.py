@@ -39,30 +39,34 @@ def partition(response,cut):
     return pair,join,components(len(r),pair[join])[0]
 
 
-def scenes(ident,c,rank,n,paint,coats):
+def scenes(ident,c,rank,n,paint,coats,first_draw=False):
     films={};middle={}
     for q,coat in enumerate(coats):
-        z=film(ident,c,rank,n,paint,coat);films[q]=z;im=z['movies'][0,0]
+        z=film(ident,c,rank,n,paint,coat,edit=first_draw);films[q]=z;im=z['movies'][0,0]
         assert (z['movies']==im).all()
         for i in range(n):
             for sign in (-1,1):
-                probe=film(ident,c,rank,n,paint,coat,action=(i,sign))
+                probe=film(ident,c,rank,n,paint,coat,edit=first_draw,action=(i,sign))
                 assert (probe['movies'][:,[0,4]]==im).all()
                 middle[q,i,sign]=probe['movies'][:,2].copy()
     return films,middle
 
 
 @torch.inference_mode()
-def collect(root,panel,c,fold):
-    nets=networks(root.parent);slots=8 if panel==507 else 16;reserved=panel!=507
+def collect(root,panel,c,fold,first_draw=False):
+    nets=networks(root.parent);slots={507:8,508:16,509:24}[panel];reserved=panel==508
     for rank in range(fold,slots,2):
         n=3+(rank//4+c)%2;paint=settings(c+101,rank,n,reserved);rejects=Counter()
         for at in range(1000):
             ident=panel*1000000+c*200000+rank*1000+at
             co=coatings(ident,c,rank,reserved)
-            try:films,middle=scenes(ident,c,rank,n,paint,co);break
-            except Reject as err:rejects[str(err)]+=1
+            try:films,middle=scenes(ident,c,rank,n,paint,co,first_draw);break
+            except Reject as err:
+                rejects[str(err)]+=1
+                if first_draw:
+                    (root/f'{ident}.rejected').write_text(str(err));break
         else:raise RuntimeError((panel,c,rank))
+        if first_draw and rejects:continue
         rows={}
         truth=np.array([painted_owners(films[q],ident,c,rank,paint,co[q],film) for q in (0,1)])
         for q,z in films.items():
@@ -76,8 +80,8 @@ def collect(root,panel,c,fold):
                     if (truth[:,:,w]!=tr).any() or len(set(tr))!=len(z['departures'][w]):tr[:]=-1
                     # Only the simulated actuator uses this per-pixel map to return a film.
                     contact=caps[:,pix[:,0],pix[:,1]].T
-                    assert (contact.sum(1)<=1).all()
-                    hit=np.where(contact.any(1),contact.argmax(1),-1)
+                    if not first_draw:assert (contact.sum(1)<=1).all()
+                    hit=np.where(contact.sum(1)==1,contact.argmax(1),-1)
                     _,owner=frame_info(ms,caps)
                     ys,xs=np.array([center(m) for m in caps]).T
                     anchor=np.where(ms[:,ys,xs],np.arange(N)[:,None],-1).max(0,initial=-1)
@@ -112,14 +116,23 @@ def calibrate(data):
     return cuts
 
 
-def assess(root,panel):
+def assess(root,panel,first_draw=False,calibration=None):
     data=[];rejects=Counter()
     for p in sorted(root.glob(f'{panel}*.pkl.gz')):
         with gzip.open(p,'rb') as f:bad,rows=pickle.load(f)
         rejects.update(bad);data.append((int(p.name.split('.')[0]),rows))
-    N=32 if panel==507 else 64;assert len(data)==N
+    N=32 if panel==507 else 64;failed=sorted(root.glob(f'{panel}*.rejected')) if first_draw else []
+    assert len(data)+len(failed)==N
     cell=lambda i:(i-panel*1000000)//200000
-    if panel==507:
+    if first_draw:
+        if calibration=='first' and panel==507:
+            folds=[calibrate([(i,r) for i,r in data if cell(i)!=c]) for c in range(4)]
+            (root/'first-cuts.json').write_text(json.dumps(dict(held_camera=folds,all=calibrate(data)),indent=2)+'\n')
+        else:
+            cuts_file=(root.parent/'contact-unscreened-507/first-cuts.json') if calibration=='first' else (root.parent/'local-contact-507/cuts.json')
+            frozen=json.loads(cuts_file.read_text())
+            folds=frozen['held_camera'] if panel==507 else [frozen['all']]*4
+    elif panel==507:
         folds=[calibrate([(i,r) for i,r in data if cell(i)!=c]) for c in range(4)]
         (root/'cuts.json').write_text(json.dumps(dict(held_camera=folds,all=calibrate(data)),indent=2)+'\n')
     else:
@@ -144,6 +157,9 @@ def assess(root,panel):
                 measures.extend([bool(exact and labels),bool(exact)])
             obs.setdefault(k,[]).append(measures)
         for k,v in obs.items():samples.setdefault(k,[]).append([*np.all(v,axis=0),*np.mean(v,axis=0)])
+    for p in failed:
+        rejects[p.read_text()]+=1;verified.append(False)
+        for v in samples.values():v.append([0.]*8)
     boot=np.random.default_rng(panel).integers(N,size=(10000,N))
     def interval(v):
         return [float(v.mean()),*np.quantile(v[boot].mean(1),[.025,.975]).tolist()]
@@ -158,13 +174,13 @@ def assess(root,panel):
         a,b=[result[f'{s}_{q}'] for q in (0,1)]
         gates[s]=bool(np.mean(verified)>=.95 and min(a['distinct_coverage'],b['distinct_coverage'])>=.85 and
             min(a['complete'],b['complete'])>=.75*N and b['complete']-b['stationary']>=.25*N)
-    (root/'final.json').write_text(json.dumps(dict(layouts=N,verified=sum(verified),rejected=dict(rejects),systems=result,gates=gates),indent=2)+'\n')
-    np.savez_compressed(root/'layouts.npz',ids=[i for i,_ in data],**{k:np.array(v) for k,v in samples.items()})
+    (root/('first-calibrated.json' if calibration=='first' else 'final.json')).write_text(json.dumps(dict(layouts=N,unrenderable=len(failed),verified=sum(verified),rejected=dict(rejects),systems=result,gates=gates),indent=2)+'\n')
+    np.savez_compressed(root/('first-calibrated-layouts.npz' if calibration=='first' else 'layouts.npz'),ids=[i for i,_ in data]+[int(p.stem) for p in failed],**{k:np.array(v) for k,v in samples.items()})
 
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--panel',type=int,required=True)
     p.add_argument('--cell',type=int);p.add_argument('--fold',type=int)
-    a=p.parse_args();a.root.mkdir(exist_ok=True)
-    if a.cell is None:assess(a.root,a.panel)
-    else:collect(a.root,a.panel,a.cell,a.fold)
+    p.add_argument('--first-draw',action='store_true');p.add_argument('--calibration',choices=['first','selected'],default='selected');a=p.parse_args();a.root.mkdir(exist_ok=True)
+    if a.cell is None:assess(a.root,a.panel,a.first_draw,a.calibration)
+    else:collect(a.root,a.panel,a.cell,a.fold,a.first_draw)

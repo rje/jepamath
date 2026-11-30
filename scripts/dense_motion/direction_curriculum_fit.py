@@ -31,6 +31,28 @@ def verify(path,name):
     assert all(hashlib.sha256((path/k).read_bytes()).hexdigest()==v for k,v in lock.items())
 
 
+def sample_batch(rng,table,counts,xx,yy,arm):
+    replay=rng.integers(len(xx[0]),size=64)
+    layout=rng.integers(len(counts),size=64)
+    d,g,y=rng.integers(2,size=(3,64))
+    if arm.startswith('out_'):d.fill(0)
+    if arm.endswith('_two'):g.fill(0)
+    # A detector can produce no candidate pair for a particular view.
+    # Replace that draw with an eligible layout in the same treatment and visual class.
+    missing=counts[layout,d,g,y]==0
+    fallback=rng.random(64)
+    for i in np.flatnonzero(missing):
+        eligible=np.flatnonzero(counts[:,d[i],g[i],y[i]])
+        layout[i]=eligible[int(fallback[i]*len(eligible))]
+    key=(layout,d,g,y)
+    at=(rng.random(64)*counts[key]).astype(int)
+    ix=table[(*key,at)]
+    x=torch.cat((xx[0][replay],xx[1][ix]))
+    target=torch.cat((yy[0][replay],yy[1][ix]))
+    a,b=torch.from_numpy(rng.random((2,len(x)))<.5).to(x.device)
+    return permutation(x,a,b),target
+
+
 def train(fresh_root,replay_root,out):
     verify(fresh_root,'direction-curriculum-lock.json')
     verify(replay_root,'crowded-binding-lock.json')
@@ -48,25 +70,8 @@ def train(fresh_root,replay_root,out):
             rng=np.random.default_rng(413226+s)
             net=model().cuda();opt=torch.optim.AdamW(net.parameters(),lr=.0015)
             for step in range(1,2001):
-                replay=rng.integers(len(xx[0]),size=64)
-                layout=rng.integers(len(fresh['ids']),size=64)
-                d,g,y=rng.integers(2,size=(3,64))
-                if arm.startswith('out_'):d.fill(0)
-                if arm.endswith('_two'):g.fill(0)
-                # A detector can produce no candidate pair for a particular view.
-                # Replace that draw with an eligible layout in the same treatment and visual class.
-                missing=counts[layout,d,g,y]==0
-                fallback=rng.random(64)
-                for i in np.flatnonzero(missing):
-                    eligible=np.flatnonzero(counts[:,d[i],g[i],y[i]])
-                    layout[i]=eligible[int(fallback[i]*len(eligible))]
-                key=(layout,d,g,y)
-                at=(rng.random(64)*counts[key]).astype(int)
-                ix=table[(*key,at)]
-                x=torch.cat((xx[0][replay],xx[1][ix]))
-                target=torch.cat((yy[0][replay],yy[1][ix]))
-                a,b=torch.from_numpy(rng.random((2,len(x)))<.5).cuda()
-                loss=nn.functional.binary_cross_entropy_with_logits(net(permutation(x,a,b)).flatten(),target)
+                x,target=sample_batch(rng,table,counts,xx,yy,arm)
+                loss=nn.functional.binary_cross_entropy_with_logits(net(x).flatten(),target)
                 opt.zero_grad(set_to_none=True);loss.backward();opt.step()
                 if step%250==0:print('direction_step',s*8000+j*2000+step,s,arm,float(loss.detach()),flush=True)
             assert torch.isfinite(loss)

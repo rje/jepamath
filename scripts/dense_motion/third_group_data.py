@@ -12,7 +12,7 @@ from dense_motion.two_groups import (scene,box_tokens,hopper_px,window,rotation,
                                      render_rows,Reject,load,partition)
 
 
-def build(ident,c,rank,direction=None,departures=False,balanced=False):
+def build(ident,c,rank,direction=None,departures=False,balanced=False,resident=None):
     rng=np.random.default_rng(ident)
     b=scene(ident,c);tray=b.scene.box
     meta=dict(box=box_tokens(b));meta['hopper'],_=hopper_px(b,128,8)
@@ -39,28 +39,36 @@ def build(ident,c,rank,direction=None,departures=False,balanced=False):
         radial=rotation(angle)[:,0]*(dim[j,0]+band[j]+loose*drift[j]*phase)
         parts=[(p+sg*radial,dim[j],paint,angle) for sg in (-1,1)]
         if not loose:parts.append((p,np.array([band[j],dim[j,1]]),tray.color,angle))
+        if resident is not None and j==2:
+            center=centers[j]+(t/4*motion if resident=='translating' else 0)
+            parts=[(center,dim[j],paint,initial[j])]
         if any(np.any(abs(x)+abs(rotation(a))@e>bounds-.004) for x,e,_,a in parts):raise Reject('outside tray geometry')
         poses[j,loose,t]=parts
     for i,j in combinations(range(3),2):
         for u,v,t in product((0,1),(0,1),range(5)):
             if any(overlap(a,d) for a in poses[i,u,t] for d in poses[j,v,t]):raise Reject('overlapping groups')
     empty=render_rows(b,[[]])[0];out=dict(**meta,empty=empty)
-    for n in (3,2):
+    for n in ((2,3) if resident is not None else (3,2)):
         worlds=list(product((0,1),repeat=n))
+        if resident is not None and n==3:
+            worlds=[(*w,0) for w in product((0,1),repeat=2)]
         movies=[];truth=[];futures=[]
         for world in worlds:
             scenes=[];removed=[]
             for t in range(5):
                 row=[];cap_ids=[]
                 for j,loose in enumerate(world):
-                    cap_ids.extend((len(row),len(row)+1))
+                    cap_ids.extend(range(len(row),len(row)+(1 if resident is not None and j==2 else 2)))
                     row.extend(poses[j,loose,t])
                 scenes.append(row)
                 removed.extend([row[:i]+row[i+1:] for i in cap_ids])
             bundle=render_rows(b,scenes+removed)
             ims=bundle[:5]
             if ((abs(ims.astype(np.int16)-empty).max(-1)>10)&~keep).any():raise Reject('outside observed tray')
-            masks=(abs(ims[:,None].astype(np.int16)-bundle[5:].reshape(5,2*n,128,128,3)).max(-1)>10)
+            deletions=bundle[5:].reshape(5,len(cap_ids),128,128,3)
+            if resident is not None and n==3:
+                assert np.array_equal(deletions[:,-1],out['movies2'][len(movies)])
+            masks=(abs(ims[:,None].astype(np.int16)-deletions).max(-1)>10)
             if (masks.sum((-1,-2))<12).any() or (masks.sum(1)>1).any():raise Reject('unresolved cap removal')
             if departures:
                 members=[item for j,loose in enumerate(world) for item in (

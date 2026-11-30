@@ -58,6 +58,15 @@ def shoot(seed, cell, n, large, long):
         raise Reject("paired paths")
     control = render_paths(base, seed, centers, normal, routes)
     treatment = render_paths(base, seed, centers, changed, routes)
+    c, t = control[0], treatment[0]
+    others = np.arange(n) != focal
+    allowed = c["reference"][focal] | t["reference"][focal]
+    delta = abs(c["clips"][others].astype(np.int16) - t["clips"][others]).max(-1)
+    if (
+        not np.array_equal(c["reference"][others], t["reference"][others])
+        or (delta[..., ~allowed] > 10).any()
+    ):
+        raise Reject("paired retinal change outside focal piece")
     return (
         control,
         treatment,

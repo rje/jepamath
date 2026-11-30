@@ -47,7 +47,7 @@ def qualify(root):
 
 
 @torch.inference_mode()
-def score(root, s):
+def score(root, s, primary="supp"):
     dest = qualify(root)
     audit = read(dest / "audit.json")
     assert audit["perimeter_matched_triplets"] == 256
@@ -61,7 +61,7 @@ def score(root, s):
         r[:2] == rows[j ^ 1][:2] and r[2] != rows[j ^ 1][2] for j, r in enumerate(rows)
     )
     m = FrozenModels(root.parent)
-    net = load(root, s, "supp")
+    net = load(root, s, primary)
     data = {}
     for _, _, _, sid in rows:
         p = d / f"{sid}.npz"
@@ -137,6 +137,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("root", type=Path)
     p.add_argument("--seed", type=int, choices=(0, 1))
+    p.add_argument("--thin", action="store_true")
     a = p.parse_args()
     if a.seed is None:
         if read(a.root / "summary.json")["confirm"]:
@@ -144,4 +145,4 @@ if __name__ == "__main__":
         else:
             print("Development screen failed; independent panel stays sealed.")
     else:
-        score(a.root, a.seed)
+        score(a.root, a.seed, "thin" if a.thin else "supp")

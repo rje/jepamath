@@ -9,11 +9,13 @@ import torch
 from dense_motion.model import DenseMotion, loss
 
 
-def run(data, out):
+def run(data, out, thin=False):
     out.mkdir(parents=True, exist_ok=True)
-    book = json.loads(Path(__file__).with_name("fit-lock.json").read_text())
+    arms = ("compact", "thin") if thin else ("wide", "supp")
+    lock = "thin-fit-lock.json" if thin else "fit-lock.json"
+    book = json.loads(Path(__file__).with_name(lock).read_text())
     sets = {}
-    for arm in ("wide", "supp"):
+    for arm in arms:
         arrays = {k: [] for k in ("im", "label", "keep")}
         for fn, sha in sorted(book.items()):
             path = data / fn
@@ -27,7 +29,7 @@ def run(data, out):
         ]
     total = 0
     for s in (0, 1):
-        for arm in ("wide", "supp"):
+        for arm in arms:
             torch.manual_seed(367119 + s)
             rng = np.random.default_rng(367211 + s)
             net = DenseMotion().cuda().to(memory_format=torch.channels_last)
@@ -65,4 +67,5 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("data", type=Path)
     p.add_argument("out", type=Path)
+    p.add_argument("--thin", action="store_true")
     run(**vars(p.parse_args()))

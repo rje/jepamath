@@ -74,12 +74,10 @@ def load(root, s, arm):
 
 
 @torch.inference_mode()
-def cache(root, c, baseline):
+def cache(root, c, baseline, arms=("wide", "supp")):
     models = FrozenModels(root.parent)
     for s in (0, 1):
-        dense = (
-            {} if baseline else {arm: load(root, s, arm) for arm in ("wide", "supp")}
-        )
+        dense = {} if baseline else {arm: load(root, s, arm) for arm in arms}
         for kind in ("edit", "terminal"):
             ids = []
             owners = []
@@ -132,7 +130,8 @@ def cache(root, c, baseline):
             np.savez_compressed(dst / f"{kind}-{c}.npz", ids=ids, owners=owners, **out)
 
 
-def summarize(root):
+def summarize(root, arms=("wide", "supp")):
+    control, primary = arms
     results = {}
     passed = []
     supplement = []
@@ -168,7 +167,7 @@ def summarize(root):
 
         raw = {}
         out = results[s] = {}
-        for arm in ("old", "wide", "supp", "wide_fg", "supp_fg"):
+        for arm in ("old", control, primary, control + "_fg", primary + "_fg"):
 
             def calc(val):
                 v = torch.from_numpy(val.astype(float))
@@ -191,21 +190,21 @@ def summarize(root):
             out[arm]["terminal"] = describe(r["term"], td)
 
         def compare(ctrl):
-            a, b = raw["supp"], raw[ctrl]
+            a, b = raw[primary], raw[ctrl]
             return {
                 k: stat(a[k] - b[k])
                 for k in ("both", "enlarged_five", "added_six", "complete")
             } | {"term": describe(a["term"] - b["term"], td)}
 
         main = out["against_old"] = compare("old")
-        mix = out["against_wide"] = compare("wide")
+        mix = out["against_" + control] = compare(control)
         passed.append(
             main["both"][0] >= 0.05
             and main["both"][1] > 0
             and main["complete"][1] > 0
             and min(main["enlarged_five"][1], main["added_six"][1], main["term"][1])
             > -0.05
-            and out["supp"]["terminal"][0] >= 0.9
+            and out[primary]["terminal"][0] >= 0.9
         )
         supplement.append(mix["both"][0] >= 0.03 and mix["both"][1] > 0)
     result = dict(
@@ -217,7 +216,7 @@ def summarize(root):
     print(
         result["confirm"],
         result["supplement_benefit"],
-        [(s, r["supp"]["both"]) for s, r in results.items()],
+        [(s, r[primary]["both"]) for s, r in results.items()],
     )
 
 
@@ -226,8 +225,10 @@ if __name__ == "__main__":
     p.add_argument("root", type=Path)
     p.add_argument("--cell", type=int)
     p.add_argument("--baseline", action="store_true")
+    p.add_argument("--thin", action="store_true")
     a = p.parse_args()
+    arms = ("compact", "thin") if a.thin else ("wide", "supp")
     if a.cell is None:
-        summarize(a.root)
+        summarize(a.root, arms)
     else:
-        cache(a.root, a.cell, a.baseline)
+        cache(a.root, a.cell, a.baseline, arms)

@@ -35,7 +35,8 @@ def prepare(root):
     for s in (0,1):
         banks=[np.load(root/f'crops-{c}-{s}.npz') for c in range(4)]
         x,y,k=(np.concatenate([b[n] for b in banks]) for n in ('x','y','key'))
-        ids=np.unique(k[:,0]);assert len(ids)==96 and (ids//1000000==505).all()
+        ids=np.unique(np.concatenate([np.load(root/f'{c}.npz')['targets'][:,0] for c in range(4)]))
+        assert len(ids)==96 and (ids//1000000==505).all() and np.isin(k[:,0],ids).all()
         assert x.dtype==np.uint8 and x.shape[1:]==(7,19,19) and np.isfinite(y).all() and np.max(abs(y))<=8
         sizes=np.array([(k[:,0]==i).sum() for i in ids])
         table=np.zeros((96,sizes.max()),np.int32)
@@ -66,10 +67,11 @@ def train(root,out):
             opt=torch.optim.AdamW(model.parameters(),lr=.0003)
             for step in range(1,8001):
                 layouts=rng.integers(len(count),size=96)
+                layouts=layouts[count[layouts]>0]  # A missed layout supplies no coordinate gradient.
                 indices=table[layouts,rng.integers(count[layouts])]
                 target=y[indices]
                 if arm=='rounded':target=target.round()
-                flips=torch.from_numpy(rng.random((2,96))<.5).cuda()
+                flips=torch.from_numpy(rng.random((2,len(indices)))<.5).cuda()
                 inputs,target=augment(x[indices],target,flips)
                 loss=nn.functional.smooth_l1_loss(model(inputs),target,beta=.5)
                 opt.zero_grad(set_to_none=True);loss.backward();opt.step()

@@ -15,7 +15,7 @@ from quantity_extension.render import run as extend_bank
 
 
 def collect(args):
-    root, cell, family = args
+    root, cell, family, first_stream = args
     dest = root / "qualified" / f"cell-{cell}"
     dest.mkdir(parents=True, exist_ok=True)
     cache = root / "cache" / f"cell-{cell}" / family
@@ -24,7 +24,7 @@ def collect(args):
     tried = []
     rejected = Counter()
     for stream in range(4):
-        base = (268 + 2 * stream + int(family == "dispersed")) * 1000000
+        base = (first_stream + 2 * stream + int(family == "dispersed")) * 1000000
         for shard, n in enumerate((11, 11, 10)):
             branch = root / "candidates" / str(base) / str(shard)
             raw = branch / "source" / family
@@ -59,12 +59,16 @@ def collect(args):
     )
 
 
-def run(root):
+def run(root, first_stream=268):
     with ProcessPoolExecutor(max_workers=8) as pool:
         list(
             pool.map(
                 collect,
-                [(root, c, f) for c in range(4) for f in ("dominant", "dispersed")],
+                [
+                    (root, c, f, first_stream)
+                    for c in range(4)
+                    for f in ("dominant", "dispersed")
+                ],
             )
         )
     for cell in range(4):
@@ -84,4 +88,5 @@ def run(root):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("root", type=Path)
+    p.add_argument("--first-stream", choices=(268, 322), default=268, type=int)
     run(**vars(p.parse_args()))

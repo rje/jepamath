@@ -16,6 +16,11 @@ from dense_motion.two_groups_score import tracks
 def candidates(frames,radius=12):
     p,v=tracks(frames);n=p.shape[1]
     pairs=[(a,b) for a,b in combinations(range(n),2) if np.linalg.norm(p[0,a]-p[0,b])<=radius]
+    return n,pairs,pair_features(p,v,pairs)
+
+
+def pair_features(p,v,pairs):
+    n=p.shape[1]
     features=[]
     for a,b in pairs:
         center=p[0,[a,b]].mean(0)
@@ -26,7 +31,7 @@ def candidates(frames,radius=12):
             z[:,k,:2]=(p[:,i]-center)/32
             z[:,k,2]=v[:,i]
         features.append(z)
-    return n,pairs,features
+    return features
 
 
 @torch.inference_mode()

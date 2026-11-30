@@ -16,12 +16,13 @@ PROFILES=((.28,.20),(.20,.15),(.36,.24))
 LONG,TRANS=np.meshgrid(np.linspace(-.625,.625,24),np.linspace(-.5,.5,16))
 
 
-def patches(points,pairs,image,empty):
+def patches(points,pairs,image,empty,backmap=None):
     source=np.concatenate((image,empty),axis=-1).astype(np.float32)
     out=[]
     for a,b in pairs:
         delta=points[b]-points[a]
         xy=(points[a]+points[b])/2+LONG[:,:,None]*delta+TRANS[:,:,None]*np.array([-delta[1],delta[0]])
+        if backmap is not None:xy=backmap(xy)
         # Stores image and empty reference losslessly to the nearest 8-bit value after interpolation.
         out.append(np.stack([map_coordinates(ch,xy.reshape(-1,2).T,order=1,mode='nearest').reshape(16,24)
                              for ch in source.transpose(2,0,1)]).round().astype(np.uint8))

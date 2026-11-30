@@ -13,11 +13,11 @@ from inventory_material.exact import render_stocks, scene
 from quantity_material.cues import describe
 
 
-def create(base, parts, original, empty, keep, rng):
+def create(base, parts, original, empty, keep, rng, *, initial_count=5):
     old = (abs(original.astype(np.int16) - empty).max(-1) > 10) & keep
     assert np.array_equal(render_stocks(base, 0.018, [parts])[0][0], original)
     cc, n = label(old, np.ones((3, 3)))
-    assert n == 5
+    assert n == initial_count
     old_counts = describe(old)
     inner = np.array(base.scene.box.inner_size) / 2
     xy = np.array([p for p, d in parts])
@@ -78,7 +78,7 @@ def create(base, parts, original, empty, keep, rng):
                     seg, k = label(mask, np.ones((3, 3)))
                     insert = mask & ~old
                     owners = np.unique(seg[insert])
-                    if k != 5 + arm or len(owners) != 1:
+                    if k != initial_count + arm or len(owners) != 1:
                         continue
                     prev = np.unique(cc[seg == owners[0]])
                     prev = prev[prev != 0]

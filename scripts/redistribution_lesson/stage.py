@@ -7,9 +7,13 @@ from inventory_static.model import read
 
 
 def stage(root, weights, lesson="redistribution_lesson"):
-    a = read(root / "fit/audit.json")
+    alignment = lesson == "origin_alignment"
+    a = read(root / "fit" / ("schedule-audit.json" if alignment else "audit.json"))
     assert a["cue_pass"] and a["layouts"] == 256 and a["min_core"] >= 8
-    assert a["stock_counts"] == {"2": 256, "3": 768, "4": 768, "5": 256}
+    stocks = {"2": 256, "3": 768, "4": 768, "5": 256}
+    assert a["stock_counts"] == {
+        n: k * (2 if alignment else 1) for n, k in stocks.items()
+    }
     out = root / "bundle"
     out.mkdir(exist_ok=True)
     lock = {}
@@ -44,7 +48,7 @@ if __name__ == "__main__":
         p.add_argument(k, type=Path)
     p.add_argument(
         "--lesson",
-        choices=("redistribution_lesson", "shared_origin"),
+        choices=("redistribution_lesson", "shared_origin", "origin_alignment"),
         default="redistribution_lesson",
     )
     stage(**vars(p.parse_args()))

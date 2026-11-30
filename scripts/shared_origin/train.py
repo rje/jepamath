@@ -14,23 +14,27 @@ from set_comparison.train import Comparator, objects, embed
 from shared_origin.audit import grouping
 
 
-def cache(data, rows, enc, det):
+def cache(data, rows, enc, det, *, ordered_origins=False):
     seq = []
     origins = []
     for n in rows:
         rng = np.random.default_rng([int(Path(n).stem), 239839])
         with np.load(data / n) as z:
-            f = z["frames"][rng.permutation(8)]
+            f = z["frames"]
+            if not ordered_origins:
+                f = f[rng.permutation(8)]
             g = grouping(f[:, 0])
-            assert sorted(np.bincount(g)) == [4, 4]
+            nstock = 16 if ordered_origins else 8
+            assert f.shape[:2] == (nstock, 3)
+            assert sorted(np.bincount(g)) == [4] * (nstock // 4)
             origins.append(g)
             seq.extend(objects(f[:, 1:].reshape(-1, 128, 128, 3), z, enc, det))
     cnt = torch.tensor([len(q) for q in seq], device=seq[0].device)
     x = pad_sequence(seq, batch_first=True)
     v = torch.arange(x.shape[1], device=x.device) < cnt[:, None]
     return (
-        x.reshape(-1, 8, 2, *x.shape[-2:]),
-        v.reshape(len(rows), 8, 2, v.shape[-1]),
+        x.reshape(len(rows), nstock, 2, *x.shape[-2:]),
+        v.reshape(len(rows), nstock, 2, v.shape[-1]),
         torch.as_tensor(np.array(origins), device=x.device),
     )
 
@@ -54,9 +58,24 @@ def fit_choices(h, x, v, origin):
     sim = em[:, :, 0] @ em[:, :, 1].transpose(1, 2)
     margin = sim.diagonal(dim1=1, dim2=2)[:, :, None] - sim
     within = origin[:, :, None] == origin[:, None, :]
-    diag = torch.eye(8, device=x.device, dtype=torch.bool)
+    diag = torch.eye(origin.size(1), device=x.device, dtype=torch.bool)
     scores = (margin > 0).float() + 0.5 * (margin == 0).float()
     return [float(scores[within & ~diag].mean()), float(scores[~within].mean())]
+
+
+def fit_head(seed, x, v, lays, stocks, compatible, offset, progress="origin_step"):
+    torch.manual_seed(218939 + seed)
+    h = Comparator("sum").to(x.device)
+    opt = torch.optim.AdamW(h.parameters(), lr=0.00005, weight_decay=0.01)
+    for step, (l, s, ok) in enumerate(zip(lays, stocks, compatible, strict=True), 1):
+        z = h(x[l[:, None], s], v[l[:, None], s])
+        value = loss(z, ok)
+        opt.zero_grad(set_to_none=True)
+        value.backward()
+        opt.step()
+        if step % 1000 == 0:
+            print(progress, offset + step, float(value.detach()), flush=True)
+    return h
 
 
 def run(data, out, device):
@@ -81,24 +100,15 @@ def run(data, out, device):
             ids=[Path(n).stem for n in rows],
         )
         for idx, arm in enumerate(("branch", "shared")):
-            torch.manual_seed(218939 + seed)
-            h = Comparator("sum").to(device)
-            opt = torch.optim.AdamW(h.parameters(), lr=0.00005, weight_decay=0.01)
-            for step, (l, s, ok) in enumerate(
-                zip(lays, stocks, compatible, strict=True), 1
-            ):
-                z = h(x[l[:, None], s], v[l[:, None], s])
-                value = loss(z, ok if idx else torch.zeros_like(ok))
-                opt.zero_grad(set_to_none=True)
-                value.backward()
-                opt.step()
-                if step % 1000 == 0:
-                    print(
-                        "origin_step",
-                        (seed * 2 + idx) * 10000 + step,
-                        float(value.detach()),
-                        flush=True,
-                    )
+            h = fit_head(
+                seed,
+                x,
+                v,
+                lays,
+                stocks,
+                compatible if idx else torch.zeros_like(compatible),
+                (seed * 2 + idx) * 10000,
+            )
             report[arm] = fit_choices(h, x, v, g)
             torch.save(h.state_dict(), out / f"plain{seed}-{arm}.pt")
         np.savez_compressed(out / f"fit-{seed}.npz", **report)

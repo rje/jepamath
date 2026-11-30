@@ -1,9 +1,11 @@
 """Pair exactly the same branch images with aligned or partly decoupled origin foils."""
 
 import argparse, json
+from collections import Counter
 from pathlib import Path
 import numpy as np
 from scipy.spatial.distance import cdist
+from scipy.ndimage import label
 from inventory_static.model import read
 from shared_origin.audit import grouping
 
@@ -45,10 +47,14 @@ def schedule(steps, seed, layouts):
 def audit(root):
     books = [read(f)["rows"] for f in sorted(root.glob("cell-*/manifest.json"))]
     rows = [r for book in books for r in book]
+    assert len(books) == 4 and len({len(book) for book in books}) == 1
+    counts = Counter()
     cores = []
     area_choices, center_choices = [], []
     for c, book in enumerate(books):
         for r in book:
+            n = np.array([s["count"] for s in r["stocks"]])
+            counts.update(n.tolist())
             with np.load(root / f"cell-{c}" / f"{r['seed']}.npz") as z:
                 groups = grouping(z["frames"][:, 0])
                 assert z["frames"].shape == (16, 3, 128, 128, 3)
@@ -70,6 +76,13 @@ def audit(root):
                     abs(z["frames"][:, 1:].astype(np.int16) - z["empty"]).max(-1) > 10
                 ) & keep
                 areas = masks.sum(axis=(-2, -1))
+                for pair, expected_count in zip(masks, n, strict=True):
+                    for plane in pair:
+                        cc, _ = label(plane, np.ones((3, 3)))
+                        assert (
+                            np.count_nonzero(np.bincount(cc.ravel())[1:] >= 3)
+                            == expected_count
+                        )
                 coords = np.indices(keep.shape)
                 centers = np.stack(
                     [(masks * axis).sum(axis=(-2, -1)) / areas for axis in coords], -1
@@ -81,7 +94,6 @@ def audit(root):
                     distance = cdist(values[:, 0], values[:, 1])
                     margin = distance - distance.diagonal()[:, None]
                     target.append((margin > 0) + 0.5 * (margin == 0))
-            n = np.array([s["count"] for s in r["stocks"]])
             assert (
                 len(np.unique(n[:8])) == len(np.unique(n[8:])) == 1 and n[8] == n[0] + 1
             )
@@ -110,6 +122,12 @@ def audit(root):
     )
     result = dict(
         layouts=len(rows),
+        stock_counts=dict(counts),
+        cue_pass=all(
+            0.45 <= v[k] <= 0.55
+            for v in results.values()
+            for k in ("area_branch_choice", "center_branch_choice")
+        ),
         min_core=min(cores),
         trials=lay.size * 2,
         identical_image_multisets=True,

@@ -51,7 +51,7 @@ def histories():
     return data
 
 
-def build(sid, c, rank, places=3, bare_views=False):
+def build(sid, c, rank, places=3, bare_views=False, shutters=False):
     rng = np.random.default_rng(sid)
     b = scene(sid, c)
     tr = b.scene.box
@@ -86,7 +86,7 @@ def build(sid, c, rank, places=3, bare_views=False):
 
     max_cull_diff = 0
 
-    def raster(settings, cull):
+    def raster(settings, cull, fraction):
         eng = []
         hidden_ids = []
         for counts, opened, omit in settings:
@@ -106,13 +106,22 @@ def build(sid, c, rank, places=3, bare_views=False):
                 for j, xy in enumerate(coords)
                 if j not in opened
             )
+            if fraction < 1:
+                for j in opened:
+                    axis = (rank + j + c) % 2
+                    sign = 1 if (rank + j) % 3 else -1
+                    radii = np.array([0.053, 0.041])
+                    pos = coords[j].copy()
+                    pos[axis] += sign * fraction * radii[axis]
+                    radii[axis] *= (1 - fraction)
+                    objects.append((pos, tuple(radii), "lid", plate))
             specs = [(np.array(tr.center) + xy, 0.02, "box") for xy, *_ in objects]
             ep = episode(b, "covered stocks", specs)
             parts = []
             for o, (xy, r, kind, color) in zip(ep.objects, objects, strict=True):
                 lid = kind == "lid"
                 size = (
-                    (0.053, 0.041, 0.003)
+                    (*(r if r is not None else (0.053, 0.041)), 0.003)
                     if lid
                     else ((r, r, 0.009) if kind == "box" else (r, 0.009))
                 )
@@ -137,12 +146,12 @@ def build(sid, c, rank, places=3, bare_views=False):
             raise Reject("covered object visible in depth pass")
         return downsample(rgb, 128)
 
-    def render(settings):
+    def render(settings, fraction=1.):
         nonlocal max_cull_diff
-        native = raster(settings, False)
+        native = raster(settings, False, fraction)
         if all(len(opened) == places for _, opened, _ in settings):
             return native
-        observed = raster(settings, True)
+        observed = raster(settings, True, fraction)
         delta = int(abs(native.astype(np.int16) - observed).max())
         if delta > 8:
             raise Reject("large hidden-mesh RGB difference")
@@ -189,6 +198,18 @@ def build(sid, c, rank, places=3, bare_views=False):
                 raise Reject("invisible lifting")
             centers.append(np.mean(np.argwhere(changed), axis=0))
     extra = {}
+    if shutters:
+        stages = np.empty((2 * places, 4, 128, 128, 3), dtype=np.uint8)
+        stages[:, 3] = np.stack(seen)
+        for j in range(places):
+            for i, fraction in enumerate((0.25, 0.50, 0.75)):
+                views = render([(v, (j,), None) for v in assignments], fraction)
+                for n in (1, 2):
+                    same = views[np.array([v[j] == n for v in assignments])]
+                    if not np.all(same == same[0]):
+                        raise Reject("unobserved stock leaks during opening")
+                    stages[2*j+n-1,i] = same[0]
+        extra["stages"] = stages
     if bare_views:
         settings = []
         for site in range(places):

@@ -10,16 +10,16 @@ from dense_motion.close_pair_paint_fit import ARMS,DenseMotion
 
 
 @torch.inference_mode()
-def score(root,finished):
+def score(root,finished,interim=False):
     panels=[np.load(root/'held'/f'{c}.npz') for c in range(4)]
     ids=np.concatenate([b['ids'] for b in panels]);assert len(set(ids))==64 and (ids//1000000==450).all()
     paints=list(panels[0]['paints']);rd=draws(4,16,450883);stats={};effects={};gates={};archive={'ids':ids}
-    for s in (0,1):
+    for s in ((0,) if interim else (0,1)):
         nets={'current':load(root.parent/'near-pair-fit',s,'near'),'prior_paint':load(root.parent/'paint-diversity',s,'paint')}
         if finished:
             for arm in ARMS:
                 for step in (1500,6000):
-                    net=DenseMotion().eval();net.load_state_dict(torch.load(root/'results'/f'{s}-{arm}-{step}.pt',weights_only=True,map_location='cpu'))
+                    net=DenseMotion().eval();net.load_state_dict(torch.load(root/('interim' if interim else 'results')/f'{s}-{arm}-{step}.pt',weights_only=True,map_location='cpu'))
                     nets[f'{arm}-{step}']=net
         for c,b in enumerate(panels):
             frames,truth,empty,keep=[b[k] for k in ('frames','truth','empty','keep')];np.testing.assert_array_equal(b['paints'],paints)
@@ -47,9 +47,9 @@ def score(root,finished):
                 k=f'{s}_{arm}';g=effects[k+'_gain']=describe(gains,rd)
                 gates[k+'_gain']=bool(g[0]>=.10 and g[1]>0)
                 gates[k+'_useful']=bool(all(hit(tag,method).mean()>=.75 for tag in paints if tag!='gray') and effects[f'{s}_familiar_{method}_vs_current'][0]>=-.05)
-    tag='final' if finished else 'baseline'
+    tag='interim' if interim else ('final' if finished else 'baseline')
     np.savez_compressed(root/f'{tag}-layouts.npz',**archive);(root/f'{tag}.json').write_text(json.dumps(dict(systems=stats,effects=effects,gates=gates),indent=2)+'\n')
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--finished',action='store_true');a=p.parse_args();score(a.root,a.finished)
+    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--finished',action='store_true');p.add_argument('--interim',action='store_true');a=p.parse_args();score(a.root,a.finished or a.interim,a.interim)

@@ -11,7 +11,7 @@ from dense_motion.covered_assemblies import model,BindingModel,patches,patch_sco
 ARMS=('start','reference','mixed')
 
 
-def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.):
+def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False):
     if nudge is None:nudge=touching
     rng=np.random.default_rng(ident);b=scene(ident,c);tray=b.scene.box
     meta={'box':box_tokens(b),'hopper':hopper_px(b,128,8)[0]};keep=window(meta)
@@ -36,7 +36,7 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
             directions[2]=[0.,(-1.)**rank]
             if graph=='branch':parents[2]=1
     limits=np.asarray(tray.inner_size)/2-.004;height=.009*scale;empty=render_rows(b,[[]],height)[0]
-    movies=[];departures=[];material=[]
+    movies=[];departures=[];material=[];cap_masks=[]
     for bits in product((0,1),repeat=n-1):
         owner=[0];groups=1
         for parent,separate in zip(parents,bits,strict=True):
@@ -79,6 +79,7 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
             edge_paths.append(endpoints);edge_masks.append(visible[:,[0,-1]])
         if (visible.sum((-1,-2))<12).any() or (visible.sum(1)>1).any():raise Reject('cap visibility')
         if ((abs(frames.astype(np.int16)-empty).max(-1)>10)&~keep).any():raise Reject('outside observed tray')
+        if cap_evidence:cap_masks.append(visible[0])
         removed=raw[5+5*n:]
         if len(removed)==1:np.testing.assert_array_equal(removed[0],empty)
         departures.append(removed);movies.append(frames)
@@ -87,11 +88,12 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
     if expansion=='matched':
         if np.max(abs(np.asarray(edge_paths)[1:]-edge_paths[1]))>1e-12:raise AssertionError('physical endpoints differ')
         if np.any(np.asarray(edge_masks)[1:]!=edge_masks[1]):raise Reject('endpoint masks differ')
+    if cap_evidence:meta['cap_masks']=np.stack(cap_masks)
     return dict(**meta,empty=empty,movies=np.stack(movies),departures=departures,area=material[0])
 
 
 @torch.inference_mode()
-def observed_pairs(z,det):
+def observed_pairs(z,det,*,return_masks=False):
     frames=z['movies'].reshape(-1,128,128,3);ch=abs(frames.astype(np.int16)-z['empty']).max(-1)>10
     masks=[]
     for logits,delta in zip(det(torch.from_numpy(frames)).numpy(),ch,strict=True):
@@ -106,7 +108,8 @@ def observed_pairs(z,det):
         ok=flags.sum(1)==1
         labels=np.array([float(flags[a].argmax()!=flags[b].argmax()) if ok[a] and ok[b] else np.nan for a,b in pairs])
         rgb=np.array(patches(loc[0],pairs,z['movies'][w,0],z['empty']))
-        yield n,pairs,x,rgb,labels,int(ok.sum())
+        row=(n,pairs,x,rgb,labels,int(ok.sum()))
+        yield (*row,m) if return_masks else row
 
 
 @torch.inference_mode()

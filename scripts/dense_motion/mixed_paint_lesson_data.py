@@ -70,13 +70,13 @@ def train_data(root,c):
     (dest/f'audit-{c}.json').write_text(json.dumps(dict(ids=ids,counts=audit,pigments=np.array(pigments).tolist(),rejects=bad))+'\n')
 
 
-def held_memory(root,c):
+def held_memory(root,c,panel=462):
     dest=root/'memory'/f'cell-{c}';dest.mkdir(parents=True,exist_ok=True)
     ids=[];bad=Counter();palette=np.c_[HELD[[0,2]],np.ones(2)]
     for rank in range(16):
         ix=np.zeros(3,int);ix[(rank+c)%3]=1
         for at in range(1800):
-            ident=462000000+c*200000+rank*1000+(at//1000)*65000+at%1000
+            ident=panel*1000000+c*200000+rank*1000+(at//1000)*65000+at%1000
             try:
                 films=[stock(ident,c,rank,paint_override=p) for p in (None,BLUE,palette[ix],palette[1-ix])]
                 break

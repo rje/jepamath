@@ -48,18 +48,20 @@ def coatings(ident,c,rank,held):
     return None,other
 
 
-def collect(root,c,held):
+def collect(root,c,held,panel=None):
     dest=root/('held' if held else 'train');dest.mkdir(parents=True,exist_ok=True)
     records={k:[] for k in ('ids','rgb','points','actual','keep','empty','count')}
-    audit=[];bad=Counter();panel=477 if held else 476
-    for rank in range(16 if held else 24):
-        sizes=(3,4,5) if held else (3+(rank//4+c)%2,)
+    audit=[];bad=Counter()
+    panel=(477 if held else 476) if panel is None else panel
+    if panel not in ((477,481,482) if held else (476,)):raise ValueError(panel)
+    for rank in range(8 if panel==481 else (16 if held else 24)):
+        sizes=((3,4) if panel==481 else (3,4,5)) if held else (3+(rank//4+c)%2,)
         for at in range(1000):
             ident=panel*1000000+c*200000+rank*1000+at
-            coats=coatings(ident,c,rank,held);films={}
+            coats=coatings(ident,c,rank,held and panel!=481);films={}
             try:
                 for n in sizes:
-                    color=settings(c,rank,n,held)
+                    color=settings(c,rank,n,held and panel!=481)
                     for q,coat in enumerate(coats):films[n,q]=physical(ident,c,rank,n,color,coat)
                 break
             except Reject as exc:bad[str(exc)]+=1
@@ -103,4 +105,4 @@ def collect(root,c,held):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('cell',type=int);p.add_argument('--held',action='store_true')
-    a=p.parse_args();collect(a.root,a.cell,a.held)
+    p.add_argument('--panel',type=int);a=p.parse_args();collect(a.root,a.cell,a.held,a.panel)

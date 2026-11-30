@@ -8,7 +8,7 @@ import numpy as np
 import torch
 from dense_motion.mixed_paint_lesson_data import paints
 from dense_motion.mixed_paint_lesson_score import networks
-from dense_motion.four_cap_transfer import build_chain,observed_pairs,patches,batch_scores,Reject
+from dense_motion.four_cap_transfer import build_chain,observed_pairs,patches,batch_scores,Reject,pairs_from_masks
 from dense_motion.appearance_lesson_fit import inputs
 from dense_motion.single_cue_data import REGIMES
 
@@ -22,10 +22,11 @@ def encode(app,raw):
     return torch.cat((logits,torch.stack(views).mean(0).asinh()),1).numpy()
 
 
-def freeze_scene(z,det,mot,app,appearance=None,*,include_trajectory=False):
+def freeze_scene(z,det,mot,app,appearance=None,*,include_trajectory=False,proposal_masks=None):
     image=z if appearance is None else appearance
     records=[];raw=[];offset=0;trajectories=[]
-    for w,(n,pairs,x,initial,y,known,masks) in enumerate(observed_pairs(z,det,return_masks=True)):
+    source=(observed_pairs(z,det,return_masks=True) if proposal_masks is None else pairs_from_masks(z,proposal_masks,return_masks=True))
+    for w,(n,pairs,x,initial,y,known,masks) in enumerate(source):
         if include_trajectory:
             coords=np.asarray(x,dtype=np.float32).reshape(-1,9,4,3)[:,:5,:2,:2].copy()
             trajectories.append(coords)

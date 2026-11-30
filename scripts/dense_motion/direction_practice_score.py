@@ -83,8 +83,8 @@ def legacy(root, baseline, tag):
     np.savez_compressed(root/f'legacy-{tag}-layouts.npz',**archive)
 
 
-def stock_test(root, baseline, tag, panel, direction):
-    folder = root.parent/('temporal-connection' if panel == 465 else 'direction-balanced-stocks')
+def stock_test(root, baseline, tag, panel, direction, *, source=None, reader_fn=predictions):
+    folder = source if source is not None else root.parent/('temporal-connection' if panel == 465 else 'direction-balanced-stocks')
     cases, stats = {}, {}
     for s in (0,1):
         b = read(folder/('stock-features' if direction == 'forward' else 'reverse-stock-features'),s)
@@ -94,7 +94,7 @@ def stock_test(root, baseline, tag, panel, direction):
             np.testing.assert_array_equal(ids, first_ids)
         first_ids = ids
         indices = {v:i for i,v in enumerate(ids)}
-        for arm,v in predictions(root,b,s,baseline):
+        for arm,v in reader_fn(root,b,s,baseline):
             counts = np.full((64,4,8),-1)
             xy = np.zeros((*counts.shape,2))
             native = np.full_like(counts,-1)

@@ -14,9 +14,9 @@ OBJECTS = ((0.70, 0.65, 0.98, 1.0), (0.98, 0.62, 0.75, 1.0))
 TRAYS = ((0.52, 0.17, 0.12, 1.0), (0.10, 0.39, 0.42, 1.0))
 
 
-def settings(base, seed):
-    obj = OBJECTS[seed % 2]
-    tray = TRAYS[(seed // 2) % 2]
+def settings(base, seed, object_palette=OBJECTS, tray_palette=TRAYS):
+    obj = object_palette[seed % 2]
+    tray = tray_palette[(seed // 2) % 2]
     new_scene = base.scene.model_copy(
         update=dict(box=base.scene.box.model_copy(update=dict(color=tray)))
     )
@@ -68,9 +68,9 @@ def capture(bases, shape, parts, empties, keep):
     return np.stack(images), np.stack(truth), min(cores), min(gray)
 
 
-def layout(seed, cell, shape):
+def layout(seed, cell, shape, object_palette=OBJECTS, tray_palette=TRAYS):
     base = scene(seed, cell)
-    bases = settings(base, seed)
+    bases = settings(base, seed, object_palette, tray_palette)
     inner = np.asarray(base.scene.box.inner_size) / 2
     box = box_tokens(base)
     hopper, ring = hopper_px(base, 128, 8)
@@ -127,14 +127,16 @@ def layout(seed, cell, shape):
     )
 
 
-def run(root, base, cell, total, shape):
+def run(root, base, cell, total, shape, object_palette=OBJECTS, tray_palette=TRAYS):
     folder = root / shape / f"cell-{cell}"
     folder.mkdir(parents=True, exist_ok=True)
     rows = []
     rejects = Counter()
     for j in range(total * 6):
         try:
-            d, r = layout(base + cell * 10000 + j, cell, shape)
+            d, r = layout(
+                base + cell * 10000 + j, cell, shape, object_palette, tray_palette
+            )
         except Reject as e:
             rejects[str(e)] += 1
             continue

@@ -15,7 +15,7 @@ from motion_grouping.analyze import describe
 ARMS=('plain','stripe','loose')
 
 
-def build(sid,c,rank,intervention=False,removal=False,challenge=None):
+def build(sid,c,rank,intervention=False,removal=False,challenge=None,residents=0):
     rng=np.random.default_rng(sid)
     b=scene(sid,c);tray=b.scene.box
     color=((.95,.54,.12,1.),(.26,.90,.55,1.))[rank%2]
@@ -38,9 +38,24 @@ def build(sid,c,rank,intervention=False,removal=False,challenge=None):
         delta=axis*(radius+band)+(t*drift if kind=='loose' else 0.)
         caps=[spec(origin+sg*delta,part,color) for sg in (-1,1)]
         return caps+([spec(origin,middle,band_color if kind=='stripe' else color)] if kind!='loose' else [])
-    def render(settings):
+    fixed=[]
+    if residents:
+        bounds=np.asarray(tray.inner_size)/2
+        sweep=(np.minimum(ctr,ctr+2*shift)-full-abs(drift)-.007,
+               np.maximum(ctr,ctr+2*shift)+full+abs(drift)+.007)
+        for j in range(residents):
+            dim=rng.uniform(.011,.017,2)
+            for _ in range(250):
+                xy=rng.uniform(-bounds+dim+.012,bounds-dim-.012)
+                if np.all(xy+dim>sweep[0]) and np.all(xy-dim<sweep[1]):continue
+                if any(np.all(abs(xy-f[0])<dim+f[1]+.01) for f in fixed):continue
+                break
+            else:raise Reject('resident packing')
+            fixed.append(spec(xy,dim,color))
+    def render(settings, include_fixed=True):
         engines=[]
-        for item in settings:
+        for row in settings:
+            item=(fixed+row) if include_fixed else row
             ep=episode(b,'striped body',[(np.asarray(tray.center)+p,.02,'box') for p,*_ in item])
             objs=[]
             for o,(_,sz,paint,z,h,angle) in zip(ep.objects,item,strict=True):
@@ -63,7 +78,10 @@ def build(sid,c,rank,intervention=False,removal=False,challenge=None):
     caps=np.max(abs(imgs[2,0].astype(np.int16)-aux[-2:]),axis=-1)>10
     if (caps.sum((1,2))<12).any() or (caps.sum(0)>1).any():raise Reject('loose cap visibility')
     if intervention:
-        rotation=rng.choice([-1,1])*np.deg2rad(rng.uniform(25.,40.)) if challenge=='rotation' else 0.
+        rotation=0.
+        if challenge in ('rotation','large_rotation'):
+            angles=(25.,40.) if challenge=='rotation' else (55.,75.)
+            rotation=rng.choice([-1,1])*np.deg2rad(rng.uniform(*angles))
         settings=[]
         for kind in ('stripe','loose'):
             for t in stages:
@@ -90,6 +108,16 @@ def build(sid,c,rank,intervention=False,removal=False,challenge=None):
         if ((abs(sequences.astype(np.int16)-aux[0]).max(-1)>10) & ~keep).any():
             raise Reject('intervention outside visible tray')
         data['intervention']=sequences
+    if residents:
+        removed=render([fixed[:j]+fixed[j+1:] for j in range(residents)]+[[]],include_fixed=False)
+        masks=abs(aux[0].astype(np.int16)-removed[:-1]).max(-1)>10
+        union=abs(aux[0].astype(np.int16)-removed[-1]).max(-1)>10
+        if (masks.sum((1,2))<12).any() or (masks.sum(0)>1).any() or (masks & ~keep).any() or not np.array_equal(masks.any(0),union):
+            raise Reject('resident removal evidence')
+        change=(abs(imgs.astype(np.int16)-aux[0]).max(-1)>10).any((0,1))
+        closed=abs(aux[1].astype(np.int16)-aux[0]).max(-1)>10
+        if (masks & (change|closed)).any():raise Reject('resident exposed throughout')
+        data['resident_masks']=masks
     if removal:
         data['future_after_one']=np.stack([aux[0],aux[-2+rank%2]])
     return dict(**data,images=imgs,closed=aux[1],empty=aux[0],loose_masks=caps)

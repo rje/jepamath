@@ -8,7 +8,7 @@ import torch
 from dense_motion.third_group_data import scene,box_tokens,hopper_px,rotation,window,render_rows,load,partition,Reject
 
 
-def build(ident,c,rank):
+def build(ident,c,rank,scale=1.,matched=False):
     rng=np.random.default_rng(ident);b=scene(ident,c)
     meta=dict(box=box_tokens(b));meta['hopper'],_=hopper_px(b,128,8)
     keep=window(meta);tray=b.scene.box;limits=np.asarray(tray.inner_size)/2
@@ -20,7 +20,11 @@ def build(ident,c,rank):
     signs=np.array([(-1)**rank,(-1)**(rank//2)])
     step=signs*rng.uniform(.012,.017,2)
     paint=((.95,.54,.12,1.),(.26,.90,.55,1.))[(rank+c)%2]
-    empty=render_rows(b,[[]])[0];movies=[];physical=[];departs=[];allmasks=[]
+    radius*=scale;thick*=scale;gap*=scale;step*=scale
+    if matched:step=np.sign(step)*np.minimum(abs(step),.45*gap)
+    height=.009*scale
+    empty=render_rows(b,[[]],height)[0];movies=[];physical=[];departs=[];allmasks=[]
+    material=[];statistics=[]
     for loose in product((0,1),repeat=2):
         stages=[];removals=[]
         for t in range(5):
@@ -31,22 +35,54 @@ def build(ident,c,rank):
             owned=[0,loose[0],sum(loose)]
             for j,open_gap in enumerate(loose):
                 if not open_gap:
-                    bridge=((positions[j]+positions[j+1])/2,np.array([gap[j]/2,thick]),tray.color,ang)
+                    width=thick*(.28 if matched else 1.)
+                    bridge=((positions[j]+positions[j+1])/2,np.array([gap[j]/2,width]),tray.color,ang)
                     pieces.append(bridge);owned.append(owned[j])
+                elif matched:
+                    # The two tabs together span 40% of the original gap. Their larger
+                    # width preserves the bridge's material. Each moves with one cap.
+                    length=.20*gap[j]
+                    clearance=lengths[j]-2*radius-2*length
+                    if clearance<=.001:raise Reject('loose tabs touch')
+                    for end,sg in ((j,1),(j+1,-1)):
+                        tab=(positions[end]+sg*(radius+length/2)*axis,np.array([length/2,.70*thick]),tray.color,ang)
+                        pieces.append(tab);owned.append(owned[end])
+            areas=4*np.prod(np.stack([q[1] for q in pieces]),axis=1)
+            material.append([areas.sum(),areas.sum()*2*height,areas[:3].sum(),areas[:3].sum()*2*height])
             if any(np.any(abs(p)+abs(rotation(a))@e>limits-.004) for p,e,_,a in pieces):raise Reject('outside tray geometry')
             stages.append(pieces);removals.extend([pieces[:j]+pieces[j+1:] for j in range(3)])
             if t==0:
                 futures=[[v for j,v in zip(owned,pieces,strict=True) if j!=index] for index in range(sum(loose)+1)]
                 futures.extend([pieces]*(3-len(futures)))
-        raw=render_rows(b,stages+removals+futures)
+        raw=render_rows(b,stages+removals+futures,height)
         ims=raw[:5];delta=abs(ims.astype(np.int16)-empty).max(-1)>10
         if (delta&~keep).any():raise Reject('outside tray mask')
         masks=abs(ims[:,None].astype(np.int16)-raw[5:20].reshape(5,3,128,128,3)).max(-1)>10
         if (masks.sum((-1,-2))<12).any() or (masks.sum(1)>1).any():raise Reject('cap visibility')
         if sum(loose)==0 and not np.array_equal(raw[-3],empty):raise Reject('whole assembly removal')
+        yy,xx=np.where(delta[0])
+        statistics.append([masks[0].sum(),delta[0].sum(),(np.ptp(yy)+1)*(np.ptp(xx)+1)])
         movies.append(ims);allmasks.append(masks[0]);departs.append(raw[-3:])
         physical.append(np.stack([np.argwhere(m).mean(0) for m in masks[0]]))
-    return dict(**meta,empty=empty,movies=np.stack(movies),physical=np.stack(physical),departures=np.stack(departs),start_masks=np.stack(allmasks))
+    if matched:
+        np.testing.assert_allclose(np.asarray(material),np.broadcast_to(material[0],(20,4)),rtol=1e-12,atol=0)
+    return dict(**meta,material=np.array(material).reshape(4,5,4),image_area=np.array(statistics),empty=empty,movies=np.stack(movies),physical=np.stack(physical),departures=np.stack(departs),start_masks=np.stack(allmasks))
+
+
+def record(out,z,rank,nets):
+    ims=z['movies'].reshape(-1,128,128,3);delta=abs(ims.astype(np.int16)-z['empty']).max(-1)>10
+    for s,net in enumerate(nets):
+        pts=[];events=[]
+        for i,(pred,ch) in enumerate(zip(net(torch.from_numpy(ims)).numpy(),delta,strict=True)):
+            m=partition(pred,window(z))[0];m=m[(m&ch).sum((1,2))>=.5*m.sum((1,2))]
+            pts.append(np.array([np.argwhere(r).mean(0) for r in m]).reshape(-1,2))
+            if i%5==0:
+                dep=abs(ims[i].astype(np.int16)-z['departures'][i//5]).max(-1)>10
+                events.append((m[:,None]&dep).sum((-1,-2))>=.5*m.sum((-1,-2))[:,None])
+        loc=np.full((len(pts),max(map(len,pts)),2),np.nan);ev=np.zeros((4,loc.shape[1],3),bool)
+        for i,p in enumerate(pts):loc[i,:len(p)]=p
+        for i,e in enumerate(events):ev[i,:len(e)]=e
+        out[f'{s}_{rank}']=loc.reshape(4,5,-1,2);out[f'gone_{s}_{rank}']=ev
 
 
 @torch.inference_mode()
@@ -61,19 +97,7 @@ def run(root,c):
         else:raise RuntimeError((c,rank,bad))
         out['ids'].append(ident);out['physical'].append(z['physical'])
         if rank==0:np.savez_compressed(root/f'example-{c}.npz',**z)
-        ims=z['movies'].reshape(-1,128,128,3);delta=abs(ims.astype(np.int16)-z['empty']).max(-1)>10
-        for s,net in enumerate(nets):
-            pts=[];events=[]
-            for i,(pred,ch) in enumerate(zip(net(torch.from_numpy(ims)).numpy(),delta,strict=True)):
-                m=partition(pred,window(z))[0];m=m[(m&ch).sum((1,2))>=.5*m.sum((1,2))]
-                pts.append(np.array([np.argwhere(r).mean(0) for r in m]).reshape(-1,2))
-                if i%5==0:
-                    dep=abs(ims[i].astype(np.int16)-z['departures'][i//5]).max(-1)>10
-                    events.append((m[:,None]&dep).sum((-1,-2))>=.5*m.sum((-1,-2))[:,None])
-            loc=np.full((len(pts),max(map(len,pts)),2),np.nan);ev=np.zeros((4,loc.shape[1],3),bool)
-            for i,p in enumerate(pts):loc[i,:len(p)]=p
-            for i,e in enumerate(events):ev[i,:len(e)]=e
-            out[f'{s}_{rank}']=loc.reshape(4,5,-1,2);out[f'gone_{s}_{rank}']=ev
+        record(out,z,rank,nets)
     np.savez_compressed(root/f'cell-{c}.npz',**out)
     (root/f'render-{c}.json').write_text(json.dumps(dict(rejected=bad))+'\n')
 

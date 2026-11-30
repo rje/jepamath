@@ -13,9 +13,9 @@ from dense_motion.two_groups import build, WORLDS, Reject,load,partition,window
 from dense_motion.two_groups_score import tracks
 
 
-def candidates(frames):
+def candidates(frames,radius=12):
     p,v=tracks(frames);n=p.shape[1]
-    pairs=[(a,b) for a,b in combinations(range(n),2) if np.linalg.norm(p[0,a]-p[0,b])<=12]
+    pairs=[(a,b) for a,b in combinations(range(n),2) if np.linalg.norm(p[0,a]-p[0,b])<=radius]
     features=[]
     for a,b in pairs:
         center=p[0,[a,b]].mean(0)

@@ -18,26 +18,29 @@ def components(n,edges):
     return len(set(owner)),np.array(owner)
 
 
-def models(home,s,long):
+def models(home,s,long,partial=None):
     result={}
     for a,path in [('combined',home/'direction-curriculum/results'/f'{s}-both_mixed.pt'),
                    ('earlier',home/'crowded-binding/results'/f'{s}-context_future.pt')]:
         net=model().eval();net.load_state_dict(torch.load(path,map_location='cpu',weights_only=True));result[a]=net
     if long:
         for a in ARMS:
+            path=(partial or home/'binding-curves/results')/f'{s}-{a}-100000.pt'
+            if partial is not None and not path.exists():continue
             net=BindingModel(a).eval()
-            net.load_state_dict(torch.load(home/'binding-curves/results'/f'{s}-{a}-100000.pt',map_location='cpu',weights_only=True))
+            net.load_state_dict(torch.load(path,map_location='cpu',weights_only=True))
             result[a+'_long']=net
     return result
 
 
-def test(root,long):
-    home=root.parent;locked=json.loads((home/'approaching-caps/distance-lock.json').read_text())
+def test(root,long,partial=None,material=False,radius=12,retention=False):
+    home=next(d for d in root.resolve().parents if (d/'crowded-binding').is_dir())
+    locked=json.loads((home/'approaching-caps/distance-lock.json').read_text())
     systems={};diagnostics={};archives={};gates={}
-    for panel in ('assembly','crowded_close','crowded_distant'):
+    for panel in (('assembly',) if material and not retention else ('assembly','crowded_close','crowded_distant')):
         rd=draws(4,16,418883 if panel=='assembly' else 410883)
         for s in (0,1):
-            blocks=[];X=[];ids=[];teacher=[0,0,0]
+            blocks=[];X=[];ids=[];teacher=[0,0,0];adjacent_coverage=[]
             for c in range(4):
                 folder=root if panel=='assembly' else home/'crowded-binding/replay'
                 z=np.load(folder/f'cell-{c}.npz')
@@ -52,11 +55,14 @@ def test(root,long):
                             d=int(panel=='crowded_close')
                             p=z[f'{s}_{rank}'][0,d,w];truth=z['physical'][rank,d,w]
                             labels=[0,loose[0],2,2+loose[1]]
-                        n,pairs,x=candidates(p)
+                        n,pairs,x=candidates(p,radius)
                         dist=cdist(p[0,:n],truth)
                         ai,bi=linear_sum_assignment(dist)
                         mapping={int(a):int(b) for a,b in zip(ai,bi,strict=True) if dist[a,b]<=4}
                         complete=n==len(mapping)==len(truth);oracle=[];depart=[]
+                        if material and panel=='assembly':
+                            observed={tuple(sorted((mapping[a],mapping[b]))) for a,b in pairs if a in mapping and b in mapping}
+                            adjacent_coverage.append([int((j,j+1) in observed) for j in (0,1)])
                         for a,b in pairs:
                             known=a in mapping and b in mapping
                             same=bool(known and labels[mapping[a]]==labels[mapping[b]])
@@ -69,13 +75,19 @@ def test(root,long):
                         blocks.append((n,pairs,len(X),mapping,labels,complete,oracle,depart))
                         X.extend(x)
             assert len(set(ids))==64
-            nets=models(home,s,long);X=np.array(X)
+            nets=models(home,s,long,partial);X=np.array(X)
             scores={a:batch_scores(net,X) for a,net in nets.items()}
+            if material:scores.update({a+'_static':batch_scores(net,X,still=True) for a,net in nets.items()})
             scores['distance']=variation(X)
             scores['physical']=np.concatenate([b[-2] for b in blocks])
             if panel=='assembly':scores['departures']=np.concatenate([b[-1] for b in blocks])
             diagnostics[f'{panel}_{s}_input']=dict(all_starts=describe(np.array([b[5] for b in blocks]).reshape(64,4).mean(1),rd),
                                                     candidate_labels=teacher)
+            if material and panel=='assembly':
+                adj=np.array(adjacent_coverage).reshape(64,4,2)
+                diagnostics[f'{panel}_{s}_input']['adjacent_pairs_available']=describe(adj.mean((1,2)),rd)
+                rigid=np.array([[1,1],[1,0],[0,1],[0,0]],bool)
+                diagnostics[f'{panel}_{s}_input']['rigid_adjacencies_missing']=int((~adj.astype(bool)&rigid).sum())
             for name,values in scores.items():
                 cut=locked[str(s)]['threshold'] if name=='distance' else .5
                 records={key:[] for key in ('greedy','graph')};trace={key:[] for key in records}
@@ -101,10 +113,13 @@ def test(root,long):
                     if panel=='assembly' and policy=='graph':
                         gates[key]=bool(v['all_worlds'][0]>=.75 and v['direct'][0]>=.85 and min(v[k][0] for k in v if k.startswith('unit_'))>=.75)
             archives[panel+'_ids']=ids
-    tag='long' if long else 'initial'
+    tag='interim' if partial is not None else ('long' if long else 'initial')
+    if retention:tag+=f'-radius-{radius:g}'
     np.savez_compressed(root/(tag+'-layouts.npz'),**archives)
     (root/(tag+'-results.json')).write_text(json.dumps(dict(systems=systems,diagnostics=diagnostics,gates=gates),indent=2)+'\n')
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--long',action='store_true')
-    a=p.parse_args();test(a.root,a.long)
+    p.add_argument('--partial',type=Path);p.add_argument('--material',action='store_true')
+    p.add_argument('--radius',type=float,default=12);p.add_argument('--retention',action='store_true')
+    a=p.parse_args();test(a.root,a.long or a.partial is not None,a.partial,a.material,a.radius,a.retention)

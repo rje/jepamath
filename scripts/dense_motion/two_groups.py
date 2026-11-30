@@ -29,14 +29,14 @@ def overlap(a,b):
     return np.all(abs((p-q)@axes) <= ext@abs(A.T@axes)+dim@abs(B.T@axes)+.0005)
 
 
-def render_rows(b, rows):
+def render_rows(b, rows,half_height=.009):
     tray=b.scene.box
     engines=[]
     for row in rows:
         specs=[(np.array(tray.center)+p,.02,'box') for p,*_ in row]
         ep=episode(b,'two moving groups',specs)
-        objs=[o.model_copy(update=dict(shape='box',size=(*ext,.009),color=col,
-              start_quat=(np.cos(a/2),0.,0.,np.sin(a/2)),start_pos=(*o.start_pos[:2],tray.wall_thickness+.009)))
+        objs=[o.model_copy(update=dict(shape='box',size=(*ext,half_height),color=col,
+              start_quat=(np.cos(a/2),0.,0.,np.sin(a/2)),start_pos=(*o.start_pos[:2],tray.wall_thickness+half_height)))
               for o,(_,ext,col,a) in zip(ep.objects,row,strict=True)]
         engines.append(RustBackend(ep.model_copy(update={'objects':objs}),None).eng)
     return np.concatenate([downsample(jepamath_engine.render_batch(engines[i:i+40])[0],128)

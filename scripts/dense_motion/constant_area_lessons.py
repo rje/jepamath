@@ -84,6 +84,6 @@ def prepare(root):
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--panel',type=int,choices=(509,511,534));p.add_argument('--cell',type=int);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--panel',type=int,choices=(509,511,534,536));p.add_argument('--cell',type=int);a=p.parse_args()
     if a.panel is None:prepare(a.root)
     else:collect(a.root,a.panel,a.cell)

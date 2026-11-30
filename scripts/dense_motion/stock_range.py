@@ -23,7 +23,7 @@ from motion_grouping.analyze import describe
 from set_comparison.train import region_features
 
 
-def layout(sid, c, shape, *, green=False):
+def physical_parts(sid, c, shape, *, green=False):
     rng = np.random.default_rng(sid)
     base = scene(sid, c)
     if green:
@@ -44,7 +44,11 @@ def layout(sid, c, shape, *, green=False):
         0.105,
         np.asarray(base.scene.box.inner_size) / 2,
     )
-    parts = list(zip(xy, dims, strict=True))
+    return base, list(zip(xy, dims, strict=True))
+
+
+def layout(sid, c, shape, *, green=False):
+    base, parts = physical_parts(sid, c, shape, green=green)
     ims = render_stocks(base, 0.018, [parts[:i] for i in range(10)], shape)[0]
     removed = render_stocks(
         base, 0.018, [parts[:i] + parts[i + 1 :] for i in range(9)], shape

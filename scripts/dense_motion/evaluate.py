@@ -64,11 +64,13 @@ def examples(home, c, kind):
 
 
 def load(root, s, arm):
-    net = DenseMotion()
     state = torch.load(
         root / "results" / f"{arm}-{s}.pt", map_location="cpu", weights_only=True
     )
-    if "group_moments" in state:
+    net = DenseMotion(local=state.get("pixel_group_norm") is True)
+    if "pixel_group_norm" in state:
+        net.load_state_dict(state["weights"])
+    elif "group_moments" in state:
         net.load_state_dict(state["weights"])
         apply_moments(net, state["group_moments"])
     else:

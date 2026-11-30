@@ -9,7 +9,7 @@ import torch
 from dense_motion.model import DenseMotion, loss
 
 
-def run(data, out, thin=False, paint=False, background=False):
+def run(data, out, thin=False, paint=False, background=False, local=False):
     out.mkdir(parents=True, exist_ok=True)
     arms = ("compact", "thin") if thin else ("wide", "supp")
     lock = "thin-fit-lock.json" if thin else "fit-lock.json"
@@ -19,10 +19,13 @@ def run(data, out, thin=False, paint=False, background=False):
     if background:
         arms = ("window_wide", "window_close", "full_wide", "full_close")
         lock = "background-fit-lock.json"
-    finetune = paint or background
+    if local:
+        arms = ("local_close",)
+        lock = "background-fit-lock.json"
+    finetune = paint or background or local
     book = json.loads(Path(__file__).with_name(lock).read_text())
     sets = {}
-    for arm in ("wide", "close") if background else arms:
+    for arm in ("wide", "close") if background else ("close",) if local else arms:
         arrays = {k: [] for k in ("im", "label", "keep")}
         for fn, sha in sorted(book.items()):
             path = data / fn
@@ -41,7 +44,7 @@ def run(data, out, thin=False, paint=False, background=False):
         for arm in arms:
             torch.manual_seed(367119 + s)
             rng = np.random.default_rng(367211 + s)
-            net = DenseMotion().cuda().to(memory_format=torch.channels_last)
+            net = DenseMotion(local=local).cuda().to(memory_format=torch.channels_last)
             if finetune:
                 net.load_state_dict(
                     torch.load(
@@ -49,17 +52,17 @@ def run(data, out, thin=False, paint=False, background=False):
                     )
                 )
             opt = torch.optim.AdamW(net.parameters(), lr=0.0003 if finetune else 0.001)
-            dataset = arm.split("_", 1)[1] if background else arm
+            dataset = arm.split("_", 1)[1] if background or local else arm
             im, lab, keep = sets[dataset]
-            if arm.startswith("full_"):
+            if arm.startswith("full_") or local:
                 keep = torch.ones_like(keep)
             for step in range(1500 if finetune else 2000):
                 ids = torch.from_numpy(rng.integers(len(im), size=16)).cuda()
                 opt.zero_grad(set_to_none=True)
                 with torch.autocast("cuda", dtype=torch.bfloat16):
                     y = net(im[ids])
-                l = loss(y, lab[ids], keep[ids])
-                l.backward()
+                objective = loss(y, lab[ids], keep[ids])
+                objective.backward()
                 opt.step()
                 total += 1
                 if total % 100 == 0:
@@ -71,13 +74,17 @@ def run(data, out, thin=False, paint=False, background=False):
                         "arm",
                         arm,
                         "loss",
-                        l.item(),
+                        objective.item(),
                         flush=True,
                     )
-            assert torch.isfinite(l)
+            assert torch.isfinite(objective)
             path = out / f"{arm}-{s}.pt"
             tmp = path.with_suffix(".tmp")
-            torch.save(net.cpu().state_dict(), tmp)
+            weights = net.cpu().state_dict()
+            torch.save(
+                {"pixel_group_norm": True, "weights": weights} if local else weights,
+                tmp,
+            )
             tmp.replace(path)
 
 
@@ -89,4 +96,5 @@ if __name__ == "__main__":
     mode.add_argument("--thin", action="store_true")
     mode.add_argument("--paint", action="store_true")
     mode.add_argument("--background", action="store_true")
+    mode.add_argument("--local", action="store_true")
     run(**vars(p.parse_args()))

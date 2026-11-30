@@ -7,25 +7,36 @@ from torch.nn import functional as F
 OFFSETS = ((0, 1), (1, 0), (1, 1), (1, -1))
 
 
-def block(inputs, outputs):
+class PixelGroupNorm(nn.GroupNorm):
+    def forward(self, x):
+        b, channels, h, w = x.shape
+        group_width = channels // self.num_groups
+        grouped = x.permute(0, 2, 3, 1).reshape(b, h, w, self.num_groups, group_width)
+        normalized = F.layer_norm(grouped, (group_width,), eps=self.eps)
+        y = normalized.reshape(b, h, w, channels)
+        return (y * self.weight + self.bias).permute(0, 3, 1, 2)
+
+
+def block(inputs, outputs, norm):
     return nn.Sequential(
         nn.Conv2d(inputs, outputs, 3, padding=1),
-        nn.GroupNorm(4, outputs),
+        norm(4, outputs),
         nn.SiLU(),
         nn.Conv2d(outputs, outputs, 3, padding=1),
-        nn.GroupNorm(4, outputs),
+        norm(4, outputs),
         nn.SiLU(),
     )
 
 
 class DenseMotion(nn.Module):
-    def __init__(self):
+    def __init__(self, *, local=False):
         super().__init__()
-        self.fine = block(3, 12)
-        self.mid = block(12, 20)
-        self.deep = block(20, 32)
-        self.decode = block(52, 20)
-        self.finish = block(32, 12)
+        norm = PixelGroupNorm if local else nn.GroupNorm
+        self.fine = block(3, 12, norm)
+        self.mid = block(12, 20, norm)
+        self.deep = block(20, 32, norm)
+        self.decode = block(52, 20, norm)
+        self.finish = block(32, 12, norm)
         self.output = nn.Conv2d(12, 5, 1)
 
     def forward(self, im):

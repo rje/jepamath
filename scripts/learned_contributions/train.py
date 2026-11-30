@@ -10,7 +10,32 @@ from learned_contributions.model import initial, MODES
 from paired_emptying.train import distance
 
 
-def run(data, out, s):
+def training_masks(v, ids, folder):
+    if folder is None:
+        return MODES, {"shuffled": v, "paired": v}
+    lock = json.loads(
+        Path("scripts/learned_contributions/grounded-lock.json").read_text()
+    )
+    path = folder / "regions.npz"
+    assert sha(path) == lock[path.name]
+    with np.load(path) as z:
+        assert np.array_equal(ids, z["ids"])
+        masks = {
+            k: torch.tensor(z[k], device=v.device) for k in ("supported", "matched")
+        }
+    assert all(
+        a.dtype == torch.bool and a.shape == v.shape and not (a & ~v).any()
+        for a in masks.values()
+    )
+    assert torch.equal(masks["supported"].sum(-1), masks["matched"].sum(-1))
+    return ("linear1", "nonlinear32"), {
+        "raw": v,
+        **masks,
+        "shuffled": masks["supported"],
+    }
+
+
+def run(data, out, s, mask_folder=None):
     lock = json.loads(Path("scripts/paired_starts/fit-lock.json").read_text())
     assert all(sha(data / f) == h for f, h in lock.items())
     x, v, _, ids = load_data(data, s, "cuda")
@@ -26,18 +51,19 @@ def run(data, out, s):
         rng.choice((-1.0, 1.0), len(uniq))[inv], dtype=x.dtype, device="cuda"
     )
     scales = {}
-    for i, name in enumerate(MODES):
+    modes, masks = training_masks(v, ids, mask_folder)
+    for i, name in enumerate(modes):
         with torch.no_grad():
             net = initial(name, x, v)
             e = net(x, v)
             temp = (0.1 * distance(e[ix[:, 0]], e[ix[:, 2]]).mean()).clamp_min(1e-9)
             scales[name] = float(temp)
-        for j, lesson in enumerate(("shuffled", "paired")):
+        for j, (lesson, train_mask) in enumerate(masks.items()):
             net = initial(name, x, v)
             opt = torch.optim.AdamW(net.parameters(), lr=5e-5, weight_decay=0.01)
             for step, batch in enumerate(draws, 1):
                 idx = ix[batch]
-                a, b, c = net(x[idx], v[idx]).unbind(1)
+                a, b, c = net(x[idx], train_mask[idx]).unbind(1)
                 margin = (distance(a, c) - distance(a, b)) / temp
                 if lesson == "shuffled":
                     margin = margin * signs[batch]
@@ -48,7 +74,7 @@ def run(data, out, s):
                 if step % 1000 == 0:
                     print(
                         "contribution_step",
-                        ((s * 4 + i) * 2 + j) * 10000 + step,
+                        ((s * len(modes) + i) * len(masks) + j) * 10000 + step,
                         float(loss.detach()),
                         flush=True,
                     )
@@ -60,7 +86,8 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("data", type=Path)
     p.add_argument("out", type=Path)
+    p.add_argument("--mask-folder", type=Path)
     a = p.parse_args()
     a.out.mkdir(exist_ok=True, parents=True)
     for s in (0, 1):
-        run(a.data, a.out, s)
+        run(a.data, a.out, s, a.mask_folder)

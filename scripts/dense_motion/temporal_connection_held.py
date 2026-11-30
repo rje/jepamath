@@ -45,10 +45,14 @@ def branch_data(root,c):
                     coords,owner,events=truth[w];caps=z['cap_masks'][w]
                     anchors=np.max(np.where(ms[:,coords[:,0],coords[:,1]],np.arange(n)[:,None],-1),axis=0,initial=-1)
                     if g==3:
-                        observed=(np.asarray(pairs),m,available,features,anchors)
+                        observed=(np.asarray(pairs),m,available,features,anchors,ms)
                         if first is None:first=observed
                         else:
-                            for val,ref in zip(observed,first,strict=True):np.testing.assert_array_equal(val,ref)
+                            for i in (0,2,4,5):np.testing.assert_array_equal(observed[i],first[i])
+                            for i in (1,3):np.testing.assert_allclose(observed[i],first[i],atol=2e-6,rtol=1e-6)
+                            # Identical footage has one measurement. Avoid exposing roundoff
+                            # from a different offset in a batched convolution to a classifier.
+                            m,features=first[1],first[3]
                     b['rows'].append([ident,q,g,w,n,len(pairs),known]);b['pair'].extend(pairs);b['motion'].extend(m);b['y'].extend(y)
                     if pairs:b['available'].extend(available);b['features'].extend(features)
                     for k,v in [('anchors',anchors),('owner',owner),('cap_area',caps.sum((1,2))),('event_area',events.sum((1,2)))]:b[k].append(v)

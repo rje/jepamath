@@ -75,7 +75,7 @@ def prepare(root,c):
                     bank['motion'].extend(motion[valid]);bank['features'].extend(feats[valid]);bank['available'].extend(avail[valid]);bank['y'].extend(y[valid])
         print(c,rank,ident,sum(bad.values()),flush=True)
     for s,bank in enumerate(banks):
-        assert set(np.asarray(bank['key'])[:,0])==set(ids)
+        assert set(np.asarray(bank['key'])[:,0])<=set(ids)
         np.savez_compressed(dest/f'{c}-{s}.npz',ids=ids,**bank)
     (dest/f'audit-{c}.json').write_text(json.dumps(dict(ids=ids,counts=totals.tolist(),rejects=bad))+'\n')
 

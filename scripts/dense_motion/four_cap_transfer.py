@@ -11,7 +11,7 @@ from dense_motion.covered_assemblies import model,BindingModel,patches,patch_sco
 ARMS=('start','reference','mixed')
 
 
-def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None):
+def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False):
     if nudge is None:nudge=touching
     rng=np.random.default_rng(ident);b=scene(ident,c);tray=b.scene.box
     meta={'box':box_tokens(b),'hopper':hopper_px(b,128,8)[0]};keep=window(meta)
@@ -44,7 +44,7 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
             directions[2]=[0.,(-1.)**rank]
             if graph=='branch':parents[2]=1
     limits=np.asarray(tray.inner_size)/2-.004;height=.009*scale;empty=render_rows(b,[[]],height)[0]
-    movies=[];departures=[];material=[];cap_masks=[]
+    movies=[];departures=[];material=[];cap_masks=[];track_masks=[]
     for bits in product((0,1),repeat=n-1):
         owner=[0];groups=1
         for parent,separate in zip(parents,bits,strict=True):
@@ -88,6 +88,7 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
         if (visible.sum((-1,-2))<12).any() or (visible.sum(1)>1).any():raise Reject('cap visibility')
         if ((abs(frames.astype(np.int16)-empty).max(-1)>10)&~keep).any():raise Reject('outside observed tray')
         if cap_evidence:cap_masks.append(visible[0])
+        if track_evidence:track_masks.append(visible)
         removed=raw[5+5*n:]
         if len(removed)==1:np.testing.assert_array_equal(removed[0],empty)
         departures.append(removed);movies.append(frames)
@@ -97,6 +98,7 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
         if np.max(abs(np.asarray(edge_paths)[1:]-edge_paths[1]))>1e-12:raise AssertionError('physical endpoints differ')
         if np.any(np.asarray(edge_masks)[1:]!=edge_masks[1]):raise Reject('endpoint masks differ')
     if cap_evidence:meta['cap_masks']=np.stack(cap_masks)
+    if track_evidence:meta['track_masks']=np.stack(track_masks)
     return dict(**meta,empty=empty,movies=np.stack(movies),departures=departures,area=material[0])
 
 

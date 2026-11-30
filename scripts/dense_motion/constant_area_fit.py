@@ -20,17 +20,19 @@ class PairReader(nn.Module):
         return self.readout((x-self.center)/self.scale).squeeze(-1)
 
 
-def train(root,out):
-    verify(root,'constant-area-lessons-lock.json');out.mkdir(exist_ok=True,parents=True)
+def train(root,out,*,lock='constant-area-lessons-lock.json',arms=None):
+    if arms is None:
+        arms=[(name,'distance' if name=='distance' else 'x','shift' if name=='shifted' else 'y') for name in ARMS]
+    verify(root,lock);out.mkdir(exist_ok=True,parents=True)
     with np.load(root/'training.npz') as d:
         bank={k:torch.from_numpy(d[k]).cuda() for k in ('x','distance','y','shift')}
         table,count=d['table'],d['count']
     for s in (0,1):
-        for a,name in enumerate(ARMS):
+        for a,(name,features,labels) in enumerate(arms):
             path=out/f'{s}-{name}.pt'
             if path.exists():continue
             torch.manual_seed(534100+s);rng=np.random.default_rng(534200+s)
-            x=bank['distance' if name=='distance' else 'x'];y=bank['shift' if name=='shifted' else 'y']
+            x=bank[features];y=bank[labels]
             net=PairReader().cuda();net.center.copy_(x.mean(0));net.scale.copy_(x.std(0,unbiased=False).clamp_min(.01))
             opt=torch.optim.AdamW(net.parameters(),lr=.001)
             for step in range(1,4001):

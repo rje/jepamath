@@ -40,7 +40,7 @@ def render(base, xy, radii, n, keep):
     return im, masks, min(gaps), core
 
 
-def layout(seed, cell):
+def geometry(seed, cell, count=6):
     rng = np.random.default_rng(seed)
     base = scene(seed, cell)
     inner = np.array(base.scene.box.inner_size) / 2
@@ -58,10 +58,16 @@ def layout(seed, cell):
         raise Reject("wall")
     # Leave index five uninvolved so removal preserves the selected pair at both counts.
     i = 0
-    j = int(1 + np.linalg.norm(xy[1:5] - xy[i], axis=1).argmin())
+    j = int(1 + np.linalg.norm(xy[1 : min(count, 5)] - xy[i], axis=1).argmin())
     near = xy.copy()
     direction = (xy[i] - xy[j]) / np.linalg.norm(xy[i] - xy[j])
     near[i] = xy[j] + direction * (radii[i] + radii[j] + rng.uniform(0.003, 0.012))
+    return base, xy[:count], near[:count], radii[:count], j
+
+
+def layout(seed, cell):
+    base, xy, near, radii, j = geometry(seed, cell)
+    i = 0
     box = box_tokens(base)
     hopper, ring = hopper_px(base, 128, 8)
     keep = box.repeat(8, 0).repeat(8, 1) & ~hopper

@@ -6,11 +6,12 @@ import numpy as np
 from motion_grouping.analyze import describe
 
 
-def compare_seed(root, seed, control, treatment, draws):
+def compare_seed(root, seed, control, treatment, draws, result_dir=None):
+    result_dir = result_dir or root / "results"
     results = {}
     values = {}
     for arm in (control, treatment):
-        with np.load(root / "results" / f"plain{seed}-{arm}.npz") as z:
+        with np.load(result_dir / f"plain{seed}-{arm}.npz") as z:
             panels = {}
             for k in ("box", "cylinder", "dominant", "dispersed"):
                 ids = [

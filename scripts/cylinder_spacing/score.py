@@ -46,6 +46,14 @@ def score(file, neighbor, enc, det):
         return scores
 
 
+def patch_encoder(data, s, lock, device):
+    f = data / f"plain{s}-patch.pt"
+    assert sha(f) == lock[f.name]
+    enc = Encoder(dim=384, depth=0, heads=6).to(device).eval()
+    enc.load_state_dict(torch.load(f, map_location=device, weights_only=True))
+    return enc
+
+
 def run(data, out, device):
     out.mkdir(parents=True, exist_ok=True)
     lock = read(Path(__file__).with_name("lock.json"))
@@ -55,10 +63,7 @@ def run(data, out, device):
     assert len(files) == len({n for n, h, j in files}) == 128
     assert all(sha(data / n) == h and 1 <= j <= 4 for n, h, j in files)
     for s in (0, 1):
-        f = data / f"plain{s}-patch.pt"
-        assert sha(f) == lock[f.name]
-        enc = Encoder(dim=384, depth=0, heads=6).to(device).eval()
-        enc.load_state_dict(torch.load(f, map_location=device, weights_only=True))
+        enc = patch_encoder(data, s, lock, device)
         f = data / f"plain{s}-early.pt"
         assert sha(f) == lock[f.name]
         det = Detector().to(device).eval()

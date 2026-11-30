@@ -129,7 +129,29 @@ def assess(root,weights):
             for a,b in [('mixed_vector','mixed_old'),('mixed_vector','radial_vector'),('mixed_old','radial_old'),('radial_vector','radial_old'),('mixed_vector','calibrated'),('motion_veto','calibrated')]:
                 d=np.array(data[k+a])[:,0]-np.array(data[k+b])[:,0]
                 comp[f'{regime}_{k}{a}_minus_{b}']=iv(d)
-    (root/'final.json').write_text(json.dumps(dict(results=results,contrasts=comp),indent=2)+'\n')
+    from dense_motion.localized_probes import read
+    first=home/'passive-directions-517-radial';second=home/'passive-directions-517-lateral'
+    both=0
+    for left in first.glob('517*.pkl.gz'):
+        right=second/left.name
+        if not right.exists():
+            assert (second/(left.name.split('.')[0]+'.rejected')).exists()
+            continue
+        a,b=read(left),read(right)
+        assert a['starts']==b['starts'] and a['rows'].keys()==b['rows'].keys()
+        for key,r in a['rows'].items():
+            other=b['rows'][key]['tr']
+            if min(r['tr'].min(),other.min())>=0:np.testing.assert_array_equal(r['tr'],other)
+        both+=1
+    eligible=all(r['verified']>=.95*64 for r in results.values())
+    absolute={name:bool(eligible and min(results[m]['systems'][f'{s}_{q}_{name}']['complete'][0]
+              for m in results for s,q in np.ndindex(2,2))>=.75) for name in names}
+    tests={}
+    for b in ('mixed_old','radial_vector'):
+        tests[b]=all(eligible and comp[f'lateral_{s}_1_mixed_vector_minus_{b}'][0]>=6/64
+                     and comp[f'lateral_{s}_1_mixed_vector_minus_{b}'][1]>0
+                     and comp[f'radial_{s}_1_mixed_vector_minus_{b}'][0]>=-3/64 for s in (0,1))
+    (root/'final.json').write_text(json.dumps(dict(results=results,contrasts=comp,matched_starts=both,absolute=absolute,component_tests=tests),indent=2)+'\n')
 
 
 if __name__=='__main__':

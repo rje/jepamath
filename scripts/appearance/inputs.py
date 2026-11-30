@@ -30,8 +30,10 @@ def brightness_fit(folder):
     return selected, float(ious.max())
 
 
-def run(root):
-    train = root.parent / "grouping/fit"
+def run(root, train=None):
+    train = train or root.parent / "grouping/fit"
+    if not any(train.glob("cell-*/manifest.json")):
+        raise FileNotFoundError(f"No motion training manifests in {train}")
     cut, _ = calibrate(train)
     bins, iou = brightness_fit(train)
     stats = {}
@@ -89,6 +91,7 @@ def run(root):
                 luma_fit_iou=iou,
                 shapes=stats,
             ),
+            allow_nan=False,
             indent=2,
         )
     )
@@ -98,4 +101,5 @@ def run(root):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("root", type=Path)
+    p.add_argument("--train", type=Path)
     run(**vars(p.parse_args()))

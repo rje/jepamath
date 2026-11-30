@@ -51,7 +51,7 @@ def histories():
     return data
 
 
-def build(sid, c, rank, places=3):
+def build(sid, c, rank, places=3, bare_views=False):
     rng = np.random.default_rng(sid)
     b = scene(sid, c)
     tr = b.scene.box
@@ -188,7 +188,17 @@ def build(sid, c, rank, places=3):
             if not changed.any():
                 raise Reject("invisible lifting")
             centers.append(np.mean(np.argwhere(changed), axis=0))
+    extra = {}
+    if bare_views:
+        settings = []
+        for site in range(places):
+            for n in (1, 2):
+                counts = [0] * places
+                counts[site] = n
+                settings.append((counts, tuple(range(places)), None))
+        extra["bare"] = render(settings)
     return dict(
+        **extra,
         closed=closed[0],
         glimpses=np.stack(seen),
         truth=np.stack(truth),

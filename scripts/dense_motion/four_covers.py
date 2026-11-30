@@ -46,8 +46,8 @@ def latest(v, xy):
 
 
 @torch.inference_mode()
-def run(root):
-    coeff=np.load(root.parent/'revisit-gate/results/weights.npz')
+def run(root,weights=None,base=390):
+    coeff=np.load(weights or root.parent/'revisit-gate/results/weights.npz')
     stable=[(tuple(2*j+n-1 for j,n in zip(sites,counts,strict=True)),ass) for counts,sites,_,ass in histories()]
     changes=[row for pair in schedule() for row in pair]
     data={}
@@ -56,7 +56,7 @@ def run(root):
             for k,v in z.items():
                 data.setdefault(k,[]).extend(v)
     ids=data['ids']
-    assert len(set(ids))==64 and min(ids)>=390000000 and max(ids)<391000000
+    assert len(set(ids))==64 and min(ids)>=base*1000000 and max(ids)<(base+1)*1000000
     rd=draws(4,16,390307)
     means={}
     diagnostics={}

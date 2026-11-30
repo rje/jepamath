@@ -1,6 +1,6 @@
 [job]
 name = "paired-emptying"
-command = "python -m pip install -q --no-index --find-links=$DATA/wheels pillow scipy==1.13.1 && export PYTHONPATH=$PWD/src:$PWD/scripts OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 && python scripts/paired_emptying/train.py $DATA/crops $RUN_DIR"
+command = "python -m pip install -q --no-index --find-links=$DATA/wheels pillow scipy==1.13.1 && export PYTHONPATH=$PWD/src:$PWD/scripts OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 && python -m paired_emptying.train $DATA/crops $RUN_DIR"
 progress_regex = 'paired_step (\d+)'
 
 [[data]]

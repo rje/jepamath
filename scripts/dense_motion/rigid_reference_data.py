@@ -11,12 +11,13 @@ SETTINGS=('branch-tabs','branch-touching','weak','matched')
 
 
 @torch.inference_mode()
-def pack(root,c):
-    nets=[load(root.parent/'near-pair-fit',s,'near') for s in (0,1)]
+def pack(root,c,panel=443,home=None):
+    home=root.parent if home is None else home
+    nets=[load(home/'near-pair-fit',s,'near') for s in (0,1)]
     banks=[{k:[] for k in ('ids','rows','pair','x','patch','y')} for net in nets];bad=Counter()
     for rank in range(16):
         for at in range(1000):
-            ident=443000000+c*200000+rank*1000+at
+            ident=panel*1000000+c*200000+rank*1000+at
             try:
                 clips={(q,g):build_chain(ident,c,rank,(.85,1.15)[q],g!=0,4,graph='branch' if g<2 else None,
                                          expansion=SETTINGS[g] if g>=2 else None) for q,g in product((0,1),range(4))}

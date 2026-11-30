@@ -12,7 +12,7 @@ from dense_motion.two_groups import (scene,box_tokens,hopper_px,window,rotation,
                                      render_rows,Reject,load,partition)
 
 
-def build(ident,c,rank,direction=None,departures=False,balanced=False,resident=None):
+def build(ident,c,rank,direction=None,departures=False,balanced=False,resident=None,paint_override=None):
     rng=np.random.default_rng(ident)
     b=scene(ident,c);tray=b.scene.box
     meta=dict(box=box_tokens(b));meta['hopper'],_=hopper_px(b,128,8)
@@ -29,7 +29,7 @@ def build(ident,c,rank,direction=None,departures=False,balanced=False,resident=N
         drift=np.sign(drift)*np.abs(drift).mean()
     turn=rng.choice((-1,1),3)*np.deg2rad(rng.uniform(25,40,3))
     motion=rotation(rng.uniform(0,2*np.pi))[:,0]*rng.uniform(.019,.031)
-    paint=((.95,.54,.12,1.),(.26,.90,.55,1.))[rank%2]
+    paint=paint_override if paint_override is not None else ((.95,.54,.12,1.),(.26,.90,.55,1.))[rank%2]
     bounds=np.asarray(tray.inner_size)/2
     poses={}
     for j,loose,t in product(range(3),(0,1),range(5)):

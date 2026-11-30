@@ -19,7 +19,7 @@ from inventory_static.render import (
 )
 
 
-def render_stocks(base, height, sets, shape="box", *, posed=False):
+def render_stocks(base, height, sets, shape="box", *, posed=False, focal_color=None):
     tray = base.scene.box
     origin = np.asarray(tray.center)
 
@@ -44,6 +44,8 @@ def render_stocks(base, height, sets, shape="box", *, posed=False):
             )
             for o, (_, (a, b)) in zip(ep.objects, parts, strict=True)
         ]
+        if focal_color is not None:
+            objects[-1] = objects[-1].model_copy(update=dict(color=focal_color))
         return RustBackend(ep.model_copy(update=dict(objects=objects)), None)
 
     sims = [construct(s) for s in sets]

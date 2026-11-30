@@ -56,7 +56,7 @@ def layout(seed, cell, n, shape="box"):
     return render_paths(base, seed, xy, dims, paths, shape)
 
 
-def render_paths(base, seed, xy, dims, paths, shape="box"):
+def render_paths(base, seed, xy, dims, paths, shape="box", *, focal_color=None):
     n = len(dims)
     box = box_tokens(base)
     hopper, ring = hopper_px(base, 128, 8)
@@ -65,7 +65,18 @@ def render_paths(base, seed, xy, dims, paths, shape="box"):
     base_rows = [[], fixed] + [
         [e for k, e in enumerate(fixed) if k != j] for j in range(n)
     ]
-    baseline, seg = render_stocks(base, 0.018, base_rows, shape)
+    if focal_color is None:
+        baseline, seg = render_stocks(base, 0.018, base_rows, shape)
+    else:
+        # Empty and focal-removal scenes have no focal object to recolor.
+        outer, ids_outer = render_stocks(
+            base, 0.018, [base_rows[0], base_rows[-1]], shape
+        )
+        middle, ids_middle = render_stocks(
+            base, 0.018, base_rows[1:-1], shape, focal_color=focal_color
+        )
+        baseline = np.concatenate((outer[:1], middle, outer[1:]))
+        seg = np.concatenate((ids_outer[:1], ids_middle, ids_outer[1:]))
     empty, start = baseline[:2]
     truth = np.stack([difference(start, v) for v in baseline[2:]])
     if np.any(truth & ~keep) or np.any(truth.sum(0) > 1):
@@ -78,7 +89,7 @@ def render_paths(base, seed, xy, dims, paths, shape="box"):
             pieces = list(fixed)
             pieces[j] = (p, dims[j])
             rows.append(pieces)
-        frames, ids = render_stocks(base, 0.018, rows, shape)
+        frames, ids = render_stocks(base, 0.018, rows, shape, focal_color=focal_color)
         clip = np.concatenate((start[None], frames))
         core_min = 10000
         for frame, sg in zip(clip, np.concatenate([seg[1:2], ids])):

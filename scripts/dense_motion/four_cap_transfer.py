@@ -1,0 +1,112 @@
+"""Compare three- and four-part chains using the same training-free grouping policy."""
+import argparse,json
+from collections import Counter
+from itertools import product
+from pathlib import Path
+import numpy as np
+import torch
+from dense_motion.three_cap_assembly import scene,box_tokens,hopper_px,rotation,window,render_rows,load,partition,Reject
+from dense_motion.covered_assemblies import model,BindingModel,patches,patch_scores,batch_scores,candidates,components
+
+ARMS=('start','reference','mixed')
+
+
+def build_chain(ident,c,rank,scale,touching,n):
+    rng=np.random.default_rng(ident);b=scene(ident,c);tray=b.scene.box
+    meta={'box':box_tokens(b),'hopper':hopper_px(b,128,8)[0]};keep=window(meta)
+    radius=rng.uniform(.0095,.013)*scale;thick=rng.uniform(.010,.014)*scale
+    gaps=rng.uniform(.022,.029,3)*scale;step=np.minimum(.45*gaps,rng.uniform(.012,.017,3)*scale)
+    if n==3:
+        offset=rank%2;gaps=gaps[offset:offset+2];step=step[offset:offset+2]
+    theta=rng.uniform(0,2*np.pi);turn=rng.choice((-1,1))*np.deg2rad(rng.uniform(25,40))
+    movement=rotation(rng.uniform(0,2*np.pi))[:,0]*rng.uniform(.019,.031)
+    center=rng.uniform(-.018,.018,2);paint=((.95,.54,.12,1.),(.26,.90,.55,1.))[(rank+c)%2]
+    limits=np.asarray(tray.inner_size)/2-.004;height=.009*scale;empty=render_rows(b,[[]],height)[0]
+    movies=[];departures=[];material=[]
+    for bits in product((0,1),repeat=n-1):
+        owner=np.r_[0,np.cumsum(bits)];stages=[];without=[]
+        for time in range(5):
+            phase=max(time/2-1,0);ang=theta+phase*turn;axis=rotation(ang)[:,0]
+            lens=2*radius+gaps+touching*np.array(bits)*step*phase
+            d=np.r_[0,np.cumsum(lens)];points=center+time/4*movement+(d-d.mean())[:,None]*axis
+            shapes=[(pos,np.array([radius,thick]),paint,ang) for pos in points];keys=list(owner)
+            for j,is_open in enumerate(bits):
+                if touching or is_open:
+                    half=gaps[j]*(.25 if touching else .10)
+                    width=thick*(.28 if touching else .70)
+                    for idx,sign in ((j,1),(j+1,-1)):
+                        shapes.append((points[idx]+sign*(radius+half)*axis,np.array([half,width]),tray.color,ang));keys.append(owner[idx])
+                else:
+                    shapes.append(((points[j]+points[j+1])/2,np.array([gaps[j]/2,.28*thick]),tray.color,ang));keys.append(owner[j])
+            if any(np.any(abs(p)+abs(rotation(a))@e>limits) for p,e,_,a in shapes):raise Reject('wall')
+            material.append(sum(4*np.prod(v[1]) for v in shapes))
+            stages.append(shapes);without.extend([shapes[:i]+shapes[i+1:] for i in range(n)])
+            if time==0:after=[[v for k,v in zip(keys,shapes,strict=True) if k!=removed] for removed in range(owner[-1]+1)]
+        raw=render_rows(b,stages+without+after,height);frames=raw[:5]
+        visible=abs(frames[:,None].astype(np.int16)-raw[5:5+5*n].reshape(5,n,128,128,3)).max(-1)>10
+        if (visible.sum((-1,-2))<12).any() or (visible.sum(1)>1).any():raise Reject('cap visibility')
+        if ((abs(frames.astype(np.int16)-empty).max(-1)>10)&~keep).any():raise Reject('outside observed tray')
+        removed=raw[5+5*n:]
+        if len(removed)==1:np.testing.assert_array_equal(removed[0],empty)
+        departures.append(removed);movies.append(frames)
+    np.testing.assert_allclose(material,material[0],rtol=1e-12,atol=0)
+    if touching:np.testing.assert_array_equal(np.stack(movies)[:,0],np.repeat(movies[0][None,0],len(movies),axis=0))
+    return dict(**meta,empty=empty,movies=np.stack(movies),departures=departures)
+
+
+@torch.inference_mode()
+def read_scene(z,det,nets):
+    frames=z['movies'].reshape(-1,128,128,3);ch=abs(frames.astype(np.int16)-z['empty']).max(-1)>10
+    masks=[]
+    for logits,delta in zip(det(torch.from_numpy(frames)).numpy(),ch,strict=True):
+        m=partition(logits,window(z))[0];masks.append(m[(m&delta).sum((1,2))>=.5*m.sum((1,2))])
+    out={a:[] for a in (*ARMS,'departure')};known=total=0
+    for w in range(len(z['movies'])):
+        ms=masks[w*5:w*5+5];loc=np.full((5,max(map(len,ms)),2),np.nan)
+        for t,m in enumerate(ms):
+            loc[t,:len(m)]=np.array([np.argwhere(v).mean(0) for v in m]).reshape(-1,2)
+        n,pairs,x=candidates(loc,16);m=ms[0]
+        gone=abs(z['movies'][w,0].astype(np.int16)-z['departures'][w]).max(-1)>10
+        flags=(m[:,None]&gone).sum((-1,-2))>=.5*m.sum((-1,-2))[:,None]
+        ok=flags.sum(1)==1;known+=ok.sum();total+=len(ok)
+        links=[(a,b) for a,b in pairs if ok[a] and ok[b] and flags[a].argmax()==flags[b].argmax()]
+        out['departure'].append(components(n,links)[0])
+        if pairs:rgb=np.array(patches(loc[0],pairs,z['movies'][w,0],z['empty']))
+        for arm,(mot,app) in nets.items():
+            if pairs:
+                yes=(batch_scores(mot,np.array(x))<.5)&(patch_scores(app,rgb,'full')<.5)
+                links=[e for e,selected in zip(pairs,yes,strict=True) if selected]
+            else:links=[]
+            out[arm].append(components(n,links)[0])
+    return out,[int(known),total]
+
+
+def run(root,c):
+    home=root.parent;cam=home/'camera-exposure';nets=[];det=[]
+    for s in (0,1):
+        det.append(load(home/'near-pair-fit',s,'near'));d={}
+        for arm in ARMS:
+            args=dict(map_location='cpu',weights_only=True)
+            w=({k:torch.load(cam/'start'/f'{s}-{k}.pt',**args) for k in ('motion','appearance')} if arm=='start'
+               else torch.load(cam/'results'/f'{s}-{arm}.pt',**args))
+            mot=BindingModel('raw').eval();app=model().eval();mot.load_state_dict(w['motion']);app.load_state_dict(w['appearance']);d[arm]=(mot,app)
+        nets.append(d)
+    ids=[];bad=Counter();stats={};audit=np.zeros((2,2),int)
+    for rank in range(16):
+        for at in range(1000):
+            ident=434000000+c*200000+rank*1000+at
+            try:allz={(q,t,n):build_chain(ident,c,rank,(.85,1.15)[q],t,n) for q,t,n in product((0,1),(0,1),(3,4))};break
+            except Reject as e:bad[str(e)]+=1
+        else:raise RuntimeError((c,rank,bad))
+        ids.append(ident)
+        for (q,t,n),z in allz.items():
+            if rank==0 and q==0 and c==0:np.savez_compressed(root/f'example-{t}-{n}.npz',movies=z['movies'],empty=z['empty'])
+            for s in (0,1):
+                out,counts=read_scene(z,det[s],nets[s]);audit[s]+=counts
+                for a,y in out.items():stats.setdefault(f'{s}_{q}_{t}_{n}_{a}',[]).append(y)
+    np.savez_compressed(root/f'cell-{c}.npz',ids=ids,**stats)
+    (root/f'cell-{c}.json').write_text(json.dumps(dict(ids=ids,rejected=bad,readable_total=audit.tolist()))+'\n')
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('c',type=int);a=p.parse_args();run(a.root,a.c)

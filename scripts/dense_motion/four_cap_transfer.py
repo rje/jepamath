@@ -11,7 +11,7 @@ from dense_motion.covered_assemblies import model,BindingModel,patches,patch_sco
 ARMS=('start','reference','mixed')
 
 
-def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False):
+def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None):
     if nudge is None:nudge=touching
     rng=np.random.default_rng(ident);b=scene(ident,c);tray=b.scene.box
     meta={'box':box_tokens(b),'hopper':hopper_px(b,128,8)[0]};keep=window(meta)
@@ -28,6 +28,7 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
     theta=rng.uniform(0,2*np.pi);turn=rng.choice((-1,1))*np.deg2rad(rng.uniform(25,40))
     movement=rotation(rng.uniform(0,2*np.pi))[:,0]*rng.uniform(.019,.031)
     center=rng.uniform(-.018,.018,2);paint=((.95,.54,.12,1.),(.26,.90,.55,1.))[(rank+c)%2]
+    if paint_override is not None:paint=paint_override
     if expansion is not None:
         if n!=4 or not touching or graph is not None:raise ValueError('expansion study requires a touching four-cap chain')
         if expansion not in ('reference','weak','matched'):raise ValueError(expansion)
@@ -104,6 +105,10 @@ def observed_pairs(z,det,*,return_masks=False):
     masks=[]
     for logits,delta in zip(det(torch.from_numpy(frames)).numpy(),ch,strict=True):
         m=partition(logits,window(z))[0];masks.append(m[(m&delta).sum((1,2))>=.5*m.sum((1,2))])
+    yield from pairs_from_masks(z,masks,return_masks=return_masks)
+
+
+def pairs_from_masks(z,masks,*,return_masks=False):
     for w in range(len(z['movies'])):
         ms=masks[w*5:w*5+5];loc=np.full((5,max(map(len,ms)),2),np.nan)
         for t,m in enumerate(ms):

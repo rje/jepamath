@@ -4,12 +4,12 @@ import numpy as np
 import torch
 from torch import nn
 
-from dense_motion.passive_contact_score import load_reader
 from dense_motion.passive_contact_fit import PassiveReader, save
 
 
 @torch.inference_mode()
 def selection(root,s,bank):
+    from dense_motion.passive_contact_score import load_reader
     net=load_reader(root.parent/'directional-lesson-517/results'/f'{s}-mixed_vector-8000.pt')
     rng=np.random.default_rng(521401+s)
     sampled=[]

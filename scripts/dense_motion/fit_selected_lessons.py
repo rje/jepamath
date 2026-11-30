@@ -5,13 +5,13 @@ from pathlib import Path
 
 import numpy as np
 
-from dense_motion.initial_scale_confirmation import outcome
 from dense_motion.learn_directional_motion import features, train
-from dense_motion.localized_probes import read
-from dense_motion.passive_contact_score import evaluate, load_reader
 
 
 def compare(root):
+    from dense_motion.passive_proposal_ceiling import outcome
+    from dense_motion.localized_probes import read
+    from dense_motion.passive_contact_score import evaluate,load_reader
     home=root.parent
     curriculum=json.loads((root/'upload/curriculum.json').read_text())
     secondary=all(v['qualifies'] for v in curriculum.values())

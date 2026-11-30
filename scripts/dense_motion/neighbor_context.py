@@ -66,6 +66,9 @@ def prepare(root,panels=(509,511),*,upload=None,quality_path=None,lock_name=LOCK
                 continue
             movies=list(map(read,paths))
             assert movies[0]['starts']==movies[1]['starts'] and movies[0]['scale_choices']==movies[1]['scale_choices']
+            assert movies[0]['pixels'].keys()==movies[1]['pixels'].keys()
+            for key,pixels in movies[0]['pixels'].items():
+                np.testing.assert_array_equal(pixels,movies[1]['pixels'][key])
             rows=[m['rows'] for m in movies]
             assert rows[0].keys()==rows[1].keys()
             if any((r['tr']<0).any() or not np.array_equal(r['tr'],rows[1][key]['tr']) or

@@ -68,6 +68,7 @@ def train(root,out):
             if packs:
                 torch.testing.assert_close(center,packs[0][3]);torch.testing.assert_close(scale,packs[0][4])
             packs.append((x,adj.float(),y,center,scale,tables))
+        max_edges=max(pack[0].shape[1] for pack in packs)
         for a,layouts in enumerate((192,576)):
             last=out/f'{s}-{layouts}-24000.pt'
             if last.exists():
@@ -77,10 +78,22 @@ def train(root,out):
             net=Reader(len(center),False).cuda();net.center.copy_(center);net.scale.copy_(scale)
             opt=torch.optim.AdamW(net.parameters(),lr=.0003)
             for step in range(1,24001):
-                bank=0 if layouts==192 else (step-1)%3
-                x,adj,y,_,_,tables=packs[bank]
-                idx=np.concatenate([draw(rng,*table,16) for table in tables]);target=y[idx];valid=target>=0
-                pred=net(x[idx],adj[idx]);error=F.binary_cross_entropy_with_logits(pred,target.clamp_min(0),reduction='none')
+                if layouts==192:
+                    x,adj,y,_,_,tables=packs[0]
+                    idx=np.concatenate([draw(rng,*table,16) for table in tables])
+                    xb,ab,target=x[idx],adj[idx],y[idx]
+                else:
+                    xs=[];adjs=[];ys=[]
+                    for j,(x,adj,y,_,_,tables) in enumerate(packs):
+                        draws=6 if j==(step-1)%3 else 5
+                        idx=np.concatenate([draw(rng,*table,draws) for table in tables])
+                        pad=max_edges-x.shape[1]
+                        xs.append(F.pad(x[idx],(0,0,0,pad)))
+                        adjs.append(F.pad(adj[idx],(0,pad,0,pad)))
+                        ys.append(F.pad(y[idx],(0,pad),value=-1))
+                    xb,ab,target=torch.cat(xs),torch.cat(adjs),torch.cat(ys)
+                valid=target>=0
+                pred=net(xb,ab);error=F.binary_cross_entropy_with_logits(pred,target.clamp_min(0),reduction='none')
                 loss=((error*valid).sum(1)/valid.sum(1)).mean()
                 opt.zero_grad(set_to_none=True);loss.backward();opt.step()
                 if step%1000==0:

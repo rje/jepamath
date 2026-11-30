@@ -15,6 +15,7 @@ def collect(root,c,panel=467):
     folder=root/'bank';folder.mkdir(exist_ok=True,parents=True)
     nets=[networks(root.parent/'mixed-paint-lesson',s,False) for s in (0,1)]
     fields=('ids','rows','motion','features','available','y','pair','anchors','owner','cap_area','event_area','region_area','cap_overlap','event_overlap')
+    if panel==479:fields+=('geometry',)
     banks=[{k:[] for k in fields} for _ in nets];ids=[];bad=Counter();palette=np.c_[HELD[[0,2]],np.ones(2)]
     for rank in range(16):
         scale=(.85,1.15)[rank%2];strength=(.48,1.)[(rank//2+c)%2]
@@ -53,7 +54,9 @@ def collect(root,c,panel=467):
                 owners=truth[5][1];np.savez_compressed(folder/f'example-{g}.npz',movies=z['movies'][5],empty=z['empty'],lifted=z['departures'][5][owners[1]],cap=z['cap_masks'][5,1],owner=owners)
             for s,(det,mot,apps) in enumerate(nets):
                 b=banks[s]
-                for w,(n,pairs,m,y,known,ms,avail,feat) in enumerate(freeze_scene(z,det,mot,apps['start'])):
+                for w,record in enumerate(freeze_scene(z,det,mot,apps['start'],include_trajectory=panel==479)):
+                    n,pairs,m,y,known,ms,avail,feat=record[:8]
+                    if panel==479:b['geometry'].extend(record[8])
                     coords,owner,events=truth[w];caps=z['cap_masks'][w];anchors=np.max(np.where(ms[:,coords[:,0],coords[:,1]],np.arange(n)[:,None],-1),axis=0,initial=-1)
                     b['rows'].append([ident,q,g,w,n,len(pairs),known]);b['pair'].extend(pairs);b['motion'].extend(m);b['y'].extend(y)
                     if pairs:b['available'].extend(avail);b['features'].extend(feat)
@@ -86,6 +89,6 @@ def summarize(root):
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--cell',type=int);p.add_argument('--panel',type=int,choices=(467,469,473,475),default=467);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--cell',type=int);p.add_argument('--panel',type=int,choices=(467,469,473,475,479),default=467);a=p.parse_args()
     if a.cell is None:summarize(a.root)
     else:collect(a.root,a.cell,a.panel)

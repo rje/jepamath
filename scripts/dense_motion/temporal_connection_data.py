@@ -22,10 +22,13 @@ def encode(app,raw):
     return torch.cat((logits,torch.stack(views).mean(0).asinh()),1).numpy()
 
 
-def freeze_scene(z,det,mot,app,appearance=None):
+def freeze_scene(z,det,mot,app,appearance=None,*,include_trajectory=False):
     image=z if appearance is None else appearance
-    records=[];raw=[];offset=0
+    records=[];raw=[];offset=0;trajectories=[]
     for w,(n,pairs,x,initial,y,known,masks) in enumerate(observed_pairs(z,det,return_masks=True)):
+        if include_trajectory:
+            coords=np.asarray(x,dtype=np.float32).reshape(-1,9,4,3)[:,:5,:2,:2].copy()
+            trajectories.append(coords)
         if not pairs:
             records.append((n,pairs,x,y,known,masks,None,None));continue
         motion=batch_scores(mot,np.array(x))
@@ -41,9 +44,10 @@ def freeze_scene(z,det,mot,app,appearance=None):
         sl=slice(offset,offset+5*len(pairs));offset=sl.stop
         records.append((n,pairs,motion,y,known,masks,available,sl))
     features=np.concatenate([encode(app,raw[i:i+384]) for i in range(0,len(raw),384)]) if raw else []
-    for n,pairs,motion,y,known,masks,avail,sl in records:
+    for w,(n,pairs,motion,y,known,masks,avail,sl) in enumerate(records):
         obs=np.asarray(features[sl]).reshape(-1,5,49) if sl is not None else np.empty((0,5,49),np.float32)
-        yield n,pairs,motion,y,known,masks,avail,obs
+        row=(n,pairs,motion,y,known,masks,avail,obs)
+        yield (*row,trajectories[w]) if include_trajectory else row
 
 
 @torch.inference_mode()

@@ -24,12 +24,12 @@ def signature(mask):
     return int(mask.sum()), int(sum(abs(np.diff(p, axis=k)).sum() for k in (0, 1)))
 
 
-def verify_scene(base, parts, empty, keep):
+def verify_scene(base, parts, empty, keep, shape="box"):
     ims = render_stocks(
         base,
         0.018,
         [parts] + [parts[:i] + parts[i + 1 :] for i in range(len(parts))],
-        "box",
+        shape,
     )[0]
     masks = abs(ims[0].astype(np.int16) - ims[1:]).max(-1) > 10
     full = abs(ims[0].astype(np.int16) - empty).max(-1) > 10
@@ -114,16 +114,16 @@ def make(sid, c, rank):
     raise Reject("no exact visible signature")
 
 
-def render(root, c):
+def render(root, c, *, generator=make, stream=382):
     folder = root / f"cell-{c}"
     folder.mkdir(parents=True, exist_ok=True)
     rows = []
     reject = Counter()
     for rank in range(32):
         for i in range(500):
-            sid = 382_000_000 + c * 200_000 + rank * 1000 + i
+            sid = stream * 1_000_000 + c * 200_000 + rank * 1000 + i
             try:
-                z, r = make(sid, c, rank)
+                z, r = generator(sid, c, rank)
             except Reject as e:
                 reject[str(e)] += 1
                 continue

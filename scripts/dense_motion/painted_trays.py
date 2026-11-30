@@ -78,23 +78,14 @@ def make(sid, c, rank):
     return dict(ims=ims, truth=truth, blanks=blanks)
 
 
-@torch.inference_mode()
-def cache(root, c):
-    home = root.parent
+def render(root, c, *, ranks=16, stream=379):
     f = root / f"cell-{c}"
     f.mkdir(parents=True, exist_ok=True)
-    model = FrozenModels(home)
-    nets = {(s, a): load(home / r, s, a) for s in (0, 1) for a, r in ARMS.items()}
-    with np.load(home / "stock-invariance/results/directions.npz") as z:
-        weights = {k: v for k, v in z.items()}
-    full = np.ones((128, 128), bool)
-    info = dict(box=np.ones((16, 16), bool), hopper=~full, ring=full)
-    data = {}
     ids = []
     bad = Counter()
-    for rank in range(16):
+    for rank in range(ranks):
         for attempt in range(300):
-            sid = 379_000_000 + c * 200_000 + rank * 1000 + attempt
+            sid = stream * 1_000_000 + c * 200_000 + rank * 1000 + attempt
             try:
                 z = make(sid, c, rank)
             except Reject as exc:
@@ -105,11 +96,30 @@ def cache(root, c):
             raise RuntimeError((c, rank, bad))
         ids.append(sid)
         np.savez_compressed(f / f"{sid}.npz", **z)
+    (f / "manifest.json").write_text(
+        json.dumps(dict(ids=ids, rejected=dict(bad))) + "\n"
+    )
+
+
+@torch.inference_mode()
+def score(root, c, source, studies, prefix="out"):
+    home = root.parent
+    f = source / f"cell-{c}"
+    model = FrozenModels(home)
+    nets = {(s, a): load(r, s, a) for s in (0, 1) for a, r in studies.items()}
+    with np.load(home / "stock-invariance/results/directions.npz") as z:
+        weights = {k: v for k, v in z.items()}
+    full = np.ones((128, 128), bool)
+    info = dict(box=np.ones((16, 16), bool), hopper=~full, ring=full)
+    data = {}
+    for sid in json.loads((f / "manifest.json").read_text())["ids"]:
+        with np.load(f / f"{sid}.npz") as saved:
+            z = {k: v for k, v in saved.items()}
         ims = np.concatenate([z["ims"], z["blanks"]])
         for s in (0, 1):
             grid = frame_grid(view(ims, "gray"), info, model.nets[s][0])
             h = model.heads[s]
-            for arm in (*ARMS, "verified"):
+            for arm in (*studies, "verified"):
                 ms = (
                     list(z["truth"]) + [np.empty((0, 128, 128), bool)] * 4
                     if arm == "verified"
@@ -142,10 +152,12 @@ def cache(root, c):
                         ]
                     )
                 data.setdefault(f"{s}_{arm}", []).append(metrics)
-    (f / "manifest.json").write_text(
-        json.dumps(dict(ids=ids, rejected=dict(bad))) + "\n"
-    )
-    np.savez_compressed(root / f"out-{c}.npz", **data)
+    np.savez_compressed(root / f"{prefix}-{c}.npz", **data)
+
+
+def cache(root, c):
+    render(root, c)
+    score(root, c, root, {a: root.parent / study for a, study in ARMS.items()})
 
 
 def run(root):

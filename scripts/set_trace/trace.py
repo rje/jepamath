@@ -14,7 +14,7 @@ from torch.nn.utils.rnn import pad_sequence
 
 
 @torch.inference_mode()
-def panel(root, enc, det):
+def panel(root, enc, det, offsets=None):
     found = []
     oracle = []
     sizes = []
@@ -25,8 +25,10 @@ def panel(root, enc, det):
             ids.append(seed)
             with np.load(m.parent / f"{seed}.npz") as z:
                 raw = z["frames"]
+                assert raw.shape[:-3] in ((5, 2), (3, 5, 2), (4, 5, 2))
+                if offsets is not None:
+                    raw = raw[list(offsets)]
                 bank_shape = raw.shape[:-3]
-                assert bank_shape in ((5, 2), (3, 5, 2))
                 frame = raw.reshape(-1, 128, 128, 3)
                 grid = frame_grid(view(frame, "gray"), z, enc)
                 keep = z["box"].repeat(8, 0).repeat(8, 1) & ~z["hopper"]
@@ -37,7 +39,8 @@ def panel(root, enc, det):
                 for i, g in enumerate(grid):
                     detected = masks(fg[i], True)
                     ref = masks(truth[i])
-                    assert len(ref) == 3 + i // 10 + i % 2
+                    offset = i // 10 if offsets is None else offsets[i // 10]
+                    assert len(ref) == 3 + offset + i % 2
                     sizes.append((len(detected), len(ref)))
                     for regions, dest in ((detected, found), (ref, oracle)):
                         w = torch.as_tensor(

@@ -8,7 +8,7 @@ import torch
 from dense_motion.third_group_data import scene,box_tokens,hopper_px,rotation,window,render_rows,load,partition,Reject
 
 
-def build(ident,c,rank,scale=1.,matched=False,with_removals=False):
+def build(ident,c,rank,scale=1.,matched=False,with_removals=False,common_motion=False,bridge_width=.28,tab_fraction=.20):
     rng=np.random.default_rng(ident);b=scene(ident,c)
     meta=dict(box=box_tokens(b));meta['hopper'],_=hopper_px(b,128,8)
     keep=window(meta);tray=b.scene.box;limits=np.asarray(tray.inner_size)/2
@@ -22,30 +22,31 @@ def build(ident,c,rank,scale=1.,matched=False,with_removals=False):
     paint=((.95,.54,.12,1.),(.26,.90,.55,1.))[(rank+c)%2]
     radius*=scale;thick*=scale;gap*=scale;step*=scale
     if matched:step=np.sign(step)*np.minimum(abs(step),.45*gap)
+    if common_motion:step=np.zeros_like(step)
     height=.009*scale
     empty=render_rows(b,[[]],height)[0];movies=[];physical=[];departs=[];allmasks=[]
-    material=[];statistics=[];survivors=[]
+    material=[];statistics=[];survivors=[];center_paths=[]
     for loose in product((0,1),repeat=2):
         stages=[];removals=[]
         for t in range(5):
             ang=theta+max(t/2-1,0)*turn;axis=rotation(ang)[:,0];mid=center+t/4*motion
             lengths=2*radius+gap+np.array(loose)*step*max(t/2-1,0)
             positions=[mid-lengths[0]*axis,mid,mid+lengths[1]*axis]
+            if common_motion:center_paths.append(positions)
             pieces=[(p,np.array([radius,thick]),paint,ang) for p in positions]
             owned=[0,loose[0],sum(loose)]
             for j,open_gap in enumerate(loose):
                 if not open_gap:
-                    width=thick*(.28 if matched else 1.)
+                    width=thick*(bridge_width if matched else 1.)
                     bridge=((positions[j]+positions[j+1])/2,np.array([gap[j]/2,width]),tray.color,ang)
                     pieces.append(bridge);owned.append(owned[j])
                 elif matched:
-                    # The two tabs together span 40% of the original gap. Their larger
-                    # width preserves the bridge's material. Each moves with one cap.
-                    length=.20*gap[j]
+                    # Total area is invariant to the split. Each tab moves with its own cap.
+                    length=tab_fraction*gap[j]
                     clearance=lengths[j]-2*radius-2*length
                     if clearance<=.001:raise Reject('loose tabs touch')
                     for end,sg in ((j,1),(j+1,-1)):
-                        tab=(positions[end]+sg*(radius+length/2)*axis,np.array([length/2,.70*thick]),tray.color,ang)
+                        tab=(positions[end]+sg*(radius+length/2)*axis,np.array([length/2,bridge_width/(2*tab_fraction)*thick]),tray.color,ang)
                         pieces.append(tab);owned.append(owned[end])
             areas=4*np.prod(np.stack([q[1] for q in pieces]),axis=1)
             material.append([areas.sum(),areas.sum()*2*height,areas[:3].sum(),areas[:3].sum()*2*height])
@@ -75,6 +76,9 @@ def build(ident,c,rank,scale=1.,matched=False,with_removals=False):
         physical.append(np.stack([np.argwhere(m).mean(0) for m in masks[0]]))
     if matched:
         np.testing.assert_allclose(np.asarray(material),np.broadcast_to(material[0],(20,4)),rtol=1e-12,atol=0)
+    if common_motion:
+        paths=np.array(center_paths).reshape(4,5,3,2)
+        np.testing.assert_array_equal(paths,np.broadcast_to(paths[0],paths.shape))
     if with_removals:meta['after_movies']=np.concatenate(survivors)
     return dict(**meta,material=np.array(material).reshape(4,5,4),image_area=np.array(statistics),empty=empty,movies=np.stack(movies),physical=np.stack(physical),departures=np.stack(departs),start_masks=np.stack(allmasks))
 

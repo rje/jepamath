@@ -11,7 +11,7 @@ from dense_motion.covered_assemblies import model,BindingModel,patches,patch_sco
 ARMS=('start','reference','mixed')
 
 
-def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False):
+def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False,require_cap_visibility=True):
     if nudge is None:nudge=touching
     rng=np.random.default_rng(ident);b=scene(ident,c);tray=b.scene.box
     meta={'box':box_tokens(b),'hopper':hopper_px(b,128,8)[0]};keep=window(meta)
@@ -89,7 +89,7 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
         visible=abs(frames[:,None].astype(np.int16)-raw[5:5+5*n].reshape(5,n,128,128,3)).max(-1)>10
         if expansion is not None:
             edge_paths.append(endpoints);edge_masks.append(visible[:,[0,-1]])
-        if (visible.sum((-1,-2))<12).any() or (visible.sum(1)>1).any():raise Reject('cap visibility')
+        if require_cap_visibility and ((visible.sum((-1,-2))<12).any() or (visible.sum(1)>1).any()):raise Reject('cap visibility')
         if ((abs(frames.astype(np.int16)-empty).max(-1)>10)&~keep).any():raise Reject('outside observed tray')
         if cap_evidence:cap_masks.append(visible[0])
         if track_evidence:track_masks.append(visible)

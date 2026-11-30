@@ -26,8 +26,8 @@ def visit_features(movie,empty,loc,app,mot):
 
 
 @torch.inference_mode()
-def stocks(root,c):
-    dest=root/'stock-features';dest.mkdir(exist_ok=True,parents=True)
+def stocks(root,c,reverse=False):
+    dest=root/('reverse-stock-features' if reverse else 'stock-features');dest.mkdir(exist_ok=True,parents=True)
     folder=root/'memory'/f'cell-{c}';ids=json.loads((folder/'manifest.json').read_text())['ids']
     nets=[networks(root.parent/'mixed-paint-lesson',s,False) for s in (0,1)]
     banks=[dict(ids=ids,rows=[],pair=[],features=[],available=[],motion=[],xy=[]) for _ in nets]
@@ -35,7 +35,9 @@ def stocks(root,c):
         with np.load(folder/f'{ident}.npz') as raw:
             z={k:raw[k] for k in ('box','hopper','closed','empty')}
             for p,name in enumerate(PAINTS):
-                z['movies']=raw[name];clips=z['movies'].reshape(8,5,128,128,3)
+                movie=raw[name]
+                z['movies']=movie[:,:,::-1].copy() if reverse else movie
+                clips=z['movies'].reshape(8,5,128,128,3)
                 for s,(det,mot,apps) in enumerate(nets):
                     b=banks[s];tr,_,xy=visible_tracks(z,det)
                     for o,v in enumerate(tr):

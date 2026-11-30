@@ -18,10 +18,10 @@ from motion_grouping.analyze import describe
 NAMES=('wide','near','rigid')
 
 
-def film(sid,c,rank):
+def film(sid,c,rank,paint_override=None):
     rng=np.random.default_rng(sid)
     b=scene(sid,c)
-    col=((.95,.54,.12,1.),(.26,.90,.55,1.))[rank%2]
+    col=paint_override if paint_override is not None else ((.95,.54,.12,1.),(.26,.90,.55,1.))[rank%2]
     b=b.model_copy(update={'objects':[o.model_copy(update={'color':col}) for o in b.objects]})
     tr=b.scene.box
     info=dict(box=box_tokens(b))

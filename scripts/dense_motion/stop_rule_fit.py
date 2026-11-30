@@ -48,7 +48,7 @@ def prepare(root,teacher_prefix='stop-teacher',lock_name=LOCK):
                     sets[s].append((x,y,weight));grid_loss[s]+=weight*loss
             if motion=='lateral':
                 original,taught,oracle=counts[f'{s}_1']
-                gates[s]=bool(taught-original>=6 and taught>=.9*oracle and inform[s]>=100)
+                gates[s] &= bool(taught-original>=6 and taught>=.9*oracle and inform[s]>=100)
             gates[s] &= verified>=90
         stats[motion]=dict(verified=verified,eligible_layouts=[len(v) for v in eligible],
                            informative_four_part_intermediate=inform.tolist(),complete={k:v.tolist() for k,v in counts.items()})

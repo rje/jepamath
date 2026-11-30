@@ -91,10 +91,12 @@ def collect_one(home,panel,motion,cell,rank,nets,heads,teacher_prefix="stop-teac
             path.with_name(f'{ident}.rejected').write_text((source/f'{ident}.rejected').read_text())
             return
         raise FileNotFoundError(source/name)
-    bank=read(source/name);num=3+(rank//4+cell)%2;paint=settings(101+cell,rank,num,False)
+    bank=read(source/name);num=3+(rank//4+cell)%2
+    held=panel not in (511,512)
+    paint=settings(101+cell,rank,num,held)
     fn=fixed_film if motion=='radial' else render
     rows={}
-    for q,coat in enumerate(coatings(ident,cell,rank,False)):
+    for q,coat in enumerate(coatings(ident,cell,rank,held)):
         for t in (0,1):
             film=fn(ident,cell,rank,num,paint,coat,sign=t)
             movies=film['movies'];frames=movies.reshape(-1,128,128,3)
@@ -128,7 +130,7 @@ if __name__=='__main__':
     heads=[load_reader(a.home/weights/f'{s}-{arm}-8000.pt') for s in (0,1)]
     prefix='stop-extra-teacher' if a.wider else 'stop-teacher'
     import time
-    for rank in range(a.fold,24,2):
+    for rank in range(a.fold,24 if a.panel in (511,512) else 16,2):
         ident=a.panel*1000000+a.cell*200000+rank*1000;folder=a.home/f'stopping-{a.panel}-{a.motion}'
         while not any((folder/f'{ident}{suffix}').exists() for suffix in ('.pkl.gz','.rejected')):time.sleep(4)
         collect_one(a.home,a.panel,a.motion,a.cell,rank,ns,heads,prefix)

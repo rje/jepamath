@@ -64,7 +64,10 @@ def assess(root,panel,teacher_prefix='stop-teacher'):
         gates[s]=bool(primary['vs_zero'][0]>=6 and primary['vs_global'][0]>=6 and primary['vs_global'][1]>0 and
                       primary['vs_shape'][0]>0 and summary[f'radial_{s}_1']['vs_zero'][0]>=-3 and
                       summary[f'lateral_{s}_0']['vs_zero'][0]>=-3 and min(verified.values())>=int(np.ceil(.9*layouts)))
-    return dict(panel=panel,layouts=layouts,verified=verified,systems=summary,seed_gates=gates,qualifies=all(gates.values()),order=names)
+    absolute=all(v['full']>=48 for v in summary.values()) if panel==524 else None
+    qualifies=all(gates.values()) and (panel!=524 or (absolute and min(verified.values())>=61))
+    return dict(panel=panel,layouts=layouts,verified=verified,systems=summary,seed_gates=gates,
+                absolute=absolute,qualifies=bool(qualifies),order=names)
 
 
 if __name__=='__main__':

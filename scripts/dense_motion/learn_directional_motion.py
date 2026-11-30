@@ -76,13 +76,13 @@ def prepare(root,panel=509):
     (Path(__file__).with_name('directional-motion-lock.json') if panel==509 else root/'bank-lock.json').write_text(json.dumps(lock,indent=2)+'\n')
 
 
-def train(root,out):
-    verify(root,'directional-motion-lock.json');out.mkdir(exist_ok=True,parents=True)
+def train(root,out,*,lock='directional-motion-lock.json',arms=ARMS):
+    verify(root,lock);out.mkdir(exist_ok=True,parents=True)
     for s in (0,1):
         with np.load(root/f'{s}.npz') as z:
             x=torch.from_numpy(z['x']).cuda();y=torch.from_numpy(z['y']).cuda();count=z['count'];table=z['table']
             center=torch.from_numpy(z['center']).cuda();scale=torch.from_numpy(z['scale']).cuda()
-        for j,arm in enumerate(ARMS):
+        for j,arm in enumerate(arms):
             path=out/f'{s}-{arm}-8000.pt'
             if path.exists():continue
             torch.manual_seed(517100+s);rng=np.random.default_rng(517201+s)
@@ -98,7 +98,7 @@ def train(root,out):
                 opt.zero_grad(set_to_none=True);loss.backward();opt.step()
                 if step%1000==0:
                     assert torch.isfinite(loss)
-                    print('directional_step',(s*4+j)*8000+step,s,arm,float(loss.detach()),flush=True)
+                    print('directional_step',(s*len(arms)+j)*8000+step,s,arm,float(loss.detach()),flush=True)
             save(path,net.state_dict())
 
 

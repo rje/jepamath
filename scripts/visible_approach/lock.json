@@ -1,0 +1,8 @@
+{
+  "candidate": "fixed_gray_split",
+  "plain0-fixed.pt": "c5802723ea6397ede8896fc69f2d531d14aa70d12ce3693a11893dcbef29a2bc",
+  "plain0-patch.pt": "b523afdfa59b7db4e81dc2ba7491e282d4e522a6e6921d54e890dd0e8b0bb75b",
+  "plain1-fixed.pt": "a1c8a31a8349b161cca149a326e097a8fe77f7aa1c0aa0c87b7859be3a8369ea",
+  "plain1-patch.pt": "43372c5b6e6d99b8831d518fd218b43b5e11029c789f0403c3d54c7dbb068fed",
+  "manifest.json": "82c242e54a3476dc6fd7ceae927ff6caf0a42e32e96da59ac9b213cd38b4991d"
+}

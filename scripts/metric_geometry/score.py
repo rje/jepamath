@@ -65,6 +65,31 @@ def vectors(head, bank):
     ).double()
 
 
+@torch.inference_mode()
+def score_heads(test, out, enc, det, hs, seed, device):
+    for index, (name, offsets) in enumerate((("primary", (0, 1, 2)), ("six", (2, 3)))):
+        banks = [
+            panel(test / name / fam, enc, det, offsets)
+            for fam in ("dominant", "dispersed")
+        ]
+        vals = dict(left_ids=banks[0][3], right_ids=banks[1][3])
+        for kind, regions in enumerate(("detected", "reference")):
+            counts = [torch.as_tensor(x[2][..., kind], device=device) for x in banks]
+            for pair, m in compare(*counts, offsets, tally_margins).items():
+                vals[("tally" if kind == 0 else "oracle") + "_" + pair] = m
+            for arm, h in hs.items():
+                embs = [vectors(h, bank[kind]) for bank in banks]
+                for rule in ("raw", "normalized"):
+                    x, y = [
+                        F.normalize(v, dim=-1) if rule == "normalized" else v
+                        for v in embs
+                    ]
+                    for pair, m in compare(x, y, offsets, squared_margin).items():
+                        vals[f"{arm}_{rule}_{regions}_{pair}"] = m
+        np.savez_compressed(out / f"{name}-{seed}.npz", **vals)
+        print("metric_step", seed * 12000 + 11000 + index, flush=True)
+
+
 def run(data, test, out, device):
     lock = read(Path(__file__).with_name("lock.json"))
     assert all(sha(test / n) == h for n, h in lock.items())
@@ -92,31 +117,7 @@ def run(data, test, out, device):
                     )
                 )
             hs[arm] = head
-        for index, (name, offsets) in enumerate(
-            (("primary", (0, 1, 2)), ("six", (2, 3)))
-        ):
-            banks = [
-                panel(test / name / fam, enc, det, offsets)
-                for fam in ("dominant", "dispersed")
-            ]
-            vals = dict(left_ids=banks[0][3], right_ids=banks[1][3])
-            for kind, regions in enumerate(("detected", "reference")):
-                counts = [
-                    torch.as_tensor(x[2][..., kind], device=device) for x in banks
-                ]
-                for pair, m in compare(*counts, offsets, tally_margins).items():
-                    vals[("tally" if kind == 0 else "oracle") + "_" + pair] = m
-                for arm, h in hs.items():
-                    embs = [vectors(h, bank[kind]) for bank in banks]
-                    for rule in ("raw", "normalized"):
-                        x, y = [
-                            F.normalize(v, dim=-1) if rule == "normalized" else v
-                            for v in embs
-                        ]
-                        for pair, m in compare(x, y, offsets, squared_margin).items():
-                            vals[f"{arm}_{rule}_{regions}_{pair}"] = m
-            np.savez_compressed(out / f"{name}-{seed}.npz", **vals)
-            print("metric_step", seed * 12000 + 11000 + index, flush=True)
+        score_heads(test, out, enc, det, hs, seed, device)
 
 
 if __name__ == "__main__":

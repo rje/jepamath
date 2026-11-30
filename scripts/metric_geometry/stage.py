@@ -8,26 +8,34 @@ from inventory_static.model import read
 from quantity_extension.render import signature
 
 
-def stage(root, six, older, shared):
+def stage(root, six, older=None, shared=None, alignment_fit=None):
     out = root / "bundle"
     out.mkdir(exist_ok=True)
     lock = {}
     checks = {}
     seeds = set()
+    if alignment_fit is not None:
+        seeds.update(
+            row["seed"]
+            for m in sorted(alignment_fit.glob("cell-*/manifest.json"))
+            for row in read(m)["rows"]
+        )
+        assert len(seeds) == 256
     with tarfile.open(out / "scenes.tar", "w") as dst:
 
         def store(n, b):
             add(dst, n, b)
             lock[n] = digest(b)
 
-        earlier = read(Path("scripts/quantity_lesson/score-lock.json"))
-        current = read(shared / "results/weights.json")
-        for seed in (0, 1):
-            for arm in ("varied", "branch", "shared"):
-                n = f"plain{seed}-{arm}.pt"
-                folder = older if arm == "varied" else shared
-                store(n, (folder / "results" / n).read_bytes())
-                assert lock[n] == (earlier if arm == "varied" else current)[n]
+        if alignment_fit is None:
+            earlier = read(Path("scripts/quantity_lesson/score-lock.json"))
+            current = read(shared / "results/weights.json")
+            for seed in (0, 1):
+                for arm in ("varied", "branch", "shared"):
+                    n = f"plain{seed}-{arm}.pt"
+                    folder = older if arm == "varied" else shared
+                    store(n, (folder / "results" / n).read_bytes())
+                    assert lock[n] == (earlier if arm == "varied" else current)[n]
         for name, src, offsets in (("primary", root, (0, 1, 2)), ("six", six, (2, 3))):
             pairs = 0
             for fam in ("dominant", "dispersed"):
@@ -85,11 +93,19 @@ def stage(root, six, older, shared):
                 opposed_layouts=opposed,
             )
     (root / "audit.json").write_text(json.dumps(checks, indent=2))
-    Path(__file__).with_name("lock.json").write_text(json.dumps(lock, indent=2) + "\n")
+    dest = (
+        Path(__file__).with_name("lock.json")
+        if alignment_fit is None
+        else Path("scripts/origin_alignment/test-lock.json")
+    )
+    dest.write_text(json.dumps(lock, indent=2) + "\n")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    for k in ("root", "six", "older", "shared"):
+    for k in ("root", "six"):
         p.add_argument(k, type=Path)
+    for k in ("older", "shared"):
+        p.add_argument(k, type=Path, nargs="?")
+    p.add_argument("--alignment-fit", type=Path)
     stage(**vars(p.parse_args()))

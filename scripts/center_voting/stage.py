@@ -4,7 +4,7 @@ import argparse, hashlib, io, json, tarfile
 from pathlib import Path
 
 
-def stage(root, lock_file):
+def stage(root, lock_file, extra_checkpoints=()):
     def add(t, k, b):
         entry = tarfile.TarInfo(k)
         entry.size = len(b)
@@ -42,6 +42,11 @@ def stage(root, lock_file):
             blob = file.read_bytes()
             add(out, file.name, blob)
             lock[file.name] = sha(blob)
+        for file in extra_checkpoints:
+            assert file.name not in lock
+            blob = file.read_bytes()
+            add(out, file.name, blob)
+            lock[file.name] = sha(blob)
         for k in ("dominant", "dispersed", "box", "cylinder"):
             pairs = []
             for f in sorted((root / k).glob("cell-*/manifest.json")):
@@ -62,5 +67,12 @@ if __name__ == "__main__":
     p.add_argument("root", type=Path)
     p.add_argument(
         "--lock-file", type=Path, default=Path(__file__).with_name("lock.json")
+    )
+    p.add_argument(
+        "--extra-checkpoint",
+        dest="extra_checkpoints",
+        type=Path,
+        action="append",
+        default=[],
     )
     stage(**vars(p.parse_args()))

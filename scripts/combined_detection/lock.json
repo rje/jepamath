@@ -1,0 +1,17 @@
+{
+  "plain0-spatial.pt": "8379663d5b32b8230f1dfb6197bce7b6f484c92543f5d6f9487af11678bb058f",
+  "plain1-spatial.pt": "89b5e19f511db54d405e708aa45c1eb592d08c7afe0e90af9280d73575ca377a",
+  "base": "9915f596f0f7d43953713e6ef9b19817de99efe0a29737b471b5408f55b2dfba",
+  "dev": "6200fddfb46f7fd6b044707e6a9fad76520a90a0aed51a0a4df65273292d168b",
+  "broader": "c79c974b78101a9ce7a63ac430cd52b46e523bbe25a444f4baae4ac53469d50b",
+  "plain0-broader-detector.pt": "f37bc673642ee854f0da90a877e0d95d88d682c2fbcd7029b65fef1b1a95d3fa",
+  "plain1-broader-detector.pt": "62059d22dea9600723cb5730812fddb5dfcc8f85a685fb9238cee59de27e5ece",
+  "plain0-voter.pt": "76b6eadea22881bed3ba7a2dbe52b3224c5ac97def4ba390bcffa242fadb15a3",
+  "plain1-voter.pt": "5940f227008230e59645cb1de914c0d1c1dd9583cdee5529a443483195cc90f1",
+  "plain0-variable-detector.pt": "666b28b4e67f9674ed20726d87e89168ab012c0713394847089a4725b79c44df",
+  "plain1-variable-detector.pt": "564f44a6426feb815249e21c5cd49487c822fdb0e589b812c37c64b8ff53b839",
+  "dominant": "94075f8e6367e91314fb9a8d6de06e8fd9f34ebd75f8be5f8091fc0ff41aa0a0",
+  "dispersed": "633f159a23be98d686f97a273fcae8134a83e64372f72f41159c84b577c6ec2c",
+  "box": "e0fbe2974898a025b174bb7c5c367def8ad399a6a5f15598b0cf68066036235b",
+  "cylinder": "96c1b3a2a3cd12a5acabb7e38427d0bbc37398c57283fb7754bfdaf063ead39d"
+}

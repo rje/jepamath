@@ -42,7 +42,7 @@ def supervision(data):
     )
 
 
-def fit(data, seed, steps=4000):
+def fit(data, seed, steps=4000, *, view_grids=None, view_schedule=None):
     torch.manual_seed(151780 + seed)
     device = data["grid"].device
     model = Detector().to(device)
@@ -53,9 +53,10 @@ def fit(data, seed, steps=4000):
     recent = []
     for i in range(steps):
         ix = torch.randint(len(y), (24,), device=device, generator=rng)
-        error = F.smooth_l1_loss(
-            8 * model(data["grid"][ix]), y[ix], reduction="none"
-        ).mean(1)
+        grid = (
+            data["grid"][ix] if view_grids is None else view_grids[view_schedule[i], ix]
+        )
+        error = F.smooth_l1_loss(8 * model(grid), y[ix], reduction="none").mean(1)
         loss = (error * w[ix]).sum((1, 2)).mean()
         opt.zero_grad(set_to_none=True)
         loss.backward()

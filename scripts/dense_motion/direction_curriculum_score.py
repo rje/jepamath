@@ -25,13 +25,13 @@ def batch_scores(net,features,still=False):
     return np.array(out)
 
 
-def read_clips(root,old,s,n,base=414):
+def read_clips(root,old,s,n,base=414,resident=None):
     ids=[];blocks=[];features=[]
     for c in range(4):
         z=np.load(root/f'cell-{c}.npz')
         for k,ident in enumerate(z['ids']):
             ids.append(ident)
-            clip=z[f'{s}_{k}'][0,1] if old else z[f'{s}_{n}_{k}']
+            clip=z[f'{s}_{k}'][0,1] if old else z[f'{s}_{resident or n}_{k}']
             for frames in clip:
                 count,pairs,x=candidates(frames)
                 blocks.append((count,pairs,len(features)))

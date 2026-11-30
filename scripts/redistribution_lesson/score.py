@@ -13,12 +13,10 @@ from set_trace.trace import panel
 
 
 @torch.inference_mode()
-def run(data, test, trained, out, device):
-    lock = read(Path(__file__).with_name("lock.json"))
-    assert all(
-        sha(test / n) == h
-        for n, h in read(Path(__file__).with_name("test-lock.json")).items()
-    )
+def run(data, test, trained, out, device, lesson="redistribution_lesson"):
+    package = Path(__file__).resolve().parent.parent / lesson
+    lock = read(package / "lock.json")
+    assert all(sha(test / n) == h for n, h in read(package / "test-lock.json").items())
     out.mkdir(exist_ok=True, parents=True)
     hashes = {}
     for s in (0, 1):
@@ -44,7 +42,11 @@ def run(data, test, trained, out, device):
                 *[torch.as_tensor(bank[2][..., i], device=device) for bank in (l, r)],
                 tally_margins,
             )
-        for arm in ("steady", "switched"):
+        for arm in (
+            ("branch", "shared")
+            if lesson == "shared_origin"
+            else ("steady", "switched")
+        ):
             n = f"plain{s}-{arm}.pt"
             hashes[n] = sha(trained / n)
             head = Comparator("sum").to(device).eval()
@@ -64,4 +66,9 @@ if __name__ == "__main__":
     for k in ("data", "test", "trained", "out"):
         p.add_argument(k, type=Path)
     p.add_argument("--device", default="cuda")
+    p.add_argument(
+        "--lesson",
+        choices=("redistribution_lesson", "shared_origin"),
+        default="redistribution_lesson",
+    )
     run(**vars(p.parse_args()))

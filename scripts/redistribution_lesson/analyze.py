@@ -8,7 +8,10 @@ from motion_grouping.analyze import describe
 from quantity_lesson.analyze import summarize
 
 
-def run(root):
+def run(root, lesson="redistribution_lesson"):
+    control, treatment = (
+        ("branch", "shared") if lesson == "shared_origin" else ("steady", "switched")
+    )
     rng = np.random.default_rng(235830)
     draw = np.concatenate(
         [rng.integers(32 * c, 32 * (c + 1), (10000, 32)) for c in range(4)], axis=1
@@ -36,29 +39,29 @@ def run(root):
             for k in (
                 "oracle",
                 "tally",
-                "steady_detected",
-                "switched_detected",
-                "steady_reference",
-                "switched_reference",
+                control + "_detected",
+                treatment + "_detected",
+                control + "_reference",
+                treatment + "_reference",
             ):
                 vals[k], stats[k] = summarize(z, (0, 1, 2), draw, k)
             assert all(np.all(v == 1) for v in vals["oracle"].values())
             diff = {
-                key: describe(vals["switched_detected"][key] - v, draw)
-                for key, v in vals["steady_detected"].items()
+                key: describe(vals[treatment + "_detected"][key] - v, draw)
+                for key, v in vals[control + "_detected"].items()
             }
             out[seed] = dict(
                 systems=stats,
-                paired_switched_minus_steady=diff,
+                **{"paired_" + treatment + "_minus_" + control: diff},
                 benefit=diff["cross"][0] >= 0.05 and diff["cross"][1] > 0,
                 retention=diff["same_0"][1] > -0.05,
-                absolute=stats["switched_detected"]["all_bounds_pass"],
+                absolute=stats[treatment + "_detected"]["all_bounds_pass"],
             )
             print(
                 seed,
                 [
                     (k, stats[k]["measures"]["cross"])
-                    for k in ("steady_detected", "switched_detected", "tally")
+                    for k in (control + "_detected", treatment + "_detected", "tally")
                 ],
                 diff["cross"],
                 flush=True,
@@ -69,4 +72,9 @@ def run(root):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("root", type=Path)
+    p.add_argument(
+        "--lesson",
+        choices=("redistribution_lesson", "shared_origin"),
+        default="redistribution_lesson",
+    )
     run(**vars(p.parse_args()))

@@ -22,7 +22,7 @@ def outcomes(v):
     )
 
 
-def run(root):
+def run(root, perimeter=False):
     rng = np.random.default_rng(231021)
     draw = np.concatenate(
         [rng.integers(16 * c, 16 * (c + 1), (10000, 16)) for c in range(4)], axis=1
@@ -34,9 +34,12 @@ def run(root):
         for r, v in enumerate(
             [
                 v
-                for v in read(root / "confirmation" / f"cell-{c}" / "manifest.json")[
-                    "rows"
-                ]
+                for v in read(
+                    root
+                    / ("qualified" if perimeter else "confirmation")
+                    / f"cell-{c}"
+                    / "manifest.json"
+                )["rows"]
                 if v["family"] == fam
             ]
         )
@@ -79,9 +82,15 @@ def run(root):
                     for k in ("enlarged_five", "added_six", "both")
                 ),
             )
-            assert np.array_equal(values["centroid_detected"]["order"], values["varied_detected"]["order"])
-            centroid_gain = values["centroid_detected"]["both"] - values["varied_detected"]["both"]
-            report[s]["paired_centroid_gain"] = describe(centroid_gain.reshape(64, -1).mean(1), draw)
+            assert np.array_equal(
+                values["centroid_detected"]["order"], values["varied_detected"]["order"]
+            )
+            centroid_gain = (
+                values["centroid_detected"]["both"] - values["varied_detected"]["both"]
+            )
+            report[s]["paired_centroid_gain"] = describe(
+                centroid_gain.reshape(64, -1).mean(1), draw
+            )
             print(
                 s,
                 {
@@ -98,4 +107,5 @@ def run(root):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("root", type=Path)
+    p.add_argument("--perimeter", action="store_true")
     run(**vars(p.parse_args()))

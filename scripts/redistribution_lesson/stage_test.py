@@ -8,7 +8,7 @@ from inventory_static.model import read
 from quantity_extension.render import signature
 
 
-def run(root):
+def run(root, lesson="redistribution_lesson"):
     out = root / "test-bundle"
     out.mkdir(exist_ok=True)
     lock = {}
@@ -79,7 +79,7 @@ def run(root):
             indent=2,
         )
     )
-    Path(__file__).with_name("test-lock.json").write_text(
+    (Path(__file__).resolve().parent.parent / lesson / "test-lock.json").write_text(
         json.dumps(lock, indent=2) + "\n"
     )
 
@@ -87,4 +87,9 @@ def run(root):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("root", type=Path)
+    p.add_argument(
+        "--lesson",
+        choices=("redistribution_lesson", "shared_origin"),
+        default="redistribution_lesson",
+    )
     run(**vars(p.parse_args()))

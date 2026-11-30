@@ -21,8 +21,12 @@ def margins(query, bank):
 
 
 @torch.inference_mode()
-def run(data, out, device):
-    lock = read(Path(__file__).with_name("lock.json"))
+def run(data, out, device, perimeter=False):
+    lock = read(
+        Path(__file__).resolve().parent.parent
+        / ("perimeter_edit" if perimeter else "quantity_material")
+        / "lock.json"
+    )
     assert all(sha(data / n) == h for n, h in lock.items())
     rows = sorted(read(data / "rows.json"))
     assert len(rows) == 128 and all(
@@ -88,7 +92,9 @@ def run(data, out, device):
                 if arm == "varied":
                     norm2 = bank.double().mean(1).square().sum(-1)
                     shift = ((norm2[:, 1] - norm2[:, 0]) / 2).cpu().numpy()
-                    report["centroid_" + tag] = score.astype(np.float64) + shift[:, None, None]
+                    report["centroid_" + tag] = (
+                        score.astype(np.float64) + shift[:, None, None]
+                    )
             print("material_step", seed * 2 + index + 1, flush=True)
         np.savez_compressed(out / f"plain{seed}.npz", **report)
 
@@ -98,4 +104,5 @@ if __name__ == "__main__":
     for k in ("data", "out"):
         p.add_argument(k, type=Path)
     p.add_argument("--device", default="cuda")
+    p.add_argument("--perimeter", action="store_true")
     run(**vars(p.parse_args()))

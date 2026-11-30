@@ -1,5 +1,8 @@
 """Match both area and boundary increments by lengthening one thin piece or adding a piece."""
 
+from concurrent.futures import ProcessPoolExecutor
+from itertools import islice
+import io
 import argparse, json
 from collections import Counter
 from pathlib import Path
@@ -26,13 +29,13 @@ def create(base, parts, original, empty, keep, rng):
             ok[ignore] = True
         return ok.all() and (abs(p) + d + 0.004 < inner).all()
 
-    candidates = np.flatnonzero((dims.min(1) >= 0.0025) & (dims.min(1) <= 0.008))
+    candidates = np.flatnonzero((dims.min(1) >= 0.0025) & (dims.min(1) <= 0.018))
     for target in rng.permutation(candidates):
         point, dim = parts[target]
         axis = int(np.argmax(dim))
         w = dim[1 - axis]
         for attempt in range(16):
-            ratio = rng.uniform(0.6, 1.7)
+            ratio = np.exp(rng.uniform(-1.1, 1.1))
             newdim = w * np.array([1 + ratio, 1 + 1 / ratio])
             if rng.integers(2):
                 newdim = newdim[::-1]
@@ -102,72 +105,96 @@ def create(base, parts, original, empty, keep, rng):
     return None
 
 
+def candidate(task):
+    cell, fam, ext, book, edits = task
+    rejected = Counter()
+    sid = book["seed"]
+    assert sid == edits["seed"]
+    rng = np.random.default_rng([sid, 236051])
+    base = scene(sid, cell)
+    with np.load(ext / f"{sid}.npz") as z:
+        keep = z["box"].repeat(8, 0).repeat(8, 1) & ~z["hopper"]
+        trials = []
+        for role in (0, 1):
+            off = 2 - role
+            for idx in rng.permutation(5):
+                stock = book["displays"][idx][role]
+                extra = edits["pairs"][idx]
+                parts = list(
+                    zip(
+                        np.array(stock["xy_m"]),
+                        np.array(stock["half_extents_m"])[:, :2],
+                        strict=True,
+                    )
+                )
+                parts.extend(
+                    zip(
+                        np.array(extra["centers"][:off]),
+                        np.array(extra["half_sizes"][:off]),
+                        strict=True,
+                    )
+                )
+                found = create(
+                    base,
+                    parts,
+                    z["frames"][off, idx, role],
+                    z["empty"],
+                    keep,
+                    rng,
+                )
+                if found is not None:
+                    img, meta = found
+                    trials.append((img, dict(index=int(idx), role=role, **meta)))
+                    break
+                rejected["stock"] += 1
+        if len(trials) < 2:
+            rejected["layout"] += 1
+            return None, None, rejected
+        blob = io.BytesIO()
+        np.savez_compressed(
+            blob,
+            frames=np.stack([v[0] for v in trials]),
+            **{k: z[k] for k in ("box", "empty", "ring", "hopper")},
+        )
+    return (
+        dict(seed=sid, family=fam, trials=[v[1] for v in trials]),
+        blob.getvalue(),
+        rejected,
+    )
+
+
 def run(source, dest, cell, count):
     folder = dest / f"cell-{cell}"
     folder.mkdir(parents=True, exist_ok=True)
     rows = []
     rejected = Counter()
-    for fam in ("dominant", "dispersed"):
-        src = source / "source" / fam / f"cell-{cell}"
-        ext = source / "test" / fam / f"cell-{cell}"
-        for book, edits in zip(
-            read(src / "manifest.json")["rows"],
-            read(ext / "manifest.json")["rows"],
-            strict=True,
-        ):
-            sid = book["seed"]
-            assert sid == edits["seed"]
-            rng = np.random.default_rng([sid, 236051])
-            base = scene(sid, cell)
-            with np.load(ext / f"{sid}.npz") as z:
-                keep = z["box"].repeat(8, 0).repeat(8, 1) & ~z["hopper"]
-                trials = []
-                for role in (0, 1):
-                    off = 2 - role
-                    for idx in rng.permutation(5):
-                        stock = book["displays"][idx][role]
-                        extra = edits["pairs"][idx]
-                        parts = list(
-                            zip(
-                                np.array(stock["xy_m"]),
-                                np.array(stock["half_extents_m"])[:, :2],
-                                strict=True,
-                            )
-                        )
-                        parts.extend(
-                            zip(
-                                np.array(extra["centers"][:off]),
-                                np.array(extra["half_sizes"][:off]),
-                                strict=True,
-                            )
-                        )
-                        found = create(
-                            base,
-                            parts,
-                            z["frames"][off, idx, role],
-                            z["empty"],
-                            keep,
-                            rng,
-                        )
-                        if found is not None:
-                            img, meta = found
-                            trials.append(
-                                (img, dict(index=int(idx), role=role, **meta))
-                            )
-                            break
-                        rejected["stock"] += 1
-                if len(trials) < 2:
-                    rejected["layout"] += 1
-                    continue
-                np.savez_compressed(
-                    folder / f"{sid}.npz",
-                    frames=np.stack([v[0] for v in trials]),
-                    **{k: z[k] for k in ("box", "empty", "ring", "hopper")},
-                )
-            rows.append(dict(seed=sid, family=fam, trials=[v[1] for v in trials]))
-            if sum(v["family"] == fam for v in rows) == count:
-                break
-        assert sum(v["family"] == fam for v in rows) == count
+    with ProcessPoolExecutor(max_workers=4) as pool:
+        for fam in ("dominant", "dispersed"):
+            src = source / "source" / fam / f"cell-{cell}"
+            ext = source / "test" / fam / f"cell-{cell}"
+            pairs = zip(
+                read(src / "manifest.json")["rows"],
+                read(ext / "manifest.json")["rows"],
+                strict=True,
+            )
+            accepted = 0
+            while accepted < count:
+                batch = list(islice(pairs, 4))
+                if not batch:
+                    raise RuntimeError(
+                        f"incomplete {fam} cell {cell}: {accepted}/{count}"
+                    )
+                for row, blob, misses in pool.map(
+                    candidate, [(cell, fam, ext, book, edits) for book, edits in batch]
+                ):
+                    rejected.update(misses)
+                    if row is None:
+                        continue
+                    (folder / f"{row['seed']}.npz").write_bytes(blob)
+                    rows.append(row)
+                    accepted += 1
+                    if accepted == count:
+                        break
     (folder / "manifest.json").write_text(
         json.dumps(dict(rows=rows, rejected=rejected))
     )

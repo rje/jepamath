@@ -6,7 +6,7 @@ from geometry_lesson.stage import add, digest
 from inventory_static.model import read
 
 
-def stage(root, weights):
+def stage(root, weights, lesson="redistribution_lesson"):
     a = read(root / "fit/audit.json")
     assert a["cue_pass"] and a["layouts"] == 256 and a["min_core"] >= 8
     assert a["stock_counts"] == {"2": 256, "3": 768, "4": 768, "5": 256}
@@ -33,11 +33,18 @@ def stage(root, weights):
                 rows.append(n)
         assert len(set(rows)) == len(rows) == 256
         store("rows.json", json.dumps(rows).encode())
-    Path(__file__).with_name("lock.json").write_text(json.dumps(lock, indent=2) + "\n")
+    (Path(__file__).resolve().parent.parent / lesson / "lock.json").write_text(
+        json.dumps(lock, indent=2) + "\n"
+    )
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     for k in ("root", "weights"):
         p.add_argument(k, type=Path)
+    p.add_argument(
+        "--lesson",
+        choices=("redistribution_lesson", "shared_origin"),
+        default="redistribution_lesson",
+    )
     stage(**vars(p.parse_args()))

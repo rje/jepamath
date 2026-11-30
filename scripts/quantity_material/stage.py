@@ -6,15 +6,18 @@ import numpy as np
 from scipy.ndimage import label
 from geometry_lesson.stage import add, digest
 from inventory_static.model import read
+from quantity_material.cues import describe
 
 
-def stage(root, trained, weights):
+def stage(root, trained, weights, perimeter=False):
     out = root / "bundle"
     out.mkdir(exist_ok=True)
     prior = read(Path("scripts/quantity_lesson/score-lock.json"))
     lock = {}
     rows = []
     pixels = []
+    outlines = []
+    panel = "qualified" if perimeter else "confirmation"
     seen = set()
     with tarfile.open(out / "scenes.tar", "w") as tar:
 
@@ -33,14 +36,18 @@ def stage(root, trained, weights):
                 )
                 assert lock[n] == prior[n]
         for cell in range(4):
-            folder = root / "confirmation" / f"cell-{cell}"
+            folder = root / panel / f"cell-{cell}"
             book = read(folder / "manifest.json")["rows"]
             for fam in ("dominant", "dispersed"):
                 sel = [r for r in book if r["family"] == fam]
                 assert len(sel) == 16
-                src = root / "test" / fam / f"cell-{cell}"
-                specs = {r["seed"]: r for r in read(src / "manifest.json")["rows"]}
                 for rank, r in enumerate(sel):
+                    source = Path(r["source"]) if perimeter else root
+                    src = source / "test" / fam / f"cell-{cell}"
+                    specs = {
+                        item["seed"]: item
+                        for item in read(src / "manifest.json")["rows"]
+                    }
                     sid = r["seed"]
                     assert sid not in seen
                     seen.add(sid)
@@ -66,20 +73,64 @@ def stage(root, trained, weights):
                             ]
                             assert not (m[0] & ~m[1:]).any()
                             difference = m[1:].sum((1, 2)) - m[0].sum()
-                            assert (difference == trial["pixels"]).all() and difference[
+                            expected_px = trial["area_px" if perimeter else "pixels"]
+                            assert (difference == expected_px).all() and difference[
                                 0
                             ] >= 8
-                            orig = specs[sid]["pairs"][idx]["half_sizes"][0]
-                            v1 = (
-                                4
-                                * 0.018
-                                * (np.prod(trial["grown_dims"]) - np.prod(orig))
-                            )
-                            v2 = 4 * 0.018 * np.prod(trial["added_dims"])
+                            if perimeter:
+                                raw = source / "source" / fam / f"cell-{cell}"
+                                source_row = next(
+                                    item
+                                    for item in read(raw / "manifest.json")["rows"]
+                                    if item["seed"] == sid
+                                )
+                                dims = source_row["displays"][idx][role][
+                                    "half_extents_m"
+                                ]
+                                all_dims = [v[:2] for v in dims] + specs[sid]["pairs"][
+                                    idx
+                                ]["half_sizes"][: 2 - role]
+                                orig = np.array(all_dims[trial["target"]])
+                                assert np.array_equal(orig, trial["old_dims"])
+                                added = np.array(trial["new_dims"])
+                                grown = np.array(trial["grown_dims"])
+                                assert np.isclose(
+                                    grown.sum() - orig.sum(),
+                                    added.sum(),
+                                    rtol=1e-8,
+                                    atol=1e-12,
+                                )
+                                cue = describe(m)
+                                assert (
+                                    np.array_equal(cue[1], cue[2])
+                                    and cue[1, 1] - cue[0, 1] == trial["perimeter_px"]
+                                )
+                                outlines.append(int(cue[1, 1] - cue[0, 1]))
+                                bank = describe(
+                                    (
+                                        abs(
+                                            z["frames"][2].astype(np.int16) - z["empty"]
+                                        ).max(-1)
+                                        > 10
+                                    )
+                                    & keep
+                                )
+                                assert np.array_equal(bank[:, 0], bank[:, 1])
+                            else:
+                                orig = specs[sid]["pairs"][idx]["half_sizes"][0]
+                                grown = np.array(trial["grown_dims"])
+                                added = np.array(trial["added_dims"])
+                                assert np.isclose(
+                                    4 * 0.018 * added.prod(),
+                                    trial["added_volume_m3"],
+                                    rtol=1e-8,
+                                    atol=1e-12,
+                                )
                             assert np.isclose(
-                                v1, v2, rtol=1e-8, atol=1e-12
-                            ) and np.isclose(
-                                v2, trial["added_volume_m3"], rtol=1e-8, atol=1e-12
+                                grown.prod() - np.prod(orig),
+                                added.prod(),
+                                rtol=1e-8,
+                                atol=1e-12,
                             )
                             pixels.append(int(difference[0]))
                         b = io.BytesIO()
@@ -100,15 +151,22 @@ def stage(root, trained, weights):
                 min_pixels=min(pixels),
                 median_pixels=float(np.median(pixels)),
                 max_pixels=max(pixels),
+                perimeter_matched_triplets=len(outlines),
             ),
             indent=2,
         )
     )
-    Path(__file__).with_name("lock.json").write_text(json.dumps(lock, indent=2) + "\n")
+    lock_path = (
+        Path(__file__).resolve().parent.parent
+        / ("perimeter_edit" if perimeter else "quantity_material")
+        / "lock.json"
+    )
+    lock_path.write_text(json.dumps(lock, indent=2) + "\n")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     for k in ("root", "trained", "weights"):
         p.add_argument(k, type=Path)
+    p.add_argument("--perimeter", action="store_true")
     stage(**vars(p.parse_args()))

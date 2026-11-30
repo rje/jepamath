@@ -35,7 +35,7 @@ def distance_features(dist,visible):
 
 
 @torch.inference_mode()
-def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coat_reserved=None):
+def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coat_reserved=None,marker_readout=None):
     from functools import partial
     renderer=renderer or fixed_film
     h=root.parent;nets=networks(h);models=[]
@@ -72,7 +72,8 @@ def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coa
                 z=clips[q,t];np.testing.assert_array_equal(z['movies'][:,0],np.broadcast_to(origin_image,z['movies'][:,0].shape))
                 frames=z['movies'].reshape(-1,128,128,3);keep=window(z)
                 for s,(mark,cut,appearance) in enumerate(nets):
-                    heat=mark(torch.from_numpy(frames))[:,0].sigmoid().numpy()
+                    obs=torch.from_numpy(frames)
+                    heat=mark(obs)[:,0].sigmoid().numpy() if marker_readout is None else marker_readout(mark,obs)
                     positions=[];masks=[];offsets=[];patches=[];origins=[]
                     for hmap,im in zip(heat,frames):
                         marks=locations(hmap,keep,'centroid',cut)

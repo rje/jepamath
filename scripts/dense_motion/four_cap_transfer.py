@@ -11,8 +11,10 @@ from dense_motion.covered_assemblies import model,BindingModel,patches,patch_sco
 ARMS=('start','reference','mixed')
 
 
-def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False,require_cap_visibility=True,steady_phase=False,turn_scale=1.,all_departures=False,contact=None,lateral_nudge=0):
-    if lateral_nudge and (lateral_nudge not in (-1,1) or not nudge or expansion is not None or contact is not None):
+def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False,require_cap_visibility=True,steady_phase=False,turn_scale=1.,all_departures=False,contact=None,lateral_nudge=0,oblique_angle=0.):
+    if oblique_angle and (lateral_nudge or not np.isfinite(oblique_angle) or abs(oblique_angle)>=90):
+        raise ValueError('oblique angle must be between -90 and 90 degrees')
+    if (lateral_nudge or oblique_angle) and (lateral_nudge not in (-1,0,1) or not nudge or expansion is not None or contact is not None):
         raise ValueError('lateral nudge requires an independently moving ordinary assembly')
     if contact is not None:
         target,side=contact
@@ -75,9 +77,14 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
                 base=np.zeros((n,2))
                 for i,parent in enumerate(parents):base[i+1]=base[parent]+lens[i]*axes[i]
                 points=center+time/4*movement+(base-base.mean(0))
-            if lateral_nudge and phase and any(bits):
+            if (lateral_nudge or oblique_angle) and phase and any(bits):
                 radial=(np.asarray(bits)*steps*phase)[:,None]*axes
-                sideways=lateral_nudge*radial[:,[1,0]]*[-1,1]
+                perpendicular=radial[:,[1,0]]*[-1,1]
+                if oblique_angle:
+                    angle=np.deg2rad(oblique_angle)
+                    sideways=np.cos(angle)*radial+np.sin(angle)*perpendicular
+                else:
+                    sideways=lateral_nudge*perpendicular
                 offset=np.zeros_like(points)
                 for j,parent in enumerate(parents):
                     offset[j+1]=offset[parent]+sideways[j]-radial[j]

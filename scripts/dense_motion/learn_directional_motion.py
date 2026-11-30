@@ -102,8 +102,8 @@ def train(root,out):
             save(path,net.state_dict())
 
 
-def assess(root,weights):
-    from dense_motion.passive_contact_score import load_reader,evaluate
+def frozen_readers(root,weights):
+    from dense_motion.passive_contact_score import load_reader
     home=root.parent;models={}
     for s,cut in enumerate((2.,1.)):
         net=load_reader(home/'passive-scale-513/results'/f'{s}-288-8000.pt')
@@ -119,6 +119,12 @@ def assess(root,weights):
             if a.endswith('old'):
                 models[s,a]=lambda x,net=net:net(torch.cat((x[:,:-12],net.center[-12:].expand(len(x),12)),1))
             else:models[s,a]=net
+    return models
+
+
+def assess(root,weights):
+    from dense_motion.passive_contact_score import evaluate
+    home=root.parent;models=frozen_readers(root,weights)
     names=(*ARMS,'calibrated','motion_veto');results={};comp={}
     for regime in ('radial','lateral'):
         dest=root/regime;dest.mkdir(exist_ok=True)

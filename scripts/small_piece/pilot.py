@@ -6,7 +6,9 @@ import numpy as np
 from geometry_lesson.render import shoot, Reject
 
 
-def run(root, base, cell, per_cell):
+def run(root, base, cell, per_cell, tiny=False):
+    if tiny and per_cell % 8:
+        raise ValueError("Use all four counts in each projected-area band")
     folders = [root / arm / f"cell-{cell}" for arm in ("ordinary", "small")]
     for f in folders:
         f.mkdir(exist_ok=True, parents=True)
@@ -16,10 +18,16 @@ def run(root, base, cell, per_cell):
         seed = base + 10000 * cell + offset
         n = 2 + len(stats) % 4
         try:
-            c, t, metadata = shoot(seed, cell, n, False, False, shrink=True)
+            lo, hi = (
+                ((11, 19) if len(stats) % 8 < 4 else (20, 29)) if tiny else (30, 41)
+            )
+            scale = (0.0035, 0.0085) if tiny else (0.008, 0.012)
+            c, t, metadata = shoot(
+                seed, cell, n, False, False, shrink=True, shrink_range=scale
+            )
             j = metadata["focal"]
             ca, ta = (int(item[0]["reference"][j].sum()) for item in (c, t))
-            if ca < 50 or not 30 <= ta <= 41:
+            if ca < 50 or not lo <= ta <= hi:
                 raise Reject("projected focal area")
         except Reject as err:
             key = str(err)
@@ -45,4 +53,5 @@ if __name__ == "__main__":
     p.add_argument("root", type=Path)
     for arg in ("base", "cell", "per_cell"):
         p.add_argument(arg, type=int)
+    p.add_argument("--tiny", action="store_true")
     run(**vars(p.parse_args()))

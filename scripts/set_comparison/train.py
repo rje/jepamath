@@ -24,9 +24,12 @@ def objects(frames, z, enc, det, *, reference=False):
         fg = (np.abs(frames.astype(np.int16) - z["empty"]).max(-1) > 10) & keep
     else:
         fg = (det(grid).sigmoid()[:, 0].cpu().numpy() >= 0.5) & keep
+    return region_features(grid, (masks(plane, not reference) for plane in fg))
+
+
+def region_features(grid, partitions):
     sets = []
-    for i, plane in enumerate(fg):
-        pieces = masks(plane, not reference)
+    for i, pieces in enumerate(partitions):
         if not len(pieces):
             sets.append(grid.new_empty((0, 384)))
             continue

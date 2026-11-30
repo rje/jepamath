@@ -61,7 +61,7 @@ def scan(area, priority=None):
     return np.stack(found, axis=1) if found else np.empty((batch, 0), dtype=int)
 
 
-def sufficient(area, xy, valid):
+def sufficient(area, xy, valid, tolerance=None):
     keep = valid.copy()
     refs = np.zeros_like(xy)
     maxima = np.zeros_like(area)
@@ -73,7 +73,9 @@ def sufficient(area, xy, valid):
         nearest = dist.argmin(1)
         fresh = dist[rows, nearest] > 12
         idx = np.where(fresh, sites, nearest)
-        keep[:, j] &= area[:, j] >= .8 * maxima[rows, idx]
+        prior = maxima[rows, idx]
+        minimum = .8 * prior if tolerance is None else prior - tolerance
+        keep[:, j] &= area[:, j] >= minimum
         # Keep the centroid of the most complete observation at this site.
         better = valid[:, j] & (area[:, j] > maxima[rows, idx])
         refs[rows[better], idx[better]] = xy[better, j]
@@ -96,12 +98,12 @@ def metrics(pred, labels):
 
 
 @torch.inference_mode()
-def run(root, learned=None):
+def run(root, learned=None, tolerance=None):
     stable = [(tuple(2*j+n-1 for j,n in zip(sites, counts, strict=True)), stock)
               for counts,sites,_,stock in histories()]
     panels = [('stable', stable), ('revised', [r for pair in schedule() for r in pair])]
     weights = np.load(root.parent / 'revisit-gate/results/weights.npz')
-    records, trace, ids = {}, {}, []
+    records, trace, writes, ids = {}, {}, {}, []
     for camera in range(4):
         folder = root / 'held' if learned is not None else root
         data = np.load(folder / f'cell-{camera}.npz')
@@ -146,12 +148,24 @@ def run(root, learned=None):
                                 timing = scan(area[frames], quality[frames])
                                 seen = timing >= 0
                                 index = np.take_along_axis(frames, timing.clip(0), axis=1)
-                                for suffix, mask in [('all', seen), ('trusted', seen & (quality[index] >= .8))]:
+                                policies = [('all', seen), ('trusted', seen & (quality[index] >= .8))]
+                                slots = np.arange(seen.shape[1])[None,:]
+                                inserted = np.zeros_like(seen)
+                                if mode != 'full':
+                                    pos = 0 if mode == 'prefix' else (seen.sum(1)-1)[:,None]
+                                    inserted = seen & (slots == pos)
+                                if tolerance is not None and arm == 'future':
+                                    policies.extend([('relative', sufficient(quality[index],xy[index],seen,tolerance[str(seed)])),
+                                                     ('drop_inserted', seen & ~inserted)])
+                                for suffix, mask in policies:
                                     pred = forecast(data[f'v{seed}'][k][index], xy[index], mask,
                                                     weights[f'{seed}_supplement'])
                                     name = f'{seed}_{key}_{arm}_{suffix}'
                                     records.setdefault(name, []).append(metrics(pred, labels))
-    base = 405 if learned is not None else 403
+                                    writes.setdefault(name, []).append([
+                                        float(((~mask)&(seen&~inserted)).sum()/seq.size),
+                                        float((mask&inserted).sum()/len(seq))])
+    base = 407 if tolerance is not None else 405 if learned is not None else 403
     assert len(set(ids)) == 64 and all(i//1000000 == base for i in ids)
     rd = draws(4, 16, base*1000+311)
     def summarize(bank, names):
@@ -162,6 +176,8 @@ def run(root, learned=None):
     gates = {}
     for key, scores in summary.items():
         expected = '_filtered' if learned is None else '_future_trusted'
+        if tolerance is not None:
+            expected = '_future_relative'
         if key.endswith(expected):
             oracle = key.removesuffix(expected) + '_oracle'
             loss = np.array(records[oracle])[:,1] - np.array(records[key])[:,1]
@@ -179,10 +195,16 @@ def run(root, learned=None):
                                  np.array(records[prefix+'filtered'])[:,1])
             effect = describe(np.mean(gains,axis=0), rd)
             effects[f'{seed}_suffix_gain'] = effect
-            gates[f'{seed}_suffix_gain'] = effect[0] >= .10 and effect[1] > 0
-    np.savez_compressed(root/'layouts.npz', ids=ids, **records, **trace)
+            if tolerance is None:
+                gates[f'{seed}_suffix_gain'] = effect[0] >= .10 and effect[1] > 0
+    if tolerance is not None:
+        for key in gates:
+            prefix = key.removesuffix('relative')
+            effects[key+'_minus_absolute'] = describe(np.array(records[key])[:,1] -
+                                                     np.array(records[prefix+'trusted'])[:,1],rd)
+    np.savez_compressed(root/'layouts.npz', ids=ids, **records, **trace, **{'writes_'+k:v for k,v in writes.items()})
     (root/'summary.json').write_text(json.dumps(dict(systems=summary, diagnostics=diagnostics,
-                                     gates=gates, effects=effects, qualify=all(gates.values())), indent=2)+'\n')
+                                     writes=summarize(writes,['regular_rejected','partial_kept']), gates=gates, effects=effects, qualify=all(gates.values())), indent=2)+'\n')
 
 
 if __name__ == '__main__':

@@ -9,8 +9,8 @@ from dense_motion.three_covers import build, Reject
 from dense_motion.shutter_pack import run as measure
 
 
-def pack(root, camera, train):
-    base, n = (404, 24) if train else (405, 16)
+def pack(root, camera, train, test_base=405):
+    base, n = (404, 24) if train else (test_base, 16)
     folder = root / ('upload' if train else 'held')
     folder.mkdir(exist_ok=True, parents=True)
     ids, crops, scores, failures = [], [], [], Counter()
@@ -54,5 +54,6 @@ if __name__ == '__main__':
     p.add_argument('root',type=Path)
     p.add_argument('camera',type=int)
     p.add_argument('--train',action='store_true')
+    p.add_argument('--test-base',type=int,default=405)
     a=p.parse_args()
-    pack(a.root,a.camera,a.train)
+    pack(a.root,a.camera,a.train,a.test_base)

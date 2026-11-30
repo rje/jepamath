@@ -17,13 +17,16 @@ from resize_lesson.fit import schedule
 
 
 @torch.no_grad()
-def objects(frames, z, enc, det):
+def objects(frames, z, enc, det, *, reference=False):
     grid = frame_grid(view(frames, "gray"), z, enc)
     keep = z["box"].repeat(8, 0).repeat(8, 1) & ~z["hopper"]
-    fg = (det(grid).sigmoid()[:, 0].cpu().numpy() >= 0.5) & keep
+    if reference:
+        fg = (np.abs(frames.astype(np.int16) - z["empty"]).max(-1) > 10) & keep
+    else:
+        fg = (det(grid).sigmoid()[:, 0].cpu().numpy() >= 0.5) & keep
     sets = []
     for i, plane in enumerate(fg):
-        pieces = masks(plane, True)
+        pieces = masks(plane, not reference)
         if not len(pieces):
             sets.append(grid.new_empty((0, 384)))
             continue

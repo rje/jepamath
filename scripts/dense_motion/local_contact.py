@@ -53,7 +53,7 @@ def scenes(ident,c,rank,n,paint,coats,first_draw=False):
 
 
 @torch.inference_mode()
-def collect(root,panel,c,fold,first_draw=False,only_rank=None):
+def collect(root,panel,c,fold,first_draw=False,only_rank=None,*,marker_readout=None,select_marker=None):
     nets=networks(root.parent);slots={507:8,508:16,509:24,511:24,512:24}[panel];reserved=panel==508
     for rank in (range(fold,slots,2) if only_rank is None else (only_rank,)):
         prefix=panel*1000000+c*200000+rank*1000
@@ -76,7 +76,9 @@ def collect(root,panel,c,fold,first_draw=False,only_rank=None):
         for q,z in films.items():
             im=z['movies'][0,0];keep=window(z)
             for s,(net,cut,_) in enumerate(nets):
-                h=net(torch.from_numpy(im[None]))[0,0].sigmoid().numpy()
+                frame=torch.from_numpy(im)
+                enlarged=select_marker is not None and select_marker(net,cut,frame,z['empty'],keep,s)[0]
+                h=marker_readout(net,frame[None])[0] if enlarged else net(frame[None])[0,0].sigmoid().numpy()
                 marks=locations(h,keep,'centroid',cut);ms=changed_masks(im,z['empty'],keep,marks)
                 pix=requested_pixels(ms,marks);N=len(ms)
                 for w,caps in enumerate(z['cap_masks']):

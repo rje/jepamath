@@ -61,6 +61,34 @@ def integrate(normal, old, candidates_, pred, keep):
 
 
 @torch.inference_mode()
+def completed_regions(image, keep, prob, normal, rgb, heads, *, dilation=False):
+    old = add_regions(normal, rgb, 21)
+    occupied = normal.any(0)
+    sources = [
+        (box, q, x)
+        for box, q, x in candidates(image, keep, prob)
+        if not (q & occupied[box]).any()
+    ]
+    systems = dict.fromkeys(("frozen", *heads), old)
+    if dilation:
+        systems["dilation"] = old
+    if sources:
+        x = torch.from_numpy(np.stack([v[2] for v in sources]))
+        preds = {k: head(x, k).numpy() >= 0 for k, head in heads.items()}
+        if dilation:
+            preds["dilation"] = [
+                binary_dilation(v[1], structure=CONNECT) for v in sources
+            ]
+        systems.update(
+            {
+                k: integrate(normal, old, sources, pred, keep)
+                for k, pred in preds.items()
+            }
+        )
+    return systems
+
+
+@torch.inference_mode()
 def score(home, panel, result, seed):
     nets = load_detectors(home, seed)
     heads = {mode: load_head(result, seed, mode) for mode in MODES[2:]}
@@ -80,31 +108,9 @@ def score(home, panel, result, seed):
                 for i, image in enumerate(images):
                     normal = masks((p["neutral"][i] >= 0.5) & keep, True)
                     rgb = masks((p["rgb"][i] >= 0.5) & keep, True)
-                    old = add_regions(normal, rgb, 21)
-                    occupied = normal.any(0)
-                    sources = [
-                        (box, q, x)
-                        for box, q, x in candidates(image, keep, p["rgb"][i])
-                        if not (q & occupied[box]).any()
-                    ]
-                    systems = dict.fromkeys(MODES, old)
-                    if sources:
-                        x = torch.from_numpy(np.stack([v[2] for v in sources]))
-                        preds = {
-                            "dilation": [
-                                binary_dilation(v[1], structure=CONNECT)
-                                for v in sources
-                            ]
-                        }
-                        preds.update(
-                            {k: head(x, k).numpy() >= 0 for k, head in heads.items()}
-                        )
-                        systems.update(
-                            {
-                                k: integrate(normal, old, sources, pred, keep)
-                                for k, pred in preds.items()
-                            }
-                        )
+                    systems = completed_regions(
+                        image, keep, p["rgb"][i], normal, rgb, heads, dilation=True
+                    )
                     for k, regs in systems.items():
                         if i < 16:
                             tr = truth[(i // 4) % 2]

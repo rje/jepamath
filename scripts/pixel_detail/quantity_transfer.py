@@ -15,12 +15,16 @@ from palette_transfer.components import masks
 from pixel_detail.local_contrast import ContrastRefiner, contrast_channels
 from pixel_detail.train import Refiner, luminance
 from pixel_detail.small_proposals import add_regions
+from pixel_detail.completion_eval import load_head
+from pixel_detail.completion_six import completed_regions
 from quantity_material.analyze import outcomes
 from set_comparison.train import Comparator, region_features
 
 
 @torch.inference_mode()
-def extract(home, out, s, supplement=False):
+def extract(home, out, s, supplement=False, completion=False):
+    supplement = supplement or completion
+    out.mkdir(exist_ok=True, parents=True)
     data = home / "conservation-confirm/trace-input"
     archive = home / "visible-reservoir/results"
     lock = read(Path("scripts/visible_reservoir/edit-lock.json"))
@@ -70,6 +74,9 @@ def extract(home, out, s, supplement=False):
     embed = {k: [] for k in ("wide", *heads)}
     if supplement:
         embed["small_addition"] = []
+    if completion:
+        final_head = load_head(home / "mask-completion/results", s, "appearance")
+        embed["completion"] = []
     matches = {k: [] for k in embed}
     for _, _, _, sid in rows:
         with np.load(data / f"{sid}.npz") as z:
@@ -109,6 +116,25 @@ def extract(home, out, s, supplement=False):
                         partitions["neutral"], partitions["rgb"], strict=True
                     )
                 ]
+            if completion:
+                prob = maps["rgb"].sigmoid()[:, 0].numpy()
+                refined = [
+                    completed_regions(im, keep, p, n, r, {"appearance": final_head})
+                    for im, p, n, r in zip(
+                        frames,
+                        prob,
+                        partitions["neutral"],
+                        partitions["rgb"],
+                        strict=True,
+                    )
+                ]
+                assert all(
+                    np.array_equal(v["frozen"], old)
+                    for v, old in zip(
+                        refined, partitions["small_addition"], strict=True
+                    )
+                )
+                partitions["completion"] = [v["appearance"] for v in refined]
             for k, masks_out in partitions.items():
                 matches[k].append(
                     [
@@ -161,6 +187,8 @@ def analyze(out):
             modes = ["wide", "native", "mixed", "neutral", "luma", "rgb"]
             if "small_addition" in z.files:
                 modes.append("small_addition")
+            if "completion" in z.files:
+                modes.append("completion")
             for k in modes:
                 v = outcomes(z[k])
                 p = z[k + "_masks"][:, :6].reshape(128, 2, 3, 2)
@@ -178,6 +206,13 @@ def analyze(out):
                     perfect_query_pairs=n,
                     correct_given_perfect=float(v["both"][both].mean()) if n else None,
                 )
+            if "completion" in z.files:
+                incumbent = outcomes(z["small_addition"])
+                new = outcomes(z["completion"])
+                by["completion"]["change_vs_supplement"] = {
+                    m: stat(new[m] - incumbent[m])
+                    for m in ("both", "enlarged_five", "added_six")
+                }
             disagreement = z["archive_disagreements"]
             assert disagreement.shape == (128, 2, 3)
             wrong = np.flatnonzero(disagreement.reshape(64, -1).any(1))
@@ -207,8 +242,9 @@ if __name__ == "__main__":
     p.add_argument("out", type=Path)
     p.add_argument("--seed", type=int)
     p.add_argument("--supplement", action="store_true")
+    p.add_argument("--completion", action="store_true")
     args = p.parse_args()
     if args.seed is None:
         analyze(args.out)
     else:
-        extract(args.home, args.out, args.seed, args.supplement)
+        extract(args.home, args.out, args.seed, args.supplement, args.completion)

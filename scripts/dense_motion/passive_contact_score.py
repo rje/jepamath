@@ -36,7 +36,7 @@ def load_reader(path):
 
 
 @torch.inference_mode()
-def evaluate(root,models,arms,panel,dest,*,input_features=None):
+def evaluate(root,models,arms,panel,dest,*,input_features=None,expected_layouts=64):
     cuts=json.loads((root.parent/'localized-probes/locked.json').read_text())
     data={};pair_stats={};ids=[];sizes=[];known=[]
     for file in sorted(root.glob(f'{panel}*.pkl.gz')):
@@ -71,9 +71,9 @@ def evaluate(root,models,arms,panel,dest,*,input_features=None):
         ident=int(file.stem);cell,rem=divmod(ident-panel*1000000,200000);rank=rem//1000
         ids.append(ident);sizes.append(3+(rank//4+cell)%2);known.append(False)
         for a in data.values():a.append([0.]*8)
-    assert len(ids)==len(set(ids))==64
+    assert len(ids)==len(set(ids))==expected_layouts
     np.savez_compressed(dest/'layouts.npz',ids=ids,cap_count=sizes,verified=known,**{k:np.array(v) for k,v in data.items()})
-    boot=np.random.default_rng(panel).integers(64,size=(10000,64))
+    boot=np.random.default_rng(panel).integers(expected_layouts,size=(10000,expected_layouts))
     def iv(v):return [float(v.mean()),*np.quantile(v[boot].mean(1),[.025,.975]).tolist()]
     out={}
     for k,v in data.items():

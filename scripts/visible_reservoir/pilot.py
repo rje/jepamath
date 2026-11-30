@@ -67,16 +67,16 @@ def build(seed, cell, total, first_occupied, reverse_final):
     anchors = []
     angles = []
     target_r = []
+    centers = []
     # Independent endpoint phases avoid making consecutive views preferred matches.
     for occ in order:
         phase = rng.uniform(-np.pi, np.pi)
         n = total - int(occ)
-        angle = phase + 2 * np.pi * np.arange(n) / n + rng.uniform(-0.08, 0.08, n)
-        if occ:
-            angle = np.append(angle, (angle[0] + angle[-1] + 2 * np.pi) / 2)
-        radius = rng.uniform(0.084, 0.095, total)
-        pos = bx + np.stack([np.cos(angle), np.sin(angle)], 1) * radius[:, None]
-        # The free insertion slot lies midway between the first and last resident objects.
+        gaps = rng.uniform(0.65, 1.45, total)
+        angle = phase + 2 * np.pi * np.r_[0, np.cumsum(gaps[:-1])] / gaps.sum()
+        radius = rng.uniform(0.060, 0.095, total)
+        center = bx + rng.uniform(-0.025, 0.025, 2)
+        pos = center + np.stack([np.cos(angle), np.sin(angle)], 1) * radius[:, None]
         dims = 0.78 * sizes(rng, n)
         if occ:
             dims = np.append(dims, rng.uniform(0.014, 0.021))
@@ -84,10 +84,20 @@ def build(seed, cell, total, first_occupied, reverse_final):
         anchors.append((pos, side, dims))
         angles.append(angle)
         target_r.append(radius)
+        centers.append(center)
 
     def state(pos, side, dims, occ):
         xy = pos.copy()
         z = np.full(total, zbox)
+        n = total - int(occ)
+        if (
+            np.abs(pos[:n] - bx) + dims[:n, None] + 0.002
+            >= np.array(base.scene.box.inner_size) / 2
+        ).any():
+            raise Reject("tray clearance")
+        a, b = np.triu_indices(n, 1)
+        if (np.linalg.norm(pos[a] - pos[b], axis=1) <= dims[a] + dims[b] + 0.002).any():
+            raise Reject("piece clearance")
         if occ:
             xy[-1] = side
             z[-1] = zside
@@ -123,7 +133,8 @@ def build(seed, cell, total, first_occupied, reverse_final):
         for t in np.linspace(0, 1, 13)[1:]:
             angle = angles[j] + t * delta
             rad = (1 - t) * target_r[j] + t * target_r[j + 1]
-            pos = bx + np.stack([np.cos(angle), np.sin(angle)], 1) * rad[:, None]
+            center = (1 - t) * centers[j] + t * centers[j + 1]
+            pos = center + np.stack([np.cos(angle), np.sin(angle)], 1) * rad[:, None]
             poses.append(
                 state(
                     pos, (1 - t) * side + t * newside, (1 - t) * dims + t * newdim, nxt
@@ -142,13 +153,13 @@ def build(seed, cell, total, first_occupied, reverse_final):
         (poses[i][0][:-1], poses[i][1][:-1], poses[i][2][:-1]) for i in anchor_ix
     ]
     removed = camera_frames(base, without)[0]
-    mobile_change = abs(imgs.astype(np.int16) - removed).max(-1) > 10
+    mobile_change = (imgs != removed).any(-1)
     if (
         mobile_change[order.astype(bool)][:, ~hopper].any()
         or mobile_change[~order.astype(bool)][:, hopper].any()
     ):
         raise Reject("crop leakage")
-    if (abs(removed.astype(np.int16) - empty).max(-1) > 10)[:, hopper].any():
+    if (removed != empty)[:, hopper].any():
         raise Reject("resident affects side cue")
     min_main = 100000
     for k, i in enumerate(anchor_ix):
@@ -236,7 +247,7 @@ def run(root, cell, count, base):
     d.mkdir(exist_ok=True, parents=True)
     rows = []
     miss = Counter()
-    for a in range(20 * count):
+    for a in range(min(10000, 20 * count)):
         sid = base + cell * 10000 + a
         i = len(rows)
         try:

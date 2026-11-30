@@ -21,12 +21,16 @@ def margins(query, bank):
 
 
 @torch.inference_mode()
-def run(data, out, device, perimeter=False, trace_length=False):
-    lock = read(
-        Path(__file__).resolve().parent.parent
-        / ("perimeter_edit" if perimeter else "quantity_material")
-        / "lock.json"
+def run(data, out, device, perimeter=False, trace_length=False, reservoir_heads=None):
+    scripts = Path(__file__).resolve().parent.parent
+    lock_path = (
+        scripts / ("perimeter_edit" if perimeter else "quantity_material") / "lock.json"
     )
+    arms = ("initial", "narrow", "varied")
+    if reservoir_heads is not None:
+        lock_path = scripts / "visible_reservoir/edit-lock.json"
+        arms += ("side", "sequence", "shuffled")
+    lock = read(lock_path)
     assert all(sha(data / n) == h for n, h in lock.items())
     rows = sorted(read(data / "rows.json"))
     assert len(rows) == 128 and all(
@@ -69,13 +73,14 @@ def run(data, out, device, perimeter=False, trace_length=False):
                     q == torch.tensor([5, 5, 6], device=device)
                 ) and torch.all(b == torch.tensor([5, 6], device=device))
             report["tally_" + tag] = margins(q, b)
-            for arm in ("initial", "narrow", "varied"):
+            for arm in arms:
                 torch.manual_seed(218939 + seed)
                 h = Comparator("sum").to(device).eval()
                 if arm != "initial":
+                    directory = data if arm in ("narrow", "varied") else reservoir_heads
                     h.load_state_dict(
                         torch.load(
-                            data / f"plain{seed}-{arm}.pt",
+                            directory / f"plain{seed}-{arm}.pt",
                             weights_only=True,
                             map_location=device,
                         )
@@ -113,4 +118,5 @@ if __name__ == "__main__":
     p.add_argument("--device", default="cuda")
     p.add_argument("--perimeter", action="store_true")
     p.add_argument("--trace-length", action="store_true")
+    p.add_argument("--reservoir-heads", type=Path)
     run(**vars(p.parse_args()))

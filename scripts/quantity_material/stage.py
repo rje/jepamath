@@ -9,7 +9,7 @@ from inventory_static.model import read
 from quantity_material.cues import describe
 
 
-def stage(root, trained, weights, perimeter=False):
+def stage(root, trained, weights, perimeter=False, lock_path=None):
     out = root / "bundle"
     out.mkdir(exist_ok=True)
     prior = read(Path("scripts/quantity_lesson/score-lock.json"))
@@ -156,7 +156,7 @@ def stage(root, trained, weights, perimeter=False):
             indent=2,
         )
     )
-    lock_path = (
+    lock_path = lock_path or (
         Path(__file__).resolve().parent.parent
         / ("perimeter_edit" if perimeter else "quantity_material")
         / "lock.json"
@@ -169,4 +169,5 @@ if __name__ == "__main__":
     for k in ("root", "trained", "weights"):
         p.add_argument(k, type=Path)
     p.add_argument("--perimeter", action="store_true")
+    p.add_argument("--lock-path", type=Path)
     stage(**vars(p.parse_args()))

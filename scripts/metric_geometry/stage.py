@@ -8,26 +8,27 @@ from inventory_static.model import read
 from quantity_extension.render import signature
 
 
-def stage(root, six, older=None, shared=None, alignment_fit=None):
+def stage(root, six, older=None, shared=None, alignment_fit=None, reservoir_fit=None):
     out = root / "bundle"
     out.mkdir(exist_ok=True)
     lock = {}
     checks = {}
     seeds = set()
-    if alignment_fit is not None:
+    fit = reservoir_fit if reservoir_fit is not None else alignment_fit
+    if fit is not None:
         seeds.update(
             row["seed"]
-            for m in sorted(alignment_fit.glob("cell-*/manifest.json"))
+            for m in sorted(fit.glob("cell-*/manifest.json"))
             for row in read(m)["rows"]
         )
-        assert len(seeds) == 256
+        assert len(seeds) == (2048 if reservoir_fit is not None else 256)
     with tarfile.open(out / "scenes.tar", "w") as dst:
 
         def store(n, b):
             add(dst, n, b)
             lock[n] = digest(b)
 
-        if alignment_fit is None:
+        if fit is None:
             earlier = read(Path("scripts/quantity_lesson/score-lock.json"))
             current = read(shared / "results/weights.json")
             for seed in (0, 1):
@@ -93,11 +94,12 @@ def stage(root, six, older=None, shared=None, alignment_fit=None):
                 opposed_layouts=opposed,
             )
     (root / "audit.json").write_text(json.dumps(checks, indent=2))
-    dest = (
-        Path(__file__).with_name("lock.json")
-        if alignment_fit is None
-        else Path("scripts/origin_alignment/test-lock.json")
-    )
+    dest = Path(__file__).with_name("lock.json")
+    if fit is not None:
+        lesson = (
+            "visible_reservoir" if reservoir_fit is not None else "origin_alignment"
+        )
+        dest = Path("scripts") / lesson / "test-lock.json"
     dest.write_text(json.dumps(lock, indent=2) + "\n")
 
 
@@ -107,5 +109,7 @@ if __name__ == "__main__":
         p.add_argument(k, type=Path)
     for k in ("older", "shared"):
         p.add_argument(k, type=Path, nargs="?")
-    p.add_argument("--alignment-fit", type=Path)
+    training = p.add_mutually_exclusive_group()
+    training.add_argument("--alignment-fit", type=Path)
+    training.add_argument("--reservoir-fit", type=Path)
     stage(**vars(p.parse_args()))

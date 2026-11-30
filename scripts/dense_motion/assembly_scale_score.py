@@ -79,6 +79,6 @@ def scale_scores(root, tag):
 if __name__ == '__main__':
     p=argparse.ArgumentParser()
     p.add_argument('root', type=Path)
-    p.add_argument('tag', choices=['initial','interim','long'])
+    p.add_argument('tag', choices=['initial','interim','long','lesson-radius-16'])
     a=p.parse_args()
     scale_scores(a.root,a.tag)

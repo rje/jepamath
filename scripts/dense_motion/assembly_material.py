@@ -8,7 +8,8 @@ from dense_motion.three_cap_assembly import build,record,load,Reject
 
 @torch.inference_mode()
 def pack(root,c,base=419):
-    nets=[load(root.parent/'near-pair-fit',s,'near') for s in (0,1)]
+    home=next(d for d in root.resolve().parents if (d/'near-pair-fit').is_dir())
+    nets=[load(home/'near-pair-fit',s,'near') for s in (0,1)]
     banks=[dict(ids=[],material=[],image_area=[],physical=[]) for _ in range(2)]
     folders=[root/'small',root/'large']
     for d in folders:d.mkdir(parents=True,exist_ok=True)

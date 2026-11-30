@@ -18,7 +18,7 @@ def components(n,edges):
     return len(set(owner)),np.array(owner)
 
 
-def models(home,s,long,partial=None):
+def models(home,s,long,partial=None,lesson=False):
     result={}
     for a,path in [('combined',home/'direction-curriculum/results'/f'{s}-both_mixed.pt'),
                    ('earlier',home/'crowded-binding/results'/f'{s}-context_future.pt')]:
@@ -30,10 +30,17 @@ def models(home,s,long,partial=None):
             net=BindingModel(a).eval()
             net.load_state_dict(torch.load(path,map_location='cpu',weights_only=True))
             result[a+'_long']=net
+    if lesson:
+        from dense_motion.assembly_lesson_fit import LESSONS
+        for arm in LESSONS:
+            net=BindingModel('raw').eval()
+            path=home/'assembly-lesson/results'/f'{s}-{arm}.pt'
+            net.load_state_dict(torch.load(path,map_location='cpu',weights_only=True))
+            result[arm]=net
     return result
 
 
-def test(root,long,partial=None,material=False,radius=12,retention=False):
+def test(root,long,partial=None,material=False,radius=12,retention=False,lesson=False):
     home=next(d for d in root.resolve().parents if (d/'crowded-binding').is_dir())
     locked=json.loads((home/'approaching-caps/distance-lock.json').read_text())
     systems={};diagnostics={};archives={};gates={}
@@ -75,7 +82,7 @@ def test(root,long,partial=None,material=False,radius=12,retention=False):
                         blocks.append((n,pairs,len(X),mapping,labels,complete,oracle,depart))
                         X.extend(x)
             assert len(set(ids))==64
-            nets=models(home,s,long,partial);X=np.array(X)
+            nets=models(home,s,long,partial,lesson);X=np.array(X)
             scores={a:batch_scores(net,X) for a,net in nets.items()}
             if material:scores.update({a+'_static':batch_scores(net,X,still=True) for a,net in nets.items()})
             scores['distance']=variation(X)
@@ -114,6 +121,7 @@ def test(root,long,partial=None,material=False,radius=12,retention=False):
                         gates[key]=bool(v['all_worlds'][0]>=.75 and v['direct'][0]>=.85 and min(v[k][0] for k in v if k.startswith('unit_'))>=.75)
             archives[panel+'_ids']=ids
     tag='interim' if partial is not None else ('long' if long else 'initial')
+    if lesson:tag='lesson'
     if retention:tag+=f'-radius-{radius:g}'
     np.savez_compressed(root/(tag+'-layouts.npz'),**archives)
     (root/(tag+'-results.json')).write_text(json.dumps(dict(systems=systems,diagnostics=diagnostics,gates=gates),indent=2)+'\n')
@@ -122,4 +130,5 @@ if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--long',action='store_true')
     p.add_argument('--partial',type=Path);p.add_argument('--material',action='store_true')
     p.add_argument('--radius',type=float,default=12);p.add_argument('--retention',action='store_true')
-    a=p.parse_args();test(a.root,a.long or a.partial is not None,a.partial,a.material,a.radius,a.retention)
+    p.add_argument('--lesson',action='store_true')
+    a=p.parse_args();test(a.root,a.long or a.partial is not None,a.partial,a.material,a.radius,a.retention,a.lesson)

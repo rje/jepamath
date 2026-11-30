@@ -60,14 +60,14 @@ def calibrate(root, s):
     )
 
 
-def summary(root):
+def summary(root, arm="fixed"):
     raw = collect(root, "out")
     base = collect(root.parent / "background-motion", "out")
     rd = draws(4, 20, 374119)
     cells = {}
     passes = []
     for s in (0, 1):
-        v = raw[f"{s}_fixed"]
+        v = raw[f"{s}_{arm}"]
         cell = cells[s] = {}
         for j, p in enumerate(("main", "companion", "split", "blank")):
             cell[p] = {
@@ -79,6 +79,15 @@ def summary(root):
         for a in ("window_close", "full_close"):
             cell[a + "_difference"] = describe(
                 occ - base[f"{s}_{a}"][:, :3, 0].mean(1), rd
+            )
+        blank_gain = cell["blank_change"] = describe(
+            v[:, 3, 0] - base[f"{s}_full_close"][:, 3, 0], rd
+        )
+        if arm == "local_close":
+            passes.append(
+                blank_gain[0] >= 0.10 and blank_gain[1] > 0
+                if s == 0
+                else blank_gain[1] > -0.05
             )
         gain = cell["window_close_difference"]
         passes.append(
@@ -93,24 +102,25 @@ def summary(root):
     )
 
 
-def retention_cache(root, c):
+def retention_cache(root, c, arm="fixed"):
     from dense_motion import color_count, evaluate
     from inventory_static.model import read
 
-    assert read(root / "placement.json")["placement_pass"]
-    evaluate.cache(root, c, False, ("fixed",))
+    if arm == "fixed":
+        assert read(root / "placement.json")["placement_pass"]
+    evaluate.cache(root, c, False, (arm,))
     for full in (False, True):
         color_count.cache(
             root,
             c,
             True,
-            arms=("fixed",),
+            arms=(arm,),
             full_frame=full,
             output="full" if full else "window",
         )
 
 
-def retention(root):
+def retention(root, arm="fixed"):
     from dense_motion.background_score import colors, geometry
     from inventory_static.model import read, sha
 
@@ -123,14 +133,14 @@ def retention(root):
     gates = result["gates"]
     gates["placement"] = result["placement"]["placement_pass"]
     for s in (0, 1):
-        g = result["stock"][s] = geometry(root, s, ("fixed",), "fixed")
+        g = result["stock"][s] = geometry(root, s, (arm,), arm)
         gates[f"stock_{s}"] = (
-            g["gain_thin"][1] > -0.05 and g["fixed"]["low_stock"][0] > 0.90
+            g["gain_thin"][1] > -0.05 and g[arm]["low_stock"][0] > 0.90
         )
         for shape in ("box", "cylinder"):
-            q = result["color"][f"{s}_{shape}"] = colors(root, s, shape, ("fixed",))
+            q = result["color"][f"{s}_{shape}"] = colors(root, s, shape, (arm,))
             gates[f"paint_{s}_{shape}"] = all(
-                q["window"]["fixed"][p]["change"][1] > -0.05 for p in ("object", "both")
+                q["window"][arm][p]["change"][1] > -0.05 for p in ("object", "both")
             )
     result["qualify"] = all(gates.values())
     (root / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
@@ -139,7 +149,7 @@ def retention(root):
             p
             for s in (0, 1)
             for p in (
-                root / "results" / f"fixed-{s}.pt",
+                root / "results" / f"{arm}-{s}.pt",
                 root.parent / "background-motion/results" / f"window_close-{s}.pt",
             )
         ]
@@ -151,7 +161,7 @@ def retention(root):
         )
 
 
-def fresh(root, c):
+def fresh(root, c, arm="fixed"):
     from dense_motion.two_trays import render
     from inventory_static.model import read, sha
 
@@ -168,22 +178,22 @@ def fresh(root, c):
         root,
         c,
         source=root / "held",
-        studies={"fixed": root, "window_close": root.parent / "background-motion"},
+        studies={arm: root, "window_close": root.parent / "background-motion"},
         prefix="held",
     )
 
 
-def fresh_summary(root):
+def fresh_summary(root, arm="fixed"):
     from dense_motion.background_score import placements, PLACES
 
-    out = placements(root, True, "fixed", "window_close")
+    out = placements(root, True, arm, "window_close")
     gates = {}
     for s, d in out.items():
         g = d["gain"]
         gates[f"gain_{s}"] = g[0] >= 0.10 and g[1] > 0
         for p in PLACES:
             gates[f"{s}_{p}"] = all(
-                d["fixed"][p][k][1] > 0.90 for k in ("complete", "quantity")
+                d[arm][p][k][1] > 0.90 for k in ("complete", "quantity")
             )
     (root / "confirmation.json").write_text(
         json.dumps(
@@ -200,17 +210,18 @@ if __name__ == "__main__":
     p.add_argument("--cell", type=int)
     p.add_argument("--retention", action="store_true")
     p.add_argument("--fresh", action="store_true")
+    p.add_argument("--arm", choices=("fixed", "local_close"), default="fixed")
     a = p.parse_args()
     if a.retention:
         if a.cell is None:
-            retention(a.root)
+            retention(a.root, a.arm)
         else:
-            retention_cache(a.root, a.cell)
+            retention_cache(a.root, a.cell, a.arm)
     elif a.fresh:
         if a.cell is None:
-            fresh_summary(a.root)
+            fresh_summary(a.root, a.arm)
         else:
-            fresh(a.root, a.cell)
+            fresh(a.root, a.cell, a.arm)
     elif a.seed is not None:
         calibrate(a.root, a.seed)
     elif a.cell is not None:
@@ -218,7 +229,7 @@ if __name__ == "__main__":
             a.root,
             a.cell,
             source=a.root.parent / "two-trays",
-            studies={"fixed": a.root},
+            studies={a.arm: a.root},
         )
     else:
-        summary(a.root)
+        summary(a.root, a.arm)

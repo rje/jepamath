@@ -24,7 +24,10 @@ def panel(root, enc, det):
             seed = row["seed"]
             ids.append(seed)
             with np.load(m.parent / f"{seed}.npz") as z:
-                frame = z["frames"].reshape(-1, 128, 128, 3)
+                raw = z["frames"]
+                bank_shape = raw.shape[:-3]
+                assert bank_shape in ((5, 2), (3, 5, 2))
+                frame = raw.reshape(-1, 128, 128, 3)
                 grid = frame_grid(view(frame, "gray"), z, enc)
                 keep = z["box"].repeat(8, 0).repeat(8, 1) & ~z["hopper"]
                 fg = (det(grid).sigmoid()[:, 0].cpu().numpy() >= 0.5) & keep
@@ -34,7 +37,7 @@ def panel(root, enc, det):
                 for i, g in enumerate(grid):
                     detected = masks(fg[i], True)
                     ref = masks(truth[i])
-                    assert len(ref) == 3 + i % 2
+                    assert len(ref) == 3 + i // 10 + i % 2
                     sizes.append((len(detected), len(ref)))
                     for regions, dest in ((detected, found), (ref, oracle)):
                         w = torch.as_tensor(
@@ -52,9 +55,11 @@ def panel(root, enc, det):
             torch.arange(x.shape[1], device=x.device)[None]
             < torch.tensor([len(q) for q in seq], device=x.device)[:, None]
         )
-        return x.reshape(-1, 5, 2, *x.shape[1:]), v.reshape(-1, 5, 2, v.shape[-1])
+        return x.reshape(-1, *bank_shape, *x.shape[1:]), v.reshape(
+            -1, *bank_shape, v.shape[-1]
+        )
 
-    return pack(found), pack(oracle), np.array(sizes).reshape(-1, 5, 2, 2), ids
+    return pack(found), pack(oracle), np.array(sizes).reshape(-1, *bank_shape, 2), ids
 
 
 def heads(s, path):

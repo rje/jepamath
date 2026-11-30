@@ -23,7 +23,7 @@ def signature(fg):
     )
 
 
-def extend(base, parts, original, blank, keep, rng):
+def extend(base, parts, original, blank, keep, rng, additions=2):
     baseline = render_stocks(base, 0.018, parts)[0]
     assert np.array_equal(baseline, original)
     original_fg = abs(original.astype(np.int16) - blank).max(-1) > 10
@@ -34,7 +34,7 @@ def extend(base, parts, original, blank, keep, rng):
     pixels = []
     staged = []
     attempts = []
-    for step in (1, 2):
+    for step in range(1, additions + 1):
         occupied = [p for family in parts for p in family] + staged
         xy = np.array([p for p, _ in occupied])
         hw = np.array([d for _, d in occupied])
@@ -81,7 +81,7 @@ def extend(base, parts, original, blank, keep, rng):
     )
 
 
-def run(source, dest, cell, limit):
+def run(source, dest, cell, limit, additions=2):
     folder = source / f"cell-{cell}"
     out = dest / f"cell-{cell}"
     out.mkdir(parents=True, exist_ok=True)
@@ -108,7 +108,9 @@ def run(source, dest, cell, limit):
                 ]
                 for attempt in range(24):
                     try:
-                        imgs, stats = extend(base, parts, orig, z["empty"], keep, rng)
+                        imgs, stats = extend(
+                            base, parts, orig, z["empty"], keep, rng, additions
+                        )
                     except Reject:
                         continue
                     stats["placement_restarts"] = attempt
@@ -134,4 +136,5 @@ if __name__ == "__main__":
         p.add_argument(k, type=Path)
     for k in ("cell", "limit"):
         p.add_argument(k, type=int)
+    p.add_argument("--additions", type=int, choices=(2, 3), default=2)
     run(**vars(p.parse_args()))

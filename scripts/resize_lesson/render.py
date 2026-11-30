@@ -63,7 +63,7 @@ def original_paths(rng, n, inner):
     return (xy, xy), (np.broadcast_to(size[0], size.shape), size)
 
 
-def build(seed, cell, save_movies, paths=original_paths):
+def build(seed, cell, save_movies, paths=original_paths, stock_counts=None):
     base = scene(seed, cell)
     tray = base.scene.box
     origin = np.array(tray.center)
@@ -90,8 +90,13 @@ def build(seed, cell, save_movies, paths=original_paths):
     mincore = 999
     meta = []
     rejections = Counter()
+    if stock_counts is not None and len(stock_counts) != 8:
+        raise ValueError("each layout must contain eight stocks")
     for stock in range(8):
         n = 3 + stock // 4
+        if stock_counts is not None:
+            n = stock_counts[stock]
+            rng = np.random.default_rng(np.random.SeedSequence([seed, stock, 224]))
         for attempt in range(32):
             paths_xy, sizes_by_arm = paths(rng, n, inner)
             frames = []

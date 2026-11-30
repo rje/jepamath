@@ -11,7 +11,7 @@ from dense_motion.covered_assemblies import model,BindingModel,patches,patch_sco
 ARMS=('start','reference','mixed')
 
 
-def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None):
+def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.):
     if nudge is None:nudge=touching
     rng=np.random.default_rng(ident);b=scene(ident,c);tray=b.scene.box
     meta={'box':box_tokens(b),'hopper':hopper_px(b,128,8)[0]};keep=window(meta)
@@ -42,7 +42,7 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
         for parent,separate in zip(parents,bits,strict=True):
             owner.append(groups if separate else owner[parent]);groups+=separate
         stages=[];without=[];endpoints=[]
-        steps=step
+        steps=step*nudge_scale
         if expansion is not None:
             divisor={'reference':2.,'weak':3.,'matched':float(np.dot(weights,bits))}[expansion]
             steps=travel*weights/(divisor if divisor>0 else 1.)

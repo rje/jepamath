@@ -8,7 +8,7 @@ from dense_motion.chain_length_score import read,patch_scores,batch_scores,Bindi
 from dense_motion.branching_assemblies import GRAPHS
 
 
-def grouped(bank,votes,panel=437):
+def grouped(bank,votes,panel=437,*,partial=False):
     ids=bank['ids'];assert len(set(ids))==64 and (ids//1000000==panel).all()
     index={v:i for i,v in enumerate(ids)}
     data=np.full((64,2,2,3,8),-1);offset=0
@@ -17,7 +17,7 @@ def grouped(bank,votes,panel=437):
         assert data[index[ident],q,t,g,w]==-1
         data[index[ident],q,t,g,w]=components(n,bank['pair'][sel][votes[sel]])[0]
     assert offset==len(votes)
-    if panel==438:assert (data[:,:,1]>=0).all() and (data[:,:,0]==-1).all()
+    if panel==438 or partial:assert (data[:,:,1]>=0).all() and (data[:,:,0]==-1).all()
     else:assert (data>=0).all()
     return data
 

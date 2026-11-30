@@ -14,15 +14,15 @@ ARMS=('reference','mixed')
 END=32000
 
 
-def table(bank):
-    by=defaultdict(lambda:[[],[]])
+def table(bank,variants=2):
+    by=defaultdict(lambda:[[] for _ in range(variants)])
     for j,(row,y) in enumerate(zip(bank['key'],bank['y'],strict=True)):
         if np.isfinite(y):
             ident,i,q,t,m,w,a,b=row
             by[ident,w,int(y)][i].append(j)
     eligible=[v for k,v in sorted(by.items()) if all(len(view)>0 for view in v)]
     count=np.array([[len(view) for view in g] for g in eligible])
-    indices=np.zeros((len(count),2,count.max()),dtype=np.int64)
+    indices=np.zeros((len(count),variants,count.max()),dtype=np.int64)
     for j,pool in enumerate(eligible):
         for i,view in enumerate(pool):indices[j,i,:len(view)]=view
     return indices,count
@@ -32,6 +32,14 @@ def select(rng,index,n,arm):
     cell=rng.integers(len(n),size=64);view=rng.integers(2,size=64)
     if arm=='reference':view.fill(0)
     return index[cell,view,(rng.random(64)*n[cell,view]).astype(int)]
+
+
+def update_readers(mot,app,opts,x,my,rgb,ay):
+    motion_loss=torch.nn.functional.binary_cross_entropy_with_logits(mot(x).flatten(),my)
+    appearance_loss=torch.nn.functional.binary_cross_entropy_with_logits(app(rgb).flatten(),ay)
+    for opt,loss in zip(opts,(motion_loss,appearance_loss),strict=True):
+        opt.zero_grad(set_to_none=True);loss.backward();opt.step()
+    return motion_loss,appearance_loss
 
 
 def train(root,old_patch,old_fresh,old_replay,start,out,*,lesson='camera-exposure',panel=429):
@@ -66,9 +74,7 @@ def train(root,old_patch,old_fresh,old_replay,start,out,*,lesson='camera-exposur
                 old_ix=rng.integers(len(px),size=64)
                 flip=torch.from_numpy(rng.random((2,128))<.5).cuda()
                 rgb=augment(torch.cat((px[old_ix],im[ix])),flip);ay=torch.cat((py[old_ix],yy[ix]))
-                lm=torch.nn.functional.binary_cross_entropy_with_logits(mot(x).flatten(),my)
-                la=torch.nn.functional.binary_cross_entropy_with_logits(app(rgb).flatten(),ay)
-                for opt,loss in zip(opts,(lm,la),strict=True):opt.zero_grad(set_to_none=True);loss.backward();opt.step()
+                lm,la=update_readers(mot,app,opts,x,my,rgb,ay)
                 if step%500==0:
                     assert torch.isfinite(lm) and torch.isfinite(la)
                     print('camera_step',(s*len(ARMS)+j)*END+step,s,arm,float(lm.detach()),float(la.detach()),flush=True)

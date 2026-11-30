@@ -35,14 +35,19 @@ def detail_channel(im, coarse):
     return im
 
 
-@torch.no_grad()
-def inputs(frames, z, enc, det, device):
-    logs = det(frame_grid(frames, z, enc))
+def luminance(frames, z, device):
     gray = luma(frames)
     # Match the frozen encoder's side-tray exclusion in the extra pixel input as well.
     fill = np.median(frames[:, z["ring"]], axis=1).astype(np.uint8)
     gray[:, z["hopper"]] = luma(fill)[:, None]
     image = torch.from_numpy(gray[:, None]).to(device).float() / 255
+    return image
+
+
+@torch.no_grad()
+def inputs(frames, z, enc, det, device):
+    logs = det(frame_grid(frames, z, enc))
+    image = luminance(frames, z, device)
     return logs, image
 
 

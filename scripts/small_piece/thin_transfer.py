@@ -16,11 +16,31 @@ from quantity_material.analyze import outcomes
 from set_comparison.train import Comparator, region_features
 
 
+def motion_detectors(root, seed):
+    fit_lock = read(Path("scripts/small_piece/thin-lock.json"))
+    dets = {}
+    weights = {}
+    for arm in ("ordinary", "small"):
+        f = root / "results" / f"plain{seed}-{arm}.pt"
+        ck = torch.load(f, weights_only=True, map_location="cpu")
+        assert ck["seed"] == seed and ck["lock"] == fit_lock
+        d = Detector().eval()
+        d.load_state_dict(ck["detector"])
+        dets[arm] = d
+        weights[arm] = sha(f)
+
+    def predict(grid, frames, info):
+        return {arm: d(grid) for arm, d in dets.items()}
+
+    return predict, weights
+
+
 @torch.inference_mode()
-def run(root, data):
+def run(
+    root, data, *, model_factory=motion_detectors, comparison=("small", "ordinary")
+):
     lock = read(Path("scripts/visible_reservoir/edit-lock.json"))
     assert all(sha(data / n) == h for n, h in lock.items())
-    fit_lock = read(Path("scripts/small_piece/thin-lock.json"))
     rows = sorted(read(data / "rows.json"))
     assert len(rows) == 128 and all(
         rows[i][:2] == rows[i ^ 1][:2] and rows[i][2] != rows[i ^ 1][2]
@@ -43,27 +63,18 @@ def run(root, data):
                 data / f"plain{seed}-varied.pt", weights_only=True, map_location="cpu"
             )
         )
-        dets = {}
-        seq = {}
-        weights = {}
-        for arm in ("ordinary", "small"):
-            f = root / "results" / f"plain{seed}-{arm}.pt"
-            ck = torch.load(f, weights_only=True, map_location="cpu")
-            assert ck["seed"] == seed and ck["lock"] == fit_lock
-            d = Detector().eval()
-            d.load_state_dict(ck["detector"])
-            dets[arm] = d
-            seq[arm] = []
-            weights[arm] = sha(f)
+        predict, weights = model_factory(root, seed)
+        seq = {arm: [] for arm in weights}
         for _, _, _, sid in rows:
             with np.load(data / f"{sid}.npz") as z:
                 frames = np.concatenate(
                     [z[k].reshape(-1, 128, 128, 3) for k in ("query", "bank")]
                 )
-                g = frame_grid(view(frames, "gray"), z, enc)
+                gray = view(frames, "gray")
+                g = frame_grid(gray, z, enc)
                 keep = z["box"].repeat(8, 0).repeat(8, 1) & ~z["hopper"]
-                for arm, d in dets.items():
-                    fg = (d(g).sigmoid()[:, 0].numpy() >= 0.5) & keep
+                for arm, logits in predict(g, gray, z).items():
+                    fg = (logits.sigmoid()[:, 0].numpy() >= 0.5) & keep
                     seq[arm].extend(region_features(g, (masks(m, True) for m in fg)))
         vals = {}
         raw = {}
@@ -83,7 +94,9 @@ def run(root, data):
             for k in ("both", "enlarged_five", "added_six", "order")
         }
         for k in stats:
-            stats[k]["change"] = estimate(vals["small"][k] - vals["ordinary"][k])
+            stats[k]["change"] = estimate(
+                vals[comparison[0]][k] - vals[comparison[1]][k]
+            )
         change = stats["both"]["change"]
         summary[seed] = dict(
             metrics=stats,

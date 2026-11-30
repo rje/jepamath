@@ -8,9 +8,9 @@ from visible_approach.render import layout
 from inventory_static.render import Reject
 
 
-def pair(seed, cell):
-    a, ra = layout(seed, cell)
-    b, rb = layout(seed, cell, move_neighbor=True)
+def pair(seed, cell, *, step_fraction=1.0):
+    a, ra = layout(seed, cell, step_fraction=step_fraction)
+    b, rb = layout(seed, cell, move_neighbor=True, step_fraction=step_fraction)
     j = ra["neighbor"]
     n = ra["n"]
     assert (j, n) == (rb["neighbor"], rb["n"])
@@ -31,6 +31,7 @@ def pair(seed, cell):
         n=n,
         neighbor=j,
         gap=ra["gap"],
+        spans=[ra["last_four_span"], rb["last_four_span"]],
         clearance=min(x["minimum_swept_clearance"] for x in (ra, rb)),
         motion_iou=[ra["motion_iou"], rb["motion_iou"]],
     )

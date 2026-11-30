@@ -15,7 +15,7 @@ from material_lesson.render import FRESH_OBJECTS, FRESH_TRAYS
 from motion_grouping.render import difference, motion_target
 
 
-def layout(seed, cell, *, move_neighbor=False):
+def layout(seed, cell, *, move_neighbor=False, step_fraction=1.0):
     rng = np.random.default_rng(seed)
     base, _, end, r, neighbor = geometry(seed, cell)
     n = 5 + (seed // 4) % 2
@@ -52,6 +52,9 @@ def layout(seed, cell, *, move_neighbor=False):
     route = np.concatenate(
         (np.linspace(poses[2], poses[1], 5), np.linspace(poses[1], poses[0], 5)[1:])
     )
+    assert 0 < step_fraction <= 1
+    if step_fraction < 1:
+        route[-4:-1] = route[-1] + step_fraction * (route[-4:-1] - route[-1])
     box = box_tokens(base)
     hopper, ring = hopper_px(base, 128, 8)
     keep = box.repeat(8, 0).repeat(8, 1) & ~hopper
@@ -65,6 +68,7 @@ def layout(seed, cell, *, move_neighbor=False):
     refs = difference(frames[-1], controls)
     stationary = controls[0]
     stationary_masks = refs[1:]
+    moving_centers = []
     gray_separate = True
     for im in frames:
         fg = difference(im, empty)
@@ -76,6 +80,7 @@ def layout(seed, cell, *, move_neighbor=False):
             or (moving & stationary_masks.any(0)).any()
         ):
             raise Reject("perturbed stationary foreground")
+        moving_centers.append(np.argwhere(moving).mean(0))
         gray = visibility(
             im, empty, np.concatenate((moving[None], stationary_masks)), keep
         )
@@ -112,6 +117,7 @@ def layout(seed, cell, *, move_neighbor=False):
         n=n,
         neighbor=neighbor,
         gap=gap,
+        last_four_span=float(np.linalg.norm(moving_centers[-4] - moving_centers[-1])),
         minimum_swept_clearance=float(
             min(
                 np.min(

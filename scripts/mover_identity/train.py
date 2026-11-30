@@ -93,7 +93,7 @@ def fit(grid, target, seed, steps, offset):
 
 
 @torch.inference_mode()
-def evaluate(z, neighbor, enc, head, fgenc, fghead, static):
+def evaluate(z, neighbor, enc, head, fgenc, fghead, static, *, short_difference=False):
     refs = z["reference"]
     frames = view(z["frames"], "gray")
     keep = z["box"].repeat(8, 0).repeat(8, 1) & ~z["hopper"]
@@ -116,8 +116,16 @@ def evaluate(z, neighbor, enc, head, fgenc, fghead, static):
         other = neighbor if i == 0 else 0
         row = []
         delta = motion_target(frames[i, ::-1]) & keep
-        for k, mask in enumerate((pred[i], rep, delta, np.zeros_like(fg))):
-            reg = partition(fg, mask) if k < 3 else masks(fg, True)
+        candidates = [pred[i], rep, delta, np.zeros_like(fg)]
+        if short_difference:
+            endpoint = frames[i, -1]
+            candidates.append(
+                difference(endpoint, frames[i, -4])
+                & difference(endpoint, frames[i, -3])
+                & keep
+            )
+        for k, mask in enumerate(candidates):
+            reg = masks(fg, True) if k == 3 else partition(fg, mask)
             true, foil = refs[mover], refs[other]
             row.append(
                 [

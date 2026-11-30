@@ -1,0 +1,14 @@
+{
+  "replication": true,
+  "plain0-wide.pt": "c5802723ea6397ede8896fc69f2d531d14aa70d12ce3693a11893dcbef29a2bc",
+  "plain0-patch.pt": "b523afdfa59b7db4e81dc2ba7491e282d4e522a6e6921d54e890dd0e8b0bb75b",
+  "plain0-history.pt": "d915369c79f4ad6f378dcff4945805270cb64bf78d9a047cd03ca2cf2b56af91",
+  "plain0-static.pt": "477ed436fa48ca5e53ee3c2aa6519211bf88c8a146e8136d7b4319dc38eca3ac",
+  "plain0-random.pt": "1f2919e4e20d2b0f2f181afc4734acf1c4b2c8320ac52940da46b152a5a6a366",
+  "plain1-wide.pt": "a1c8a31a8349b161cca149a326e097a8fe77f7aa1c0aa0c87b7859be3a8369ea",
+  "plain1-patch.pt": "43372c5b6e6d99b8831d518fd218b43b5e11029c789f0403c3d54c7dbb068fed",
+  "plain1-history.pt": "d6d676cc87f08faefcfe53a2d13579983ed9be71e659ef19743e9e1baf4f19a9",
+  "plain1-static.pt": "faa3c5e5121aeaa81f731d6ffe294f543c608fec314cec6dfd7724c7d5ddef9e",
+  "plain1-random.pt": "1d874f05a12b5684e337f80e92ada3a3416dbeadd241bf7e54e3cb953100d6b1",
+  "test.json": "4c849814624fbb4194f09d7482954b438e74826e543e35200ebcb6e3f477567c"
+}

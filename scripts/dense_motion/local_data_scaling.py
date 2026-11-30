@@ -71,7 +71,8 @@ def train(root,out):
         max_edges=max(pack[0].shape[1] for pack in packs)
         for a,layouts in enumerate((192,576)):
             last=out/f'{s}-{layouts}-24000.pt'
-            if last.exists():
+            continuation=out/f'{s}-{layouts}-24000-training.pt'
+            if last.exists() and continuation.exists():
                 assert (out/f'{s}-{layouts}-8000.pt').exists()
                 continue
             torch.manual_seed(526100+s);rng=np.random.default_rng(526200+s)
@@ -100,6 +101,9 @@ def train(root,out):
                     assert torch.isfinite(loss)
                     print('scaling_step',(2*s+a)*24000+step,s,layouts,float(loss.detach()),flush=True)
                 if step in (8000,24000):save(out/f'{s}-{layouts}-{step}.pt',net.state_dict())
+                if step==24000:
+                    save(continuation,dict(step=step,optimizer=opt.state_dict(),numpy_rng=rng.bit_generator.state,
+                                           cpu_rng=torch.get_rng_state(),cuda_rng=torch.cuda.get_rng_state()))
 
 
 if __name__=='__main__':

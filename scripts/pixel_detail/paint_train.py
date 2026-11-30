@@ -8,9 +8,10 @@ from cylinder_spacing.score import patch_encoder
 from instance_discovery.detect import Detector, detector_loss
 from inventory_static.model import read, sha
 from pixel_detail.train import Refiner, cache, files_for
+from pixel_detail.local_contrast import ContrastRefiner, contrast_channels
 
 
-def run(data, extra, paint, out, device):
+def run(data, extra, paint, out, device, local_contrast=False):
     prior = read(Path("scripts/small_piece/thin-lock.json"))
     lock = read(Path("scripts/pixel_detail/lock.json"))
     paired = read(Path(__file__).with_name("paint-lock.json"))
@@ -30,7 +31,13 @@ def run(data, extra, paint, out, device):
         det.load_state_dict(
             torch.load(f, map_location=device, weights_only=True)["detector"]
         )
-        logits, channels, target = cache(shared + low + high, enc, det, device)
+        logits, channels, target = cache(
+            shared + low + high,
+            enc,
+            det,
+            device,
+            detail_maps=contrast_channels if local_contrast else None,
+        )
         cams = torch.randint(
             3,
             (4000, 24),
@@ -51,17 +58,22 @@ def run(data, extra, paint, out, device):
             visits = np.flatnonzero(flat == j)
             high_visits[visits[(j + s) % 2 :: 2]] = True
         switch = torch.as_tensor(high_visits.reshape(4000, 24), device=device)
-        for a, mode in enumerate(("high", "low", "mixed")):
+        for a, mode in enumerate(
+            ("neutral", "luma", "rgb") if local_contrast else ("high", "low", "mixed")
+        ):
             src = ids
             if mode == "high":
                 src = ids + (ids >= 768).long() * 256
-            elif mode == "mixed":
+            elif mode == "mixed" or local_contrast:
                 src = ids + switch.long() * 256
             torch.manual_seed(286442 + s)
-            head = Refiner().to(device)
+            head = (ContrastRefiner() if local_contrast else Refiner()).to(device)
             opt = torch.optim.AdamW(head.parameters(), lr=0.001, weight_decay=0.01)
             for step, (ix, cam) in enumerate(zip(src, cams, strict=True), 1):
-                prediction = head(logits[cam, ix], channels[cam, ix])
+                parent, maps = logits[cam, ix], channels[cam, ix]
+                prediction = (
+                    head(parent, maps, mode) if local_contrast else head(parent, maps)
+                )
                 loss = detector_loss(prediction, target[ix])
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
@@ -91,4 +103,5 @@ if __name__ == "__main__":
     for k in ("data", "extra", "paint", "out"):
         p.add_argument(k, type=Path)
     p.add_argument("--device", default="cuda")
+    p.add_argument("--local-contrast", action="store_true")
     run(**vars(p.parse_args()))

@@ -10,7 +10,15 @@ from small_piece.thin_start import start, Reject
 
 
 def run(root, cell, base_seed=285000000):
-    if base_seed not in (285000000, 286000000, 293000000, 294000000, 297000000):
+    if base_seed not in (
+        285000000,
+        286000000,
+        293000000,
+        294000000,
+        297000000,
+        301000000,
+        302000000,
+    ):
         raise ValueError("Unknown registered six-piece stream")
     dest = root / f"cell-{cell}"
     dest.mkdir(exist_ok=True, parents=True)

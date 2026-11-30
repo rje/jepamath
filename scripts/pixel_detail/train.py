@@ -61,7 +61,7 @@ def files_for(data, key, lock):
 
 
 @torch.no_grad()
-def cache(files, enc, det, device, *, equal_object=False):
+def cache(files, enc, det, device, *, equal_object=False, detail_maps=None):
     weights = []
     logs = []
     channels = []
@@ -81,7 +81,9 @@ def cache(files, enc, det, device, *, equal_object=False):
             frames = np.concatenate([view(first, k) for k in ("color", "half", "gray")])
             logits, image = inputs(frames, z, enc, det, device)
             logs.append(logits)
-            channels.append(image)
+            channels.append(
+                image if detail_maps is None else detail_maps(frames, z, device)
+            )
     d = dict(
         mask=torch.from_numpy(np.stack(labels)),
         owner=torch.tensor(owners),

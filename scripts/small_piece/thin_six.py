@@ -21,6 +21,8 @@ def run(root, cell, base_seed=285000000):
         304000000,
         306000000,
         307000000,
+        316000000,
+        317000000,
     ):
         raise ValueError("Unknown registered six-piece stream")
     dest = root / f"cell-{cell}"

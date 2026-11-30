@@ -79,6 +79,12 @@ def extract(root, s):
         )
         net = net_from(path, "cpu")
         e = {k: vectors(net, (v, valid[k])).reshape(128, 16, 32) for k, v in x.items()}
+        if name == "paired":
+            np.savez_compressed(
+                root / f"bank-embeddings-{s}.npz",
+                ids=ids,
+                **{k: t.numpy() for k, t in e.items()},
+            )
         for qsrc in feats:
             for bsrc in feats:
                 raw[f"{name}_{qsrc}_{bsrc}"] = squared_margin(

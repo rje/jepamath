@@ -20,12 +20,12 @@ VIEWS = ("cylinder", "small_cylinder", "prism", "small_prism")
 
 
 @torch.inference_mode()
-def extract(root, s, cell):
+def extract(root, s, cell, quantities=(4, 5, 6)):
     home = root.parent
     folder = root / "scenes" / f"cell-{cell}"
     book = read(folder / "manifest.json")["rows"]
     assert [(r["rank"], r["count"]) for r in book] == [
-        (rank, n) for rank in range(48) for n in (4, 5, 6)
+        (rank, n) for rank in range(48) for n in quantities
     ]
     nets = load_detectors(home, s)
     final = load_head(home / "mask-completion/results", s, "appearance")
@@ -57,14 +57,16 @@ def extract(root, s, cell):
                 else home / "paired-emptying/results" / f"paired-{s}.pt"
             )
             h = net_from(path, "cpu")
-            raw[mode + "_" + k] = vectors(h, (x, v)).numpy().reshape(48, 3, 4, 32)
+            raw[mode + "_" + k] = (
+                vectors(h, (x, v)).numpy().reshape(48, len(quantities), 4, 32)
+            )
     out = root / "features"
     out.mkdir(exist_ok=True, parents=True)
     np.savez_compressed(
         out / f"{s}-{cell}.npz",
         ids=[r["seed"] for r in book],
-        counts=np.array(count).reshape(48, 3, 4, 2),
-        visible=np.array(visible).reshape(48, 3, 4, 2),
+        counts=np.array(count).reshape(48, len(quantities), 4, 2),
+        visible=np.array(visible).reshape(48, len(quantities), 4, 2),
         **raw,
     )
 

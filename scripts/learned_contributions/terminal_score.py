@@ -17,10 +17,13 @@ from motion_grouping.analyze import describe
 
 def scores(emb, rd):
     states = np.array([2, 1, 0])
-    idx = np.arange(192)
-    donors = ((idx // 48 + 1) % 4 * 48)[:, None] + (
-        idx[:, None] % 48 + np.arange(5)
-    ) % 48
+    size, rem = divmod(len(emb), 4)
+    if rem or size < 5:
+        raise ValueError("Need four equal camera blocks with at least five movies each")
+    idx = np.arange(len(emb))
+    donors = ((idx // size + 1) % 4 * size)[:, None] + (
+        idx[:, None] % size + np.arange(5)
+    ) % size
 
     def accuracy(dist):
         closest = dist == dist.min(-1, keepdims=True)

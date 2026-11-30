@@ -32,8 +32,13 @@ def initial_geometry(sid, cell, n):
     return base, xy, radii, side
 
 
-def make(sid, cell, n, *, box_aspects=None):
+def make(sid, cell, n, *, box_aspects=None, farthest_first=False):
     base, xy, radii, side = initial_geometry(sid, cell, n)
+    material = float((radii**2).sum())
+    if farthest_first:
+        xy, radii = xy[::-1], radii[::-1]
+        if box_aspects is not None:
+            box_aspects = box_aspects[::-1]
     zbox = base.scene.box.wall_thickness + 0.022
     zside = base.scene.hopper.wall_thickness + 0.022
     keep = box_tokens(base).repeat(8, 0).repeat(8, 1) & ~hopper_px(base, 128, 8)[0]
@@ -80,7 +85,7 @@ def make(sid, cell, n, *, box_aspects=None):
         hopper=hopper_px(base, 128, 8)[0],
         ring=hopper_px(base, 128, 8)[1],
         endpoints=boundaries,
-    ), dict(seed=sid, cell=cell, initial=n, material=float((radii**2).sum()))
+    ), dict(seed=sid, cell=cell, initial=n, material=material)
 
 
 def run(root, cell, base_seed, per_size):

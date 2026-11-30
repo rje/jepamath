@@ -15,7 +15,7 @@ from dense_motion.visible_connector_pilot import (
     seeded_masks, settings, spans, window,
 )
 
-SLOTS = {483: 8, 484: 8, 485: 24, 486: 16}
+SLOTS = {483: 8, 484: 8, 485: 24, 486: 16, 489: 24}
 
 
 def painted_owners(z, ident, c, rank, paint, coat):
@@ -117,6 +117,20 @@ def collect(root, panel, c):
         agreement = (truth == truth[0, 0]).all((0, 1)) & (truth >= 0).all((0, 1))
         complete = [agreement[w].all() and len(set(truth[0, 0, w])) == len(films[0]['departures'][w]) for w in range(len(films[0]['movies']))]
         audit['complete_layouts'] += int(all(complete))
+        witnesses = set()
+        if panel == 489:
+            for w, good in enumerate(complete):
+                groups = truth[0, 0, w]
+                if not good:
+                    continue
+                labels, sizes = np.unique(groups, return_counts=True)
+                if sorted(sizes.tolist()) == [1]*(n-2)+[2]:
+                    witnesses.add(tuple(np.flatnonzero(groups == labels[sizes == 2][0])))
+            audit['fully_witnessed'] += int(len(witnesses) == n-1 and all(complete))
+            parents = np.arange(n-1)
+            if n == 4 and (rank+c)%2:
+                parents[2] = 1
+            audit['matches_constructed_graph'] += int(witnesses == {(p, j+1) for j, p in enumerate(parents)})
         bank, mapped = {}, {}
         for q, z in enumerate(films):
             frames = z['movies'].reshape(-1, 128, 128, 3)
@@ -124,9 +138,13 @@ def collect(root, panel, c):
             keep = window(z)
             reverse = dict(z, movies=z['movies'][:, ::-1].copy(), departures=z['end_departures'], cap_masks=z['track_masks'][:, -1])
             for s, (det, app, mark, cut) in enumerate(nets):
-                logits = det(tensor).numpy()
                 probs = mark(tensor)[:, 0].sigmoid().numpy()
-                masks = [seeded_masks(pic, z['empty'], keep, l, p, 'centroid', cut) for pic, l, p in zip(frames, logits, probs, strict=True)]
+                if panel == 489:
+                    from dense_motion.cap_support_probe import changed_masks, locations
+                    masks = [changed_masks(pic, z['empty'], keep, locations(p, keep, 'centroid', cut)) for pic, p in zip(frames, probs)]
+                else:
+                    logits = det(tensor).numpy()
+                    masks = [seeded_masks(pic, z['empty'], keep, l, p, 'centroid', cut) for pic, l, p in zip(frames, logits, probs, strict=True)]
                 ix = np.arange(len(masks)).reshape(-1, 5)[:, ::-1].ravel()
                 for d, (view, seq) in enumerate(((z, masks), (reverse, [masks[i] for i in ix]))):
                     for w, record in enumerate(pairs_from_masks(view, seq, return_masks=True)):
@@ -154,13 +172,16 @@ def collect(root, panel, c):
                         assert a[1] == b[1]
                         if np.isfinite(a[2]) and np.isfinite(b[2]):
                             paired.append([ident, s, d, w, *cap, a[1], a[2], b[2], a[3], b[3], a[4], b[4]])
-                            if panel in (485,486):
+                            if panel == 489:
+                                known = all(complete) and len(witnesses) == n-1
+                                paired[-1].append(int(bool(a[1]) or cap not in witnesses) if known else -1)
+                            if panel in (485, 486, 489):
                                 patches[s].append(np.stack((lpic[a[0]], rpic[b[0]])))
         if bank:
             np.savez_compressed(root/f'scene-{ident}.npz', **bank)
         print(panel, c, rank, ident, flush=True)
     np.savez_compressed(root/f'{c}.npz', ids=ids, world=worlds, pairs=paired)
-    if panel in (485,486):
+    if panel in (485, 486, 489):
         for s, pictures in enumerate(patches):
             np.savez_compressed(root/f'paired-{c}-{s}.npz', pictures=pictures)
     (root/f'audit-{c}.json').write_text(json.dumps(dict(ids=ids, rejected=bad, checks=audit)))

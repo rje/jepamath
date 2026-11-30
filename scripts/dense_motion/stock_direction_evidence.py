@@ -22,7 +22,7 @@ def observe(frames,empty,seq,mot,net):
     if av.any():prob[av]=np.clip(scores(net,rgb[av],'full'),1/(1+np.exp(12)),1/(1+np.exp(-12)))
     join=prob.sum(1)/av.sum(1)<.5
     motion=batch_scores(mot,np.asarray(x)) if pairs else np.empty(0)
-    return dict(n=n,pairs=np.asarray(pairs,int).reshape(-1,2),path=pos[:5],valid=valid[:5].all(0),appearance=join,motion=motion)
+    return dict(n=n,pairs=np.asarray(pairs,int).reshape(-1,2),path=pos[:5],valid=valid[:5].all(0),appearance=join,motion=motion,features=np.asarray(x,np.float32).reshape(-1,9,4,3))
 
 
 def compare(cur,other,orient=False):

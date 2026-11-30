@@ -8,7 +8,7 @@ import torch
 from dense_motion.third_group_data import scene,box_tokens,hopper_px,rotation,window,render_rows,load,partition,Reject
 
 
-def build(ident,c,rank,scale=1.,matched=False):
+def build(ident,c,rank,scale=1.,matched=False,with_removals=False):
     rng=np.random.default_rng(ident);b=scene(ident,c)
     meta=dict(box=box_tokens(b));meta['hopper'],_=hopper_px(b,128,8)
     keep=window(meta);tray=b.scene.box;limits=np.asarray(tray.inner_size)/2
@@ -24,7 +24,7 @@ def build(ident,c,rank,scale=1.,matched=False):
     if matched:step=np.sign(step)*np.minimum(abs(step),.45*gap)
     height=.009*scale
     empty=render_rows(b,[[]],height)[0];movies=[];physical=[];departs=[];allmasks=[]
-    material=[];statistics=[]
+    material=[];statistics=[];survivors=[]
     for loose in product((0,1),repeat=2):
         stages=[];removals=[]
         for t in range(5):
@@ -55,6 +55,15 @@ def build(ident,c,rank,scale=1.,matched=False):
                 futures=[[v for j,v in zip(owned,pieces,strict=True) if j!=index] for index in range(sum(loose)+1)]
                 futures.extend([pieces]*(3-len(futures)))
         raw=render_rows(b,stages+removals+futures,height)
+        if with_removals:
+            # Each shape retains the same owner at every observed pose.
+            nitems=sum(loose)+1
+            after=[[piece for k,piece in zip(owned,stage,strict=True) if k!=removed]
+                   for removed in range(nitems) for stage in stages]
+            after=render_rows(b,after,height).reshape(nitems,5,128,128,3)
+            np.testing.assert_array_equal(after[:,0],raw[-3:][:nitems])
+            if nitems==1:np.testing.assert_array_equal(after[0],np.broadcast_to(empty,after[0].shape))
+            survivors.append(after)
         ims=raw[:5];delta=abs(ims.astype(np.int16)-empty).max(-1)>10
         if (delta&~keep).any():raise Reject('outside tray mask')
         masks=abs(ims[:,None].astype(np.int16)-raw[5:20].reshape(5,3,128,128,3)).max(-1)>10
@@ -66,6 +75,7 @@ def build(ident,c,rank,scale=1.,matched=False):
         physical.append(np.stack([np.argwhere(m).mean(0) for m in masks[0]]))
     if matched:
         np.testing.assert_allclose(np.asarray(material),np.broadcast_to(material[0],(20,4)),rtol=1e-12,atol=0)
+    if with_removals:meta['after_movies']=np.concatenate(survivors)
     return dict(**meta,material=np.array(material).reshape(4,5,4),image_area=np.array(statistics),empty=empty,movies=np.stack(movies),physical=np.stack(physical),departures=np.stack(departs),start_masks=np.stack(allmasks))
 
 

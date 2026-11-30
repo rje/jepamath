@@ -22,6 +22,7 @@ def draws(cells, size, seed):
 
 
 def measure(h, e, ix, edraw, hdraw):
+    h, e = h.double(), e.double()
     a, b, c = h[:, 0][ix].unbind(1)
     delta = (a - c).square().sum(-1) - (a - b).square().sum(-1)
     held = ((delta > 0).float() + 0.5 * (delta == 0)).reshape(256, 64).mean(1)

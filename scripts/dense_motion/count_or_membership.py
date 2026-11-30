@@ -32,7 +32,7 @@ def cut(row,scores):
 
 
 @torch.inference_mode()
-def assess(dest,panel,name):
+def assess(dest,panel,name,motion='lateral'):
     home=dest.parent
     if name=='uniform':
         weights=home/'selected-contact-lessons/results';arm='mixed_vector'
@@ -40,24 +40,31 @@ def assess(dest,panel,name):
         weights=home/'additional-removal-lessons/results';arm=name
     models=[load_reader(weights/f'{s}-{arm}-8000.pt') for s in range(2)]
     if panel==521:
-        assert name=='uniform'
+        assert name=='uniform' and motion=='lateral'
         source=home/'marker-521-selected';archive=home/'selected-contact-lessons/selected/layouts.npz';tag='adapted'
         expected=json.loads((home/'selected-contact-lessons/final.json').read_text())['comparisons']
         ceilings={k:v['selected']['possible'] for k,v in expected.items()}
     else:
-        source=home/'removal-522-lateral';archive=home/'additional-removal-lessons/lateral/layouts.npz';tag=name
-        expected=json.loads((home/'additional-removal-lessons/final.json').read_text())['comparisons']
-        ceilings={f'{s}_{q}':expected[f'lateral_{s}_{q}']['possible'] for s,q in np.ndindex(2,2)}
+        study=home/('additional-removal-lessons' if panel==522 else 'order-confirmation-523')
+        prefix='removal' if panel==522 else 'order'
+        source=home/f'{prefix}-{panel}-{motion}';archive=study/motion/'layouts.npz';tag=name
+        expected=json.loads((study/'final.json').read_text())['comparisons']
+        ceilings={f'{s}_{q}':expected[f'{motion}_{s}_{q}']['possible'] for s,q in np.ndindex(2,2)}
     sums=defaultdict(lambda:np.zeros(5,int));bins=defaultdict(list);ties=0
+    layout_stats=defaultdict(list)
     with np.load(archive) as z:
+        ids=z['ids'].copy()
         for j,ident in enumerate(z['ids']):
             path=source/f'{ident}.pkl.gz'
             if not path.exists():
                 assert path.with_name(f'{ident}.rejected').exists() and not z['verified'][j]
+                for s,q in np.ndindex(2,2):layout_stats[f'{s}_{q}'].append(np.zeros(5,int))
                 continue
             rows=read(path)['rows'];flags={};limits={};values=defaultdict(list)
             for (s,q,t,d,w),r in rows.items():
-                assert (r['tr']>=0).all() and np.array_equal(r['tr'],rows[s,1-q,t,d,w]['tr'])
+                if not ((r['tr']>=0).all() and np.array_equal(r['tr'],rows[s,1-q,t,d,w]['tr'])):
+                    flags[f'{s}_{q}']=np.zeros(4,bool);limits[f'{s}_{q}']=(np.inf,-np.inf)
+                    continue
                 scores=models[s](torch.from_numpy(features(r))).numpy()
                 ties+=int(len(np.unique(scores))<len(scores))
                 ac=correct(r,scores>0);good,bounds=cut(r,scores)
@@ -76,7 +83,8 @@ def assess(dest,panel,name):
                 assert ac==z[f'{key}_{tag}'][j,0]
                 lo,hi=limits[key];shared=lo<hi
                 assert ac<=shared<=good<=possible
-                sums[key]+=[ac,shared,good,chance,possible]
+                bits=np.array([ac,shared,good,chance,possible],int)
+                sums[key]+=bits;layout_stats[key].append(bits)
             for key,v in values.items():bins[key].append(np.mean(v,axis=0))
     stats={}
     for key,v in sums.items():
@@ -85,6 +93,7 @@ def assess(dest,panel,name):
         stats[key]['four_parts']={str(k):np.mean(bins[key,k],axis=0).tolist() for k in (2,3)}
     tests=[v for key,v in stats.items() if key.endswith('_1')]
     qualifies=all(2*(v['true_count']-v['original'])>=v['possible']-v['original'] and all(a[1]>a[2] for a in v['four_parts'].values()) for v in tests)
+    np.savez_compressed(dest/f'{panel}-{motion}-{name}.npz',ids=ids,**{k:np.array(v) for k,v in layout_stats.items()})
     return dict(panel=panel,arm=name,stats=stats,queries_with_ties=ties,qualifies=qualifies)
 
 

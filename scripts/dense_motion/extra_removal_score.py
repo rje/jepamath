@@ -9,18 +9,19 @@ from dense_motion.passive_proposal_ceiling import outcome
 from dense_motion.localized_probes import read
 
 
-def assess(root):
+def assess(root,*,panel=522,source_prefix='removal',weights=None):
     home=root.parent
+    weights=root/'results' if weights is None else weights
     names=('uniform','control','extra')
     nets={}
     for s in (0,1):
         nets[s,'uniform']=load_reader(home/'selected-contact-lessons/results'/f'{s}-mixed_vector-8000.pt')
-        for a in ('control','extra'):nets[s,a]=load_reader(root/'results'/f'{s}-{a}-8000.pt')
+        for a in ('control','extra'):nets[s,a]=load_reader(weights/f'{s}-{a}-8000.pt')
     values,systems={},{}
     for m in ('radial','lateral'):
-        source=home/f'removal-522-{m}'
+        source=home/f'{source_prefix}-{panel}-{m}'
         dest=root/m;dest.mkdir(exist_ok=True)
-        score,data,known,failed,iv=evaluate(source,nets,names,522,dest,input_features=features)
+        score,data,known,failed,iv=evaluate(source,nets,names,panel,dest,input_features=features)
         with np.load(dest/'layouts.npz') as z:
             order=np.argsort(z['ids']);current=z['ids'][order];sizes=z['cap_count'][order]
         if m=='radial':ids=current
@@ -29,7 +30,7 @@ def assess(root):
         systems[m]=dict(verified=sum(known),failed=[p.stem for p in failed],scores=score)
     cap=np.zeros((64,2,2,2),bool);matched=0
     for i,ident in enumerate(ids):
-        files=[home/f'removal-522-{m}'/f'{ident}.pkl.gz' for m in ('radial','lateral')]
+        files=[home/f'{source_prefix}-{panel}-{m}'/f'{ident}.pkl.gz' for m in ('radial','lateral')]
         bank=[read(f) if f.exists() else None for f in files]
         if all(b is not None for b in bank):
             a,b=bank;assert a['starts']==b['starts'] and a['scale_choices']==b['scale_choices'] and a['rows'].keys()==b['rows'].keys()

@@ -15,7 +15,7 @@ def choose(x,zero,weight):
     return candidates[np.abs(candidates-zero).argmin()]
 
 
-def assess(root,panel):
+def assess(root,panel,teacher_prefix='stop-teacher'):
     home=root.parent
     ql=json.loads((root/'quality.json').read_text())
     cuts=ql['global_cutoffs']
@@ -28,7 +28,7 @@ def assess(root,panel):
     bootstrap=np.random.default_rng(panel).integers(layouts,size=(10000,layouts))
     summary={};verified={}
     for m in ('radial','lateral'):
-        folder=home/f'stop-teacher-{panel}-{m}'
+        folder=home/f'{teacher_prefix}-{panel}-{m}'
         data=defaultdict(list);strata=defaultdict(list);verified[m]=0
         for cell,rank in np.ndindex(4,layouts//4):
             ident=panel*1000000+cell*200000+rank*1000;path=folder/f'{ident}.pkl.gz'
@@ -68,5 +68,5 @@ def assess(root,panel):
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('panel',type=int);a=p.parse_args()
-    (a.root/f'{a.panel}-score.json').write_text(json.dumps(assess(a.root,a.panel),indent=2)+'\n')
+    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('panel',type=int);p.add_argument('--wider',action='store_true');a=p.parse_args()
+    (a.root/f'{a.panel}-score.json').write_text(json.dumps(assess(a.root,a.panel,"stop-extra-teacher" if a.wider else "stop-teacher"),indent=2)+'\n')

@@ -80,8 +80,8 @@ def record(r,scores,act):
 
 
 @torch.inference_mode()
-def collect_one(home,panel,motion,cell,rank,nets,heads):
-    source=home/f'stopping-{panel}-{motion}';dest=home/f'stop-teacher-{panel}-{motion}'
+def collect_one(home,panel,motion,cell,rank,nets,heads,teacher_prefix="stop-teacher"):
+    source=home/f'stopping-{panel}-{motion}';dest=home/f'{teacher_prefix}-{panel}-{motion}'
     dest.mkdir(exist_ok=True)
     ident=panel*1000000+cell*200000+rank*1000;name=f'{ident}.pkl.gz'
     path=dest/name
@@ -121,10 +121,14 @@ def collect_one(home,panel,motion,cell,rank,nets,heads):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('home',type=Path);p.add_argument('panel',type=int);p.add_argument('motion')
-    p.add_argument('cell',type=int);p.add_argument('fold',type=int);a=p.parse_args()
-    ns=networks(a.home);heads=[load_reader(a.home/'selected-contact-lessons/results'/f'{s}-mixed_vector-8000.pt') for s in (0,1)]
+    p.add_argument('cell',type=int);p.add_argument('fold',type=int);p.add_argument('--wider',action='store_true');a=p.parse_args()
+    ns=networks(a.home)
+    weights='additional-removal-lessons/results' if a.wider else 'selected-contact-lessons/results'
+    arm='extra' if a.wider else 'mixed_vector'
+    heads=[load_reader(a.home/weights/f'{s}-{arm}-8000.pt') for s in (0,1)]
+    prefix='stop-extra-teacher' if a.wider else 'stop-teacher'
     import time
     for rank in range(a.fold,24,2):
         ident=a.panel*1000000+a.cell*200000+rank*1000;folder=a.home/f'stopping-{a.panel}-{a.motion}'
         while not any((folder/f'{ident}{suffix}').exists() for suffix in ('.pkl.gz','.rejected')):time.sleep(4)
-        collect_one(a.home,a.panel,a.motion,a.cell,rank,ns,heads)
+        collect_one(a.home,a.panel,a.motion,a.cell,rank,ns,heads,prefix)

@@ -15,13 +15,13 @@ def teach_choice(row):
     return best[np.abs(best-row['zero']).argmin()]
 
 
-def prepare(root):
+def prepare(root,teacher_prefix='stop-teacher',lock_name=LOCK):
     from dense_motion.localized_probes import read
     home=root.parent
     dest=root/'upload';dest.mkdir(exist_ok=True)
     sets=[[],[]];stats={};gates=[True,True];grid_loss=np.zeros((2,len(GRID)))
     for motion in ('radial','lateral'):
-        pack=home/f'stop-teacher-511-{motion}';counts={};inform=np.zeros(2,int)
+        pack=home/f'{teacher_prefix}-511-{motion}';counts={};inform=np.zeros(2,int)
         eligible=[[],[]];verified=0
         for c,rank in np.ndindex(4,24):
             ident=511000000+c*200000+rank*1000;path=pack/f'{ident}.pkl.gz'
@@ -67,12 +67,12 @@ def prepare(root):
     (root/'quality.json').write_text(json.dumps(quality,indent=2)+'\n')
     if all(gates):
         lock={f'{s}.npz':hashlib.sha256((dest/f'{s}.npz').read_bytes()).hexdigest() for s in (0,1)}
-        Path(__file__).with_name(LOCK).write_text(json.dumps(lock,indent=2)+'\n')
+        Path(__file__).with_name(lock_name).write_text(json.dumps(lock,indent=2)+'\n')
     return quality
 
 
-def fit(root,out):
-    verify(root,LOCK);out.mkdir(exist_ok=True,parents=True)
+def fit(root,out,lock_name=LOCK):
+    verify(root,lock_name);out.mkdir(exist_ok=True,parents=True)
     for s in (0,1):
         with np.load(root/f'{s}.npz') as z:
             x=torch.as_tensor(z['x'],device='cuda',dtype=torch.float64)
@@ -102,6 +102,7 @@ def fit(root,out):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('mode',choices=('prepare','train'));p.add_argument('root',type=Path);p.add_argument('out',nargs='?',type=Path)
-    a=p.parse_args()
-    if a.mode=='prepare':prepare(a.root)
-    else:fit(a.root,a.out)
+    p.add_argument('--wider',action='store_true');a=p.parse_args()
+    lock='wider-stop-choice-lock.json' if a.wider else LOCK
+    if a.mode=='prepare':prepare(a.root,"stop-extra-teacher" if a.wider else "stop-teacher",lock)
+    else:fit(a.root,a.out,lock)

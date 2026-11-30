@@ -10,7 +10,7 @@ from torch.nn.utils.rnn import pad_sequence
 
 from appearance.frames import view
 from dense_motion.data import window
-from dense_motion.model import DenseMotion, OFFSETS, slices
+from dense_motion.model import DenseMotion, OFFSETS, apply_moments, slices
 from instance_discovery.detect import frame_grid, match
 from inventory_static.model import read
 from learned_contributions.departures import footprints
@@ -65,11 +65,14 @@ def examples(home, c, kind):
 
 def load(root, s, arm):
     net = DenseMotion()
-    net.load_state_dict(
-        torch.load(
-            root / "results" / f"{arm}-{s}.pt", map_location="cpu", weights_only=True
-        )
+    state = torch.load(
+        root / "results" / f"{arm}-{s}.pt", map_location="cpu", weights_only=True
     )
+    if "group_moments" in state:
+        net.load_state_dict(state["weights"])
+        apply_moments(net, state["group_moments"])
+    else:
+        net.load_state_dict(state)
     return net.eval()
 
 

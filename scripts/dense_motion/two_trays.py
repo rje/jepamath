@@ -1,6 +1,7 @@
 """Move identical inventories between physical containers and evaluate a wholly unmasked image."""
 
-import argparse, json
+import argparse
+import json
 from collections import Counter
 from pathlib import Path
 import numpy as np
@@ -91,16 +92,21 @@ def make(sid, c, n, shape):
     return dict(frames=np.stack(imgs), truth=np.stack(masks), empty=empty)
 
 
-def render(root, c):
+def render(root, c, *, stream=374, ranks=4):
     folder = root / f"cell-{c}"
     folder.mkdir(parents=True, exist_ok=True)
     rows = []
     reject = Counter()
-    for rank in range(4):
+    for rank in range(ranks):
         for n in range(2, 7):
             shape = ("box", "cylinder")[(rank + n + c) % 2]
             for attempt in range(500):
-                sid = 374000000 + c * 200000 + (5 * rank + n - 2) * 1000 + attempt
+                sid = (
+                    stream * 1_000_000
+                    + c * 200000
+                    + (5 * rank + n - 2) * 1000
+                    + attempt
+                )
                 try:
                     z = make(sid, c, n, shape)
                 except Reject as exc:
@@ -117,15 +123,15 @@ def render(root, c):
 
 
 @torch.inference_mode()
-def score(root, c):
+def score(root, c, *, source=None, studies=None, prefix="out"):
     home = root.parent
     m = FrozenModels(home)
     units = read(home / "terminal-confirm/screen.json")["units"]
-    folder = root / f"cell-{c}"
+    folder = (source or root) / f"cell-{c}"
+    if studies is None:
+        studies = {"thin": home / "thin-motion", "paint": home / "paint-diversity"}
     nets = {
-        (s, arm): load(home / study, s, arm)
-        for s in (0, 1)
-        for arm, study in (("thin", "thin-motion"), ("paint", "paint-diversity"))
+        (s, arm): load(study, s, arm) for s in (0, 1) for arm, study in studies.items()
     }
     full = np.ones((128, 128), bool)
     view_all = dict(box=np.ones((16, 16), bool), hopper=~full, ring=full)
@@ -138,7 +144,7 @@ def score(root, c):
             sizes.append([t.sum((1, 2)).mean() for t in ts[:3]])
             for s in (0, 1):
                 grid = frame_grid(view(ims, "gray"), view_all, m.nets[s][0])
-                for arm in ("thin", "paint", "verified"):
+                for arm in (*studies, "verified"):
                     ms = (
                         ts
                         if arm == "verified"
@@ -166,7 +172,7 @@ def score(root, c):
                             ]
                         )
                     data.setdefault(f"{s}_{arm}", []).append(stats)
-    np.savez_compressed(root / f"out-{c}.npz", area=sizes, **data)
+    np.savez_compressed(root / f"{prefix}-{c}.npz", area=sizes, **data)
 
 
 def run(root):

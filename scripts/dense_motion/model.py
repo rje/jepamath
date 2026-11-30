@@ -42,6 +42,32 @@ class DenseMotion(nn.Module):
         )
 
 
+class FixedNorm(nn.Module):
+    def __init__(self, original, mean, var):
+        super().__init__()
+        n = original.num_channels // original.num_groups
+        inv = (var + original.eps).rsqrt().repeat_interleave(n)
+        mu = mean.repeat_interleave(n)
+        mul = original.weight.detach() * inv
+        self.register_buffer("scale", mul[None, :, None, None])
+        self.register_buffer(
+            "offset", (original.bias.detach() - mul * mu)[None, :, None, None]
+        )
+
+    def forward(self, x):
+        return x * self.scale + self.offset
+
+
+def apply_moments(net, moments):
+    for name, (mean, var) in moments.items():
+        parent, attr = name.rsplit(".", 1)
+        block = net.get_submodule(parent)
+        orig = getattr(block, attr)
+        assert isinstance(orig, nn.GroupNorm)
+        setattr(block, attr, FixedNorm(orig, mean, var))
+    return net
+
+
 def slices(dy, dx):
     return (slice(0, -dy or None), slice(max(-dx, 0), -max(dx, 0) or None)), (
         slice(dy, None),

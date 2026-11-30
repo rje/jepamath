@@ -22,7 +22,17 @@ from set_comparison.train import region_features
 
 
 @torch.inference_mode()
-def cache(root, c, latest, *, paint=False, independent=False):
+def cache(
+    root,
+    c,
+    latest,
+    *,
+    paint=False,
+    independent=False,
+    arms=None,
+    full_frame=False,
+    output=None,
+):
     home = root.parent
     model = FrozenModels(home)
     units = read(home / "terminal-confirm/screen.json")["units"]
@@ -34,15 +44,16 @@ def cache(root, c, latest, *, paint=False, independent=False):
         if independent:
             folder_root = root / "held-scenes"
     for s in (0, 1):
-        dense = (
-            {a: load(home / "thin-motion", s, a) for a in ("compact", "thin")}
-            if latest
-            else {"supp": load(home / "dense-motion", s, "supp")}
-        )
-        if paint:
+        if arms:
+            dense = {a: load(root, s, a) for a in arms}
+        elif paint:
             dense = {a: load(root, s, a) for a in ("replay", "paint")}
             if independent:
                 dense["thin"] = load(home / "thin-motion", s, "thin")
+        elif latest:
+            dense = {a: load(home / "thin-motion", s, a) for a in ("compact", "thin")}
+        else:
+            dense = {"supp": load(home / "dense-motion", s, "supp")}
         for shape in ("box", "cylinder"):
             folder = folder_root / shape / f"cell-{c}"
             data = {}
@@ -56,8 +67,14 @@ def cache(root, c, latest, *, paint=False, independent=False):
                         for n in range(7)
                     ]
                     sets = {}
+                    keep = np.ones((128, 128), bool) if full_frame else window(z)
+                    info = (
+                        dict(box=np.ones((16, 16), bool), hopper=~keep, ring=keep)
+                        if full_frame
+                        else z
+                    )
                     if latest:
-                        grid = frame_grid(view(ims, "gray"), z, model.nets[s][0])
+                        grid = frame_grid(view(ims, "gray"), info, model.nets[s][0])
                     else:
                         grid, regs = scene_partitions(
                             ims, z, model.nets[s], model.det[s]
@@ -71,7 +88,7 @@ def cache(root, c, latest, *, paint=False, independent=False):
                         sets["verified"] = target
                     for arm, h in dense.items():
                         sets[arm] = [
-                            partition(v, window(z))[0]
+                            partition(v, keep)[0]
                             for v in h(torch.from_numpy(ims)).numpy()
                         ]
                     for arm, ms in sets.items():
@@ -99,7 +116,9 @@ def cache(root, c, latest, *, paint=False, independent=False):
                             data.setdefault(arm + "_" + name, []).append(
                                 np.reshape(d, (4, 7))
                             )
-            np.savez_compressed(root / f"{prefix}-{s}-{shape}-{c}.npz", **data)
+            np.savez_compressed(
+                root / f"{output or prefix}-{s}-{shape}-{c}.npz", **data
+            )
 
 
 def run(root):

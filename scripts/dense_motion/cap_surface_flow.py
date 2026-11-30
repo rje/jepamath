@@ -34,7 +34,7 @@ def surface(frames,masks,pairs):
 
 
 @torch.inference_mode()
-def cache(root,c,panel):
+def cache(root,c,panel,reference=None):
     cv2.setNumThreads(1)
     home=root.parent
     cuts=json.loads((home/'center-readout-481/thresholds.json').read_text())
@@ -55,6 +55,9 @@ def cache(root,c,panel):
         conditions=[(1, (rank+c)%2),(2, (rank+c)%2)] if panel==495 else list(np.ndindex(2,2))
         for r,q in conditions:
             z=(pilot_film(ident,c,rank,n,paint,coats[q],r==1) if panel==495 else held_film(ident,c,rank,n,paint,coats[q],regime=r))
+            twin=None
+            if reference and panel==497 and r==1:
+                twin=held_film(ident,c,rank,n,paint,coats[q],regime=2)['track_masks']
             flat=z['movies'].reshape(-1,128,128,3);keep=window(z)
             rev=dict(z,movies=z['movies'][:,::-1].copy(),cap_masks=z['track_masks'][:,-1],departures=z['end_departures'])
             for s,net in enumerate(marks):
@@ -64,12 +67,16 @@ def cache(root,c,panel):
                 for d,(view,seq) in enumerate(((z,ms),(rev,[ms[j] for j in order]))):
                     for w,(k,pairs,x,_,y,_,m) in enumerate(pairs_from_masks(view,seq,return_masks=True)):
                         x=np.asarray(x,np.float32).reshape(-1,9,4,3)
-                        native=spread(x);surf=surface(view['movies'][w],m,pairs)
+                        native=spread(x)
+                        if reference:
+                            order=slice(None,None,-1 if d else 1)
+                            features=reference(z['track_masks'][w,order],m,pairs,twin[w,order] if twin is not None else None)
+                        else:features=surface(view['movies'][w],m,pairs)
                         if panel==497:
                             rec=known[(r,q,s,d,w)]
                             np.testing.assert_array_equal(rec[7],x)
                             np.testing.assert_array_equal(rec[9],y)
-                        data.append((ident,r,q,s,d,w,y,*native,*surf))
+                        data.append((ident,r,q,s,d,w,y,*native,*features))
         print(panel,c,rank,flush=True)
     with gzip.open(root/f'{panel}-{c}.pkl.gz','wb',compresslevel=1) as f:pickle.dump(data,f,protocol=5)
 

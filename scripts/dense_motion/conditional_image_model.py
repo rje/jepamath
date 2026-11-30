@@ -6,7 +6,7 @@ import torch
 from torch import nn
 
 from dense_motion.appearance_lesson_fit import inputs, model
-from dense_motion.chain_length_score import BindingModel,batch_scores
+from dense_motion.binding_curves_fit import BindingModel
 from dense_motion.crowded_binding_fit import read
 
 ARMS=('scores','image','chain_only')
@@ -21,6 +21,7 @@ def readers(home,seed):
 
 @torch.inference_mode()
 def features(bank,mot,app):
+    from dense_motion.direction_curriculum_score import batch_scores
     motion=batch_scores(mot,bank['x'])
     chunks=[]
     embedding=app[:-1]

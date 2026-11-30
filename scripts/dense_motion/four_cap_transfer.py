@@ -11,12 +11,18 @@ from dense_motion.covered_assemblies import model,BindingModel,patches,patch_sco
 ARMS=('start','reference','mixed')
 
 
-def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False):
+def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False):
     if nudge is None:nudge=touching
     rng=np.random.default_rng(ident);b=scene(ident,c);tray=b.scene.box
     meta={'box':box_tokens(b),'hopper':hopper_px(b,128,8)[0]};keep=window(meta)
     radius=rng.uniform(.0095,.013)*scale;thick=rng.uniform(.010,.014)*scale
-    gaps=rng.uniform(.022,.029,3)*scale;step=np.minimum(.45*gaps,rng.uniform(.012,.017,3)*scale)
+    slots=4 if paired_five else 3
+    gaps=rng.uniform(.022,.029,slots)*scale;step=np.minimum(.45*gaps,rng.uniform(.012,.017,slots)*scale)
+    if paired_five:
+        if n not in (4,5) or graph is not None or expansion is not None:raise ValueError('paired four/five straight chains')
+        take=slice(rank%2,rank%2+3) if n==4 else slice(None)
+        gaps=gaps[take];step=step[take]
+    elif n not in (3,4):raise ValueError('expected three or four caps')
     if n==3:
         offset=rank%2;gaps=gaps[offset:offset+2];step=step[offset:offset+2]
     theta=rng.uniform(0,2*np.pi);turn=rng.choice((-1,1))*np.deg2rad(rng.uniform(25,40))

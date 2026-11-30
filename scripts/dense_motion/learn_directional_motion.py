@@ -26,7 +26,7 @@ def indexed(film,contact,cuts,sign,k):
     return {k:(i,int(y[i]),int(1-r['y'][i])) for k,i in seen.items() if k not in duplicates and use[i]},int(use.sum())
 
 
-def prepare(root):
+def prepare(root,panel=509):
     from dense_motion.localized_probes import read
     home=root.parent;dest=root/'upload';dest.mkdir(exist_ok=True,parents=True)
     pilot=home/'contact-unscreened-507';held=home/'contact-unscreened-508'
@@ -36,13 +36,13 @@ def prepare(root):
     banks=[dict(xs=[],ys=[],lift=[],ids=[],offered=np.zeros(2,int)) for _ in range(2)]
     for c in range(4):
         for rank in range(24):
-            ident=509000000+c*200000+rank*1000;name=f'{ident}.pkl.gz'
-            files=[home/f'passive-directions-509-{a}'/name for a in ('radial','lateral')]
-            cp=home/'contact-training-509'/name
+            ident=panel*1000000+c*200000+rank*1000;name=f'{ident}.pkl.gz'
+            files=[home/f'passive-directions-{panel}-{a}'/name for a in ('radial','lateral')]
+            cp=home/f'contact-training-{panel}'/name
             if not all(f.is_file() for f in files+[cp]):
                 assert all(f.is_file() or f.with_name(f'{ident}.rejected').is_file() for f in files+[cp]);continue
             fa,fb=map(read,files);assert fa['starts']==fb['starts'] and fa['rows'].keys()==fb['rows'].keys()
-            old=read(home/'contact-passive-509'/name);_,contact=read(cp);sign=(-1,1)[(rank+c)%2]
+            old=read(home/f'contact-passive-{panel}'/name);_,contact=read(cp);sign=(-1,1)[(rank+c)%2]
             for k,ra in fa['rows'].items():
                 s,q,t,d,w=k;rb=fb['rows'][k];bank=banks[s]
                 np.testing.assert_array_equal(ra['x'],old['rows'][k]['x'])
@@ -73,7 +73,7 @@ def prepare(root):
     (root/'quality.json').write_text(json.dumps(quality,indent=2)+'\n')
     if not all(q['qualified'] for q in quality.values()):raise RuntimeError('Training bank failed qualification')
     lock={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(dest.glob('*.npz'))}
-    Path(__file__).with_name('directional-motion-lock.json').write_text(json.dumps(lock,indent=2)+'\n')
+    (Path(__file__).with_name('directional-motion-lock.json') if panel==509 else root/'bank-lock.json').write_text(json.dumps(lock,indent=2)+'\n')
 
 
 def train(root,out):

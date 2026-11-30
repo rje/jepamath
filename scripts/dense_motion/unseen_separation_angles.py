@@ -13,12 +13,12 @@ REGIMES=('radial','lateral','plus','minus')
 RENDERERS=(fixed_film,render,partial(render,oblique_angle=60.),partial(render,oblique_angle=-60.))
 
 
-def check(root,c):
+def check(root,c,panel=518):
     home=root.parent;counts={a:[] for a in REGIMES};matched=[]
     for rank in range(16):
-        ident=518000000+c*200000+rank*1000;n=3+(rank//4+c)%2;name=f'{ident}.pkl.gz';captured={}
+        ident=panel*1000000+c*200000+rank*1000;n=3+(rank//4+c)%2;name=f'{ident}.pkl.gz';captured={}
         for a,fn in zip(REGIMES,RENDERERS):
-            file=home/f'passive-directions-518-{a}'/name
+            file=home/f'passive-directions-{panel}-{a}'/name
             if not file.is_file():
                 assert file.with_name(str(ident)+'.rejected').is_file()
                 counts[a].append([ident,[[False]*2 for _ in range(2)]]);continue
@@ -44,13 +44,12 @@ def check(root,c):
     (root/f'checked-{c}.json').write_text(json.dumps(dict(matched=matched,possible=counts))+'\n')
 
 
-def assess(root):
-    home=root.parent;lesson=home/'directional-lesson-517'
-    models=frozen_readers(lesson,lesson/'results');names=(*ARMS,'calibrated','motion_veto');systems={};values={}
+def evaluate_regimes(root,panel,models,names):
+    home=root.parent;systems={};values={}
     checks=[json.loads((root/f'checked-{c}.json').read_text()) for c in range(4)];ids0=None
     for a in REGIMES:
         dest=root/a;dest.mkdir(exist_ok=True)
-        r,data,known,failed,iv=evaluate(home/f'passive-directions-518-{a}',models,names,518,dest,input_features=features)
+        r,data,known,failed,iv=evaluate(home/f'passive-directions-{panel}-{a}',models,names,panel,dest,input_features=features)
         with np.load(dest/'layouts.npz') as z:idx=np.argsort(z['ids']);ids=z['ids'][idx]
         if ids0 is None:ids0=ids
         else:np.testing.assert_array_equal(ids0,ids)
@@ -60,6 +59,13 @@ def assess(root):
         for s,q in np.ndindex(2,2):
             for m in names:assert (values[a][f'{s}_{q}_{m}']<=cap[:,s,q]).all()
         systems[a]=dict(verified=sum(known),failures=[p.stem for p in failed],systems=r,possible=cap.sum(0).tolist())
+    return systems,values,iv,sum(len(ch['matched']) for ch in checks)
+
+
+def assess(root):
+    lesson=root.parent/'directional-lesson-517'
+    models=frozen_readers(lesson,lesson/'results');names=(*ARMS,'calibrated','motion_veto')
+    systems,values,iv,matched=evaluate_regimes(root,518,models,names)
     comparisons={};eligible=all(r['verified']>=.95*64 for r in systems.values())
     for s,q in np.ndindex(2,2):
         k=f'{s}_{q}_';p=k+'mixed_vector';base=k+'calibrated'
@@ -70,7 +76,7 @@ def assess(root):
         comparisons[k]=dict(plus_gain=iv(sign[0]),minus_gain=iv(sign[1]),average_gain=both,novel_minus_practiced=iv(oblique-trained),
                             transfer=bool(eligible and both[0]>=6/64 and both[1]>0 and min(d.mean() for d in sign)>=0))
     absolute={m:bool(eligible and min(systems[a]['systems'][f'{s}_{q}_{m}']['complete'][0] for a in REGIMES for s,q in np.ndindex(2,2))>=.75) for m in names}
-    (root/'final.json').write_text(json.dumps(dict(results=systems,matched=sum(len(ch['matched']) for ch in checks),comparisons=comparisons,absolute=absolute),indent=2)+'\n')
+    (root/'final.json').write_text(json.dumps(dict(results=systems,matched=matched,comparisons=comparisons,absolute=absolute),indent=2)+'\n')
 
 
 if __name__=='__main__':

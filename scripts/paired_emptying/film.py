@@ -10,7 +10,7 @@ from resize_lesson.render import sizes
 from visible_reservoir.pilot import camera_frames
 
 
-def make(sid, cell, n):
+def initial_geometry(sid, cell, n):
     base = scene(sid, cell)
     center = np.asarray(base.scene.box.center)
     side = np.asarray(base.scene.hopper.center)
@@ -29,6 +29,11 @@ def make(sid, cell, n):
     # Take the nearest accessible piece first; the visual comparison only uses initial images.
     order = np.argsort(np.linalg.norm(xy - side, axis=1))[::-1]
     xy, radii = xy[order], radii[order]
+    return base, xy, radii, side
+
+
+def make(sid, cell, n):
+    base, xy, radii, side = initial_geometry(sid, cell, n)
     zbox = base.scene.box.wall_thickness + 0.022
     zside = base.scene.hopper.wall_thickness + 0.022
     keep = box_tokens(base).repeat(8, 0).repeat(8, 1) & ~hopper_px(base, 128, 8)[0]

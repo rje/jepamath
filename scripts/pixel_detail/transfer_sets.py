@@ -35,7 +35,7 @@ def files(home, split):
 
 
 @torch.inference_mode()
-def visual_sets(imgs, z, nets, final):
+def scene_partitions(imgs, z, nets, final):
     enc, parent, heads = nets
     grid = frame_grid(view(imgs, "gray"), z, enc)
     logits = parent(grid)
@@ -50,7 +50,12 @@ def visual_sets(imgs, z, nets, final):
                 "appearance"
             ]
         )
-    return region_features(grid, seen)
+    return grid, seen
+
+
+def visual_sets(imgs, z, nets, final):
+    grid, regions = scene_partitions(imgs, z, nets, final)
+    return region_features(grid, regions)
 
 
 @torch.inference_mode()

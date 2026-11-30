@@ -23,7 +23,7 @@ def camera_view(b,view):
     return b
 
 
-def build(ident,c,rank,scale=1.,matched=False,with_removals=False,common_motion=False,bridge_width=.28,tab_fraction=.20,touching=False,outward=False,view="reference",site=None,paint_override=None):
+def build(ident,c,rank,scale=1.,matched=False,with_removals=False,common_motion=False,bridge_width=.28,tab_fraction=.20,touching=False,outward=False,view="reference",site=None,paint_override=None,departure_geometry=False):
     rng=np.random.default_rng(ident if site is None else ident+3089*site);b=scene(ident,c)
     b=camera_view(b,view)
     meta=dict(camera_pos=np.array(b.scene.camera.pos),camera_target=np.array(b.scene.camera.lookat),box=box_tokens(b));meta['hopper'],_=hopper_px(b,128,8)
@@ -36,11 +36,13 @@ def build(ident,c,rank,scale=1.,matched=False,with_removals=False,common_motion=
     signs=np.array([(-1)**rank,(-1)**(rank//2)])
     step=signs*rng.uniform(.012,.017,2)
     paint=paint_override if paint_override is not None else ((.95,.54,.12,1.),(.26,.90,.55,1.))[(rank+c)%2]
+    coats=np.broadcast_to(np.asarray(paint),(3,4))
     if site is not None:
         center=center*.16+np.array([(-.073,.073)[site],0.])
         theta=np.pi/2+.12*np.sin(theta)
         motion*=.4
         meta['geometry']=[]
+    if departure_geometry:meta['departure_geometry']=[]
     radius*=scale;thick*=scale;gap*=scale;step*=scale
     if matched:step=np.sign(step)*np.minimum(abs(step),.45*gap)
     if outward:step=abs(step)
@@ -55,7 +57,7 @@ def build(ident,c,rank,scale=1.,matched=False,with_removals=False,common_motion=
             lengths=2*radius+gap+np.array(loose)*step*max(t/2-1,0)
             positions=[mid-lengths[0]*axis,mid,mid+lengths[1]*axis]
             if common_motion:center_paths.append(positions)
-            pieces=[(p,np.array([radius,thick]),paint,ang) for p in positions]
+            pieces=[(p,np.array([radius,thick]),tuple(coat),ang) for p,coat in zip(positions,coats,strict=True)]
             owned=[0,loose[0],sum(loose)]
             for j,open_gap in enumerate(loose):
                 if touching:
@@ -86,6 +88,7 @@ def build(ident,c,rank,scale=1.,matched=False,with_removals=False,common_motion=
             stages.append(pieces);removals.extend([pieces[:j]+pieces[j+1:] for j in range(3)])
             if t==0:
                 futures=[[v for j,v in zip(owned,pieces,strict=True) if j!=index] for index in range(sum(loose)+1)]
+                if departure_geometry:meta['departure_geometry'].append(futures.copy())
                 futures.extend([pieces]*(3-len(futures)))
         if site is not None:meta['geometry'].append(stages)
         raw=render_rows(b,stages+removals+futures,height)

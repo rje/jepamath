@@ -29,6 +29,7 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
     movement=rotation(rng.uniform(0,2*np.pi))[:,0]*rng.uniform(.019,.031)
     center=rng.uniform(-.018,.018,2);paint=((.95,.54,.12,1.),(.26,.90,.55,1.))[(rank+c)%2]
     if paint_override is not None:paint=paint_override
+    coats=np.broadcast_to(np.asarray(paint),(n,4))
     if expansion is not None:
         if n!=4 or not touching or graph is not None:raise ValueError('expansion study requires a touching four-cap chain')
         if expansion not in ('reference','weak','matched'):raise ValueError(expansion)
@@ -66,7 +67,7 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
                 base=np.zeros((n,2))
                 for i,parent in enumerate(parents):base[i+1]=base[parent]+lens[i]*axes[i]
                 points=center+time/4*movement+(base-base.mean(0))
-            shapes=[(pos,np.array([radius,thick]),paint,ang) for pos in points];keys=list(owner)
+            shapes=[(pos,np.array([radius,thick]),tuple(coat),ang) for pos,coat in zip(points,coats,strict=True)];keys=list(owner)
             for j,is_open in enumerate(bits):
                 parent=parents[j];axis=axes[j];link_angle=angles[j]
                 if touching or is_open:

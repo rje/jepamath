@@ -31,15 +31,15 @@ def networks(root, seed, finished):
 
 
 @torch.inference_mode()
-def run(root,kind,c,finished):
+def run(root,kind,c,finished,reader_factory=networks,paints=('familiar','blue')):
     directory=root/kind/f'cell-{c}'
     ids=json.loads((directory/'manifest.json').read_text())['ids']
-    nets=[networks(root,s,finished) for s in (0,1)]
+    nets=[reader_factory(root,s,finished) for s in (0,1)]
     rows={}
     for ident in ids:
         with np.load(directory/f'{ident}.npz') as raw:
             if kind=='memory':
-                for p in ('familiar','blue'):
+                for p in paints:
                     z={k:raw[k] for k in ('empty','closed','box','hopper')};z['movies']=raw[p]
                     for s,(det,mot,apps) in enumerate(nets):
                         tracks=visible_tracks(z,det)

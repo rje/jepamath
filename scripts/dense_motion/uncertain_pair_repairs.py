@@ -15,14 +15,18 @@ from dense_motion.passive_proposal_ceiling import outcome
 
 
 @torch.inference_mode()
-def audit(home):
-    source=home/'marker-520-selected'
-    expected=json.loads((home/'scale-selection-520/final.json').read_text())['paired']
+def audit(home,panel=520):
+    source=home/f'marker-{panel}-selected'
+    saved_path=source/'layouts.npz'
+    if not saved_path.exists():
+        from dense_motion.passive_contact_score import evaluate
+        baseline={(s,'mixed_vector'):load_reader(home/'directional-lesson-517/results'/f'{s}-mixed_vector-8000.pt') for s in range(2)}
+        evaluate(source,baseline,['mixed_vector'],panel,source,input_features=features)
     heads=[load_reader(home/'directional-lesson-517/results'/f'{s}-mixed_vector-8000.pt') for s in range(2)]
     names=['original','uncertain1','uncertain2','random1','random2','any1','any2','possible']
     sums={f'{s}_{q}':{k:0 for k in names} for s,q in np.ndindex(2,2)}
     random_layout_rates={key:[] for key in sums}
-    with np.load(source/'layouts.npz') as saved:
+    with np.load(saved_path) as saved:
         for n,ident in enumerate(saved['ids']):
             all_ok={k:np.ones(len(names),bool) for k in sums}
             chance={k:np.ones(2) for k in sums}
@@ -39,7 +43,7 @@ def audit(home):
                     chance[key][:]=0
                     continue
                 uncertain=np.argsort(abs(logits),kind='stable')[:2]
-                rng=np.random.default_rng([520,int(ident),s,q,t,d,w])
+                rng=np.random.default_rng([panel,int(ident),s,q,t,d,w])
                 random=rng.permutation(len(edges))[:2]
                 singles=set()
                 doubles=set()
@@ -75,7 +79,9 @@ def audit(home):
                 for name,flag in zip(names,ok):
                     sums[key][name]+=int(flag)
     for key,v in sums.items():
-        assert [v['original'],v['possible']]==[expected[key]['complete'][1],expected[key]['possible'][1]]
+        if panel==520:
+            expected=json.loads((home/'scale-selection-520/final.json').read_text())['paired'][key]
+            assert [v['original'],v['possible']]==[expected['complete'][1],expected['possible'][1]]
         for prefix in ('uncertain','random','any'):
             assert v['original']<=v[prefix+'1']<=v[prefix+'2']<=v['any2']<=v['possible']
     proceed=all(2*(v['uncertain2']-v['original'])>=v['possible']-v['original'] and v['uncertain2']>v['random2']
@@ -96,5 +102,6 @@ def audit(home):
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     p.add_argument('dest',type=Path)
+    p.add_argument('--panel',type=int,choices=(520,521),default=520)
     a=p.parse_args()
-    (a.dest/'final.json').write_text(json.dumps(audit(a.dest.parent),indent=2)+'\n')
+    (a.dest/'final.json').write_text(json.dumps(audit(a.dest.parent,a.panel),indent=2)+'\n')

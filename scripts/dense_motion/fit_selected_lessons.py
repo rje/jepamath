@@ -94,6 +94,12 @@ def compare(root):
         practical &= effect[0]>=6/64 and effect[1]>0 if q else effect[0]>=-3/64
         absolute &= by['selected']['adapted']>=48
         comp[key]=by
+    confirmation=home/'uncertain-repair-confirmation/final.json'
+    if confirmation.exists():
+        reference=json.loads(confirmation.read_text())['systems']
+        for key,arms in comp.items():
+            for field in ('original','possible'):
+                assert reference[key][field]==arms['selected'][field]
     (root/'final.json').write_text(json.dumps(dict(verified=n_verified,results=stats,comparisons=comp,practical=bool(practical),
                                                    absolute=bool(absolute),replicate=bool(practical or absolute),curriculum_qualifies=bool(qualifies_secondary)),indent=2)+'\n')
 

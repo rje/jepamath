@@ -25,11 +25,12 @@ def endpoint_map(paths,seen,reverse,rev_seen):
 
 
 @torch.inference_mode()
-def match_cell(root,c):
-    study=root.parent/'reversed-connection';folder=study/'bank';ids=json.loads((folder/f'audit-{c}.json').read_text())['ids']
+def match_cell(root,c,study_name='reversed-connection',measure_rigidity=False):
+    study=root.parent/study_name;folder=study/'bank';ids=json.loads((folder/f'audit-{c}.json').read_text())['ids']
     palette=np.c_[HELD[[0,2]],np.ones(2)]
     nets=[networks(root.parent/'mixed-paint-lesson',s,False)[0] for s in (0,1)]
     banks=[np.load(folder/f'{c}-{s}.npz') for s in (0,1)];indices=[];matched=[[] for _ in nets]
+    spans=[np.full(len(b['y']),np.nan) for b in banks] if measure_rigidity else None
     for b in banks:
         lut={};off=rr=0
         for j,(ident,q,g,w,n,k,_) in enumerate(b['rows']):
@@ -56,6 +57,11 @@ def match_cell(root,c):
                         for d in (0,1):
                             sl,rr,j=indices[s][ident,q,g+3*d,w];slices.append(sl)
                             assert rr.stop-rr.start==len(pts[4*d])
+                            if measure_rigidity:
+                                from dense_motion.crowded_binding_data import pair_features
+                                from dense_motion.rigid_distance import variation
+                                steps,known=(rev,revseen) if d else (path,seen)
+                                spans[s][sl]=variation(pair_features(steps,known,b['pair'][sl]))
                             overlap=b['cap_overlap'][rr]
                             assigned=(overlap>=.5*b['region_area'][rr,None])&(overlap>=.5*b['cap_area'][j,None,:])
                             owners.append(np.where(assigned.sum(1)==1,assigned.argmax(1),-1) if len(assigned) else np.empty(0,int))
@@ -68,7 +74,12 @@ def match_cell(root,c):
                             # Physical identities are used only to score the completed matching.
                             matched[s].append([f.start+i,idx,known,known and np.array_equal(fown,rown)])
         print(c,rank,ident,flush=True)
-    for s,rows in enumerate(matched):np.savez_compressed(root/f'match-{c}-{s}.npz',ids=ids,matches=np.array(rows))
+    for s,rows in enumerate(matched):
+        extra={}
+        if measure_rigidity:
+            assert not np.isnan(spans[s]).any()
+            extra['span']=spans[s]
+        np.savez_compressed(root/f'match-{c}-{s}.npz',ids=ids,matches=np.array(rows),**extra)
 
 
 @torch.inference_mode()

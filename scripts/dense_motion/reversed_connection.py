@@ -23,14 +23,25 @@ def collect(root,c,panel=467):
             ident=panel*1000000+c*200000+rank*1000+at
             try:
                 clips={}
-                for q,p in enumerate((None,coat)):
+                timing_panel=panel==473
+                geometry_panel=panel==475
+                for q,p in enumerate((coat,coat) if timing_panel or geometry_panel else (None,coat)):
                     for g,(touch,nudge) in enumerate(REGIMES[:3]):
-                        z=build_chain(ident,c,rank,scale,touch,4,nudge=nudge,nudge_scale=strength,graph='branch',paint_override=p,cap_evidence=True,track_evidence=True,end_departures=True)
+                        z=build_chain(ident,c,rank,scale,touch,4,nudge=nudge,nudge_scale=strength,graph='bend' if geometry_panel and not q else 'branch',paint_override=p,cap_evidence=True,track_evidence=True,end_departures=True,steady_phase=bool(timing_panel and q))
                         rev=dict(z,movies=z['movies'][:,::-1].copy(),cap_masks=z['track_masks'][:,-1],departures=z['end_departures'])
                         for d,scene in enumerate((z,rev)):
                             truth=[queries(scene,w) for w in range(8)];clips[q,3*d+g]=(scene,truth)
                         np.testing.assert_array_equal([v[1] for v in clips[q,g][1]],[v[1] for v in clips[q,3+g][1]])
-                        if q:np.testing.assert_array_equal([v[1] for v in clips[0,g][1]],[v[1] for v in clips[1,g][1]])
+                        if q and not geometry_panel:np.testing.assert_array_equal([v[1] for v in clips[0,g][1]],[v[1] for v in clips[1,g][1]])
+                        if q and geometry_panel:
+                            np.testing.assert_array_equal([len(set(v[1])) for v in clips[0,g][1]],[len(set(v[1])) for v in clips[1,g][1]])
+                        if timing_panel and q:
+                            ref=clips[0,g][0]
+                            np.testing.assert_array_equal(ref['movies'][:,[0,4]],z['movies'][:,[0,4]])
+                            np.testing.assert_array_equal(ref['track_masks'][:,[0,4]],z['track_masks'][:,[0,4]])
+                            assert np.any(ref['movies'][:,1:4]!=z['movies'][:,1:4])
+                            for old,new in zip(ref['departures']+ref['end_departures'],z['departures']+z['end_departures'],strict=True):
+                                np.testing.assert_array_equal(old,new)
                         np.testing.assert_array_equal(rev['movies'][:,::-1],z['movies'])
                 break
             except Reject as err:bad[str(err)]+=1
@@ -75,6 +86,6 @@ def summarize(root):
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--cell',type=int);p.add_argument('--panel',type=int,choices=(467,469),default=467);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--cell',type=int);p.add_argument('--panel',type=int,choices=(467,469,473,475),default=467);a=p.parse_args()
     if a.cell is None:summarize(a.root)
     else:collect(a.root,a.cell,a.panel)

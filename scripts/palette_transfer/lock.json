@@ -1,0 +1,17 @@
+{
+  "adopted": false,
+  "selected": "wide",
+  "box": "8aa7a73e20c06bbcd3ea18be17b7cd97d0c964e07529d17ca762e0db0e8335fc",
+  "cylinder": "d6c470963b3d03d910e89de9e3c91b9ac083c2023739d84d30dceb0f2020e20f",
+  "dominant": "1aacaadaad3e4f84f218f452f2b2e5847dc66cd089848069631efcd384f7221d",
+  "dispersed": "821761e61abe8ffcb6db8e0849cf5cad29519db64fd7f76e1ef7fb68ff5fdecd",
+  "spacing": "3a0758eb34bb91b36604928dd80ea10e756faa22aaa3566c66d73f47226e70c8",
+  "plain0-patch.pt": "b523afdfa59b7db4e81dc2ba7491e282d4e522a6e6921d54e890dd0e8b0bb75b",
+  "plain1-patch.pt": "43372c5b6e6d99b8831d518fd218b43b5e11029c789f0403c3d54c7dbb068fed",
+  "plain0-wide.pt": "c5802723ea6397ede8896fc69f2d531d14aa70d12ce3693a11893dcbef29a2bc",
+  "plain0-narrow.pt": "f731a3777837a1974522055eab24c2ae087903a644a9984bfcd2003679db3688",
+  "plain0-random.pt": "2bae5949887a2fc6819025b35fd34e3f94e98c1deedaa93d8e41fa6cf97cc854",
+  "plain1-wide.pt": "a1c8a31a8349b161cca149a326e097a8fe77f7aa1c0aa0c87b7859be3a8369ea",
+  "plain1-narrow.pt": "f8370610f7be0bfa80fd187c0a91f195eea3bf531cfc3237e3cf5fbae05ba6eb",
+  "plain1-random.pt": "a8dc685aec14b7b344ffa0f311eb273132395c0d666ff1c5da6f655c3bb2ec17"
+}

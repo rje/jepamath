@@ -12,7 +12,7 @@ from instance_discovery.detect import Detector, frame_grid, match
 
 
 @torch.inference_mode()
-def score(file, neighbor, enc, det):
+def score(file, neighbor, enc, det, *, mask_readout=None):
     with np.load(file) as z:
         keep = z["box"].repeat(8, 0).repeat(8, 1) & ~z["hopper"]
         scores = []
@@ -30,12 +30,19 @@ def score(file, neighbor, enc, det):
             ):
                 q = 5 + index // 2
                 truth = all_refs[:q]
-                cc, n = label(fg & keep, np.ones((3, 3)))
-                ids = (
-                    np.flatnonzero(np.bincount(cc.ravel(), minlength=n + 1)[1:] >= 8)
-                    + 1
-                )
-                masks = np.asarray([cc == i for i in ids], bool).reshape(-1, 128, 128)
+                if mask_readout is None:
+                    cc, n = label(fg & keep, np.ones((3, 3)))
+                    ids = (
+                        np.flatnonzero(
+                            np.bincount(cc.ravel(), minlength=n + 1)[1:] >= 8
+                        )
+                        + 1
+                    )
+                    masks = np.asarray([cc == i for i in ids], bool).reshape(
+                        -1, 128, 128
+                    )
+                else:
+                    masks = mask_readout(fg & keep)
                 # One region must cover at least half of each of the two focal reference objects.
                 joined = any(
                     (m[truth[0]].mean() >= 0.5) and (m[truth[neighbor]].mean() >= 0.5)

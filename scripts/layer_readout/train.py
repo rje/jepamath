@@ -14,40 +14,50 @@ from inventory_static.model import load_nets, read, sha
 
 
 @torch.inference_mode()
-def score(file, panel, encoder, det):
-    with np.load(file) as z:
-        imgs = z["frames"].reshape(-1, 128, 128, 3)
-        keep = z["box"].repeat(8, 0).repeat(8, 1) & ~z["hopper"]
-        refs = [reference(z, panel, j, im, keep) for j, im in enumerate(imgs)]
-        result = []
-        for camera in ("color", "gray"):
-            pred = (
-                det(frame_grid(view(imgs, camera), z, encoder))
-                .sigmoid()[:, 0]
-                .cpu()
-                .numpy()
-                >= 0.5
-            )
-            rows = []
-            for fg, truth in zip(pred, refs, strict=True):
-                fg = fg & keep
+def image_scores(imgs, z, keep, refs, encoder, det, *, mask_readout=None):
+    result = []
+    for camera in ("color", "gray"):
+        pred = (
+            det(frame_grid(view(imgs, camera), z, encoder))
+            .sigmoid()[:, 0]
+            .cpu()
+            .numpy()
+            >= 0.5
+        )
+        rows = []
+        for fg, truth in zip(pred, refs, strict=True):
+            fg = fg & keep
+            if mask_readout is None:
                 cc, n = label(fg, np.ones((3, 3)))
                 counts = np.bincount(cc.ravel(), minlength=n + 1)
                 masks = np.asarray(
                     [cc == i for i in np.flatnonzero(counts[1:] >= 8) + 1], bool
                 )
-                ref = truth.any(0)
-                rows.append(
-                    [
-                        len(truth),
-                        len(masks),
-                        match(masks, truth),
-                        (fg & ref).sum(),
-                        (fg | ref).sum(),
-                    ]
-                )
-            result.append(rows)
-        return result
+            else:
+                masks = mask_readout(fg)
+            ref = truth.any(0)
+            rows.append(
+                [
+                    len(truth),
+                    len(masks),
+                    match(masks, truth),
+                    (fg & ref).sum(),
+                    (fg | ref).sum(),
+                ]
+            )
+        result.append(rows)
+    return result
+
+
+@torch.inference_mode()
+def score(file, panel, encoder, det, *, mask_readout=None):
+    with np.load(file) as z:
+        imgs = z["frames"].reshape(-1, 128, 128, 3)
+        keep = z["box"].repeat(8, 0).repeat(8, 1) & ~z["hopper"]
+        refs = [reference(z, panel, j, im, keep) for j, im in enumerate(imgs)]
+        return image_scores(
+            imgs, z, keep, refs, encoder, det, mask_readout=mask_readout
+        )
 
 
 def run(data, models, refs, out, device):

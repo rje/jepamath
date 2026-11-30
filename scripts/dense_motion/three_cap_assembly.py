@@ -8,7 +8,7 @@ import torch
 from dense_motion.third_group_data import scene,box_tokens,hopper_px,rotation,window,render_rows,load,partition,Reject
 
 
-def build(ident,c,rank,scale=1.,matched=False,with_removals=False,common_motion=False,bridge_width=.28,tab_fraction=.20):
+def build(ident,c,rank,scale=1.,matched=False,with_removals=False,common_motion=False,bridge_width=.28,tab_fraction=.20,touching=False,outward=False):
     rng=np.random.default_rng(ident);b=scene(ident,c)
     meta=dict(box=box_tokens(b));meta['hopper'],_=hopper_px(b,128,8)
     keep=window(meta);tray=b.scene.box;limits=np.asarray(tray.inner_size)/2
@@ -22,6 +22,7 @@ def build(ident,c,rank,scale=1.,matched=False,with_removals=False,common_motion=
     paint=((.95,.54,.12,1.),(.26,.90,.55,1.))[(rank+c)%2]
     radius*=scale;thick*=scale;gap*=scale;step*=scale
     if matched:step=np.sign(step)*np.minimum(abs(step),.45*gap)
+    if outward:step=abs(step)
     if common_motion:step=np.zeros_like(step)
     height=.009*scale
     empty=render_rows(b,[[]],height)[0];movies=[];physical=[];departs=[];allmasks=[]
@@ -36,7 +37,17 @@ def build(ident,c,rank,scale=1.,matched=False,with_removals=False,common_motion=
             pieces=[(p,np.array([radius,thick]),paint,ang) for p in positions]
             owned=[0,loose[0],sum(loose)]
             for j,open_gap in enumerate(loose):
-                if not open_gap:
+                if touching:
+                    # Common visible topology in every assignment. Ownership differs only
+                    # in how the native pieces move and which ones are removed together.
+                    half_length=gap[j]/4
+                    if open_gap and t>2 and not common_motion:
+                        if lengths[j]-2*radius-gap[j]<=0:raise Reject('loose contact failed to open')
+                    for end,sg in ((j,1),(j+1,-1)):
+                        pos=positions[end]+sg*(radius+half_length)*axis
+                        pieces.append((pos,np.array([half_length,bridge_width*thick]),tray.color,ang))
+                        owned.append(owned[end])
+                elif not open_gap:
                     width=thick*(bridge_width if matched else 1.)
                     bridge=((positions[j]+positions[j+1])/2,np.array([gap[j]/2,width]),tray.color,ang)
                     pieces.append(bridge);owned.append(owned[j])

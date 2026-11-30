@@ -12,7 +12,7 @@ from dense_motion.covered_memory_score import score,draws,describe
 ARMS=('start','reference','mixed')
 
 
-def run(root,c):
+def run(root,c,matched=False):
     home=root.parent;camera=home/'camera-exposure'
     banks={a:[] for a in ARMS};det=[load(home/'near-pair-fit',s,'near') for s in (0,1)]
     for arm in ARMS:
@@ -27,8 +27,8 @@ def run(root,c):
     data={a:[] for a in ARMS};ids=[];bad=Counter()
     for rank in range(16):
         for at in range(2000):
-            ident=432000000+200000*c+rank*1000+(at//1000)*70000+at%1000
-            try:z=stock(ident,c,rank);break
+            ident=(433000000 if matched else 432000000)+200000*c+rank*1000+(at//1000)*70000+at%1000
+            try:z=stock(ident,c,rank,matched_sites=matched);break
             except Reject as e:bad[str(e)]+=1
         else:raise RuntimeError((c,rank,bad))
         ids.append(ident);views=[visible_tracks(z,net) for net in det]
@@ -69,7 +69,7 @@ def compare(root):
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--cell',type=int)
+    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--cell',type=int);p.add_argument('--matched',action='store_true')
     args=p.parse_args()
     if args.cell is None:compare(args.root)
-    else:run(args.root,args.cell)
+    else:run(args.root,args.cell,args.matched)

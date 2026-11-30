@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import torch
 from dense_motion.three_cap_assembly import build,load,partition,window,Reject
-from dense_motion.two_groups import scene,render_rows
+from dense_motion.two_groups import scene,render_rows,rotation
 from dense_motion.crowded_binding_data import candidates
 from dense_motion.appearance_lesson_data import patches
 from dense_motion.binding_curves_fit import BindingModel
@@ -17,12 +17,21 @@ from dense_motion.direction_curriculum_score import batch_scores
 from dense_motion.appearance_lesson_score import scores as patch_scores
 
 
-def stock(ident,c,rank,trace=False):
+def stock(ident,c,rank,trace=False,matched_sites=False):
     b=scene(ident,c);scale=(.85,1.15)[rank%2];height=.009*scale
     lids=[(np.array([x,0.]),np.array([.067,.108])) for x in (-.073,.073)]
     sites=[build(ident,c,rank,scale=scale,matched=True,touching=j==(rank//2)%2,
                  common_motion=j!=(rank//2)%2,outward=True,site=j) for j in range(2)]
     g=[z.pop('geometry') for z in sites]
+    if matched_sites:
+        donor=(rank//4)%2
+        # The donor and scene type are crossed in each eight-layout block.
+        shift=lids[1-donor][0]-lids[donor][0]
+        g[1-donor]=[[[(p+shift,e,col,theta) for p,e,col,theta in stage] for stage in stages] for stages in g[donor]]
+        limit=np.asarray(b.scene.box.inner_size)/2-.004
+        for world in g[1-donor]:
+            for stage in world:
+                if any(np.any(abs(p)+abs(rotation(a))@e>limit) for p,e,_,a in stage):raise Reject('translated wall')
     closed=render_rows(b,[[]],height,lids)[0]
     all_closed=render_rows(b,[g[0][w][0]+g[1][v][0] for w,v in product(range(4),repeat=2)],height,lids)
     if np.any(all_closed!=closed):raise Reject('closed stock leaks')
@@ -35,6 +44,10 @@ def stock(ident,c,rank,trace=False):
             both=render_rows(b,[row+g[hidden][other][0] for row in open_rows],height,[lids[hidden]])
             if np.any(clean!=both):raise Reject('occluded stock leaks during visit')
         movies.append(clean.reshape(4,5,128,128,3))
+        if matched_sites:
+            without=render_rows(b,[stage[:a]+stage[a+1:] for stage in open_rows for a in range(3)],height,[lids[hidden]])
+            masks=abs(clean[:,None].astype(np.int16)-without.reshape(20,3,128,128,3)).max(-1)>10
+            if (masks.sum((-1,-2))<12).any() or (masks.sum(1)>1).any():raise Reject('translated cap visibility')
         if trace:
             refs.append(render_rows(b,[[]],height,[lids[hidden]])[0])
             removed=render_rows(b,[stages[0][:a]+stages[0][a+1:] for stages in g[j] for a in range(3)],height,[lids[hidden]])

@@ -36,7 +36,7 @@ def load_reader(path):
 
 
 @torch.inference_mode()
-def evaluate(root,models,arms,panel,dest):
+def evaluate(root,models,arms,panel,dest,*,input_features=None):
     cuts=json.loads((root.parent/'localized-probes/locked.json').read_text())
     data={};pair_stats={};ids=[];sizes=[];known=[]
     for file in sorted(root.glob(f'{panel}*.pkl.gz')):
@@ -45,8 +45,9 @@ def evaluate(root,models,arms,panel,dest):
         rows=read(file)['rows'];obs={};verified=True
         for (s,q,t,d,w),r in rows.items():
             app=r['app']<.5;join={'appearance':app,'observed_lift':r['y']==0}
+            x=torch.from_numpy(r['x'] if input_features is None else input_features(r))
             for arm in arms:
-                join[arm]=models[s,arm](torch.from_numpy(r['x'])).numpy()>0
+                join[arm]=models[s,arm](x).numpy()>0
             for arm in ('native','fractional'):
                 one,valid,two,match=r[arm];low,high=cuts[arm][str(s)]
                 join[arm]=app&~np.where(match,two>high,valid&(one>low))

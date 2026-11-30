@@ -35,7 +35,7 @@ def distance_features(dist,visible):
 
 
 @torch.inference_mode()
-def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coat_reserved=None,marker_readout=None):
+def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coat_reserved=None,marker_readout=None,include_direction=False):
     from functools import partial
     renderer=renderer or fixed_film
     h=root.parent;nets=networks(h);models=[]
@@ -101,6 +101,8 @@ def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coa
                             idx=track['indices'];xy=track['native'].copy()
                             if len(centers):xy=np.where((idx>=0)[...,None],centers[idx],xy)
                             refined=np.linalg.norm(xy[:,:,0]-xy[:,:,1],axis=-1)
+                            if include_direction:
+                                v.update(native_xy=track['native'],refined_xy=xy)
                             a=dict(v,dist=refined)
                             features=np.column_stack((enc[:,:96],distance_features(v['dist'],v['ok']),
                                 distance_features(refined,v['ok']),v['ok'])).astype(np.float32)
@@ -118,11 +120,28 @@ def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coa
                 for name,clip,alt in [('native',v,ov),('fractional',a,oa)]:
                     single,valid,paired,matched=pair_up(clip,alt)
                     keep[name]=(single,valid,paired,matched)
+                if include_direction:
+                    from dense_motion.opposed_turn_features import transverse_features
+                    keep['direction']=transverse_features(v,ov,i,j)
                 rows[s,q,t,d,w]=dict(**keep,x=obs,start=index)
         else:
             tmp=dest.with_suffix('.tmp')
             with gzip.open(tmp,'wb',compresslevel=1) as f:pickle.dump(dict(rows=rows,pixels=pixels,starts=starts),f,protocol=5)
             tmp.replace(dest);print(c,rank,ident,flush=True)
+
+
+def accepted_contacts(passive,contact,cuts,sign,s,q,w,r):
+    one=contact[s,q,w,sign];other=contact[s,q,w,-sign]
+    np.testing.assert_array_equal(passive['pixels'][s,q],one['positions'])
+    np.testing.assert_array_equal(one['positions'],other['positions'])
+    pair,pred,take=labels(one['response'],cuts[str(s)]);_,second,b=labels(other['response'],cuts[str(s)])
+    pred=np.where(take,pred,second);take|=b
+    matrix=np.full((len(one['positions']),)*2,np.nan)
+    i,j=pair[take].T;matrix[i,j]=matrix[j,i]=pred[take]
+    i,j=r['start'].T;aligned=(i>=0)&(j>=0)&(i!=j);y=np.full(len(i),np.nan)
+    y[aligned]=matrix[i[aligned],j[aligned]]
+    use=np.isfinite(y)&np.isfinite(r['y'])
+    return y,use
 
 
 def prepare(root,panel=509,*,pair_keys=None):
@@ -140,16 +159,7 @@ def prepare(root,panel=509,*,pair_keys=None):
             skipped.append(ident);continue
         passive=read(p);_,contact=read(cp);sign=(-1,1)[(rank+cell)%2]
         for (s,q,t,d,w),r in passive['rows'].items():
-            one=contact[s,q,w,sign];other=contact[s,q,w,-sign]
-            np.testing.assert_array_equal(passive['pixels'][s,q],one['positions'])
-            np.testing.assert_array_equal(one['positions'],other['positions'])
-            pair,pred,take=labels(one['response'],cuts[str(s)]);_,second,b=labels(other['response'],cuts[str(s)])
-            pred=np.where(take,pred,second);take|=b
-            matrix=np.full((len(one['positions']),)*2,np.nan)
-            i,j=pair[take].T;matrix[i,j]=matrix[j,i]=pred[take]
-            i,j=r['start'].T;aligned=(i>=0)&(j>=0)&(i!=j);y=np.full(len(i),np.nan)
-            y[aligned]=matrix[i[aligned],j[aligned]]
-            use=np.isfinite(y)&np.isfinite(r['y'])
+            y,use=accepted_contacts(passive,contact,cuts,sign,s,q,w,r)
             bank=banks[s]
             if pair_keys is not None:
                 ordered=np.sort(r['start'][use],axis=1)

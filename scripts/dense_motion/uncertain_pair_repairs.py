@@ -21,9 +21,11 @@ def audit(home):
     heads=[load_reader(home/'directional-lesson-517/results'/f'{s}-mixed_vector-8000.pt') for s in range(2)]
     names=['original','uncertain1','uncertain2','random1','random2','any1','any2','possible']
     sums={f'{s}_{q}':{k:0 for k in names} for s,q in np.ndindex(2,2)}
+    random_layout_rates={key:[] for key in sums}
     with np.load(source/'layouts.npz') as saved:
         for n,ident in enumerate(saved['ids']):
             all_ok={k:np.ones(len(names),bool) for k in sums}
+            chance={k:np.ones(2) for k in sums}
             rows=read(source/f'{ident}.pkl.gz')['rows']
             for (s,q,t,d,w),r in rows.items():
                 key=f'{s}_{q}'
@@ -34,6 +36,7 @@ def audit(home):
                     continue
                 if outcome(r)!='possible':
                     all_ok[key][:]=False
+                    chance[key][:]=0
                     continue
                 uncertain=np.argsort(abs(logits),kind='stable')[:2]
                 rng=np.random.default_rng([520,int(ident),s,q,t,d,w])
@@ -50,12 +53,25 @@ def audit(home):
                         if correct(r,test):
                             doubles.add((j,i))
                         test[j]=~test[j]
+                edge_count=len(logits)
+                # Count all uniformly chosen subsets that include a witness for a repair.
+                # A double disjoint from all successful singles is an additional successful subset.
+                n_single=len(singles)
+                if edge_count<2:
+                    rates=[float(bool(singles))]*2
+                else:
+                    total=edge_count*(edge_count-1)//2
+                    miss=edge_count-n_single
+                    disjoint=sum(not singles.intersection(pair) for pair in doubles)
+                    rates=[n_single/edge_count,(total-miss*(miss-1)//2+disjoint)/total]
+                chance[key]*=rates
                 def repair(candidates):
                     return bool(singles.intersection(candidates) or any(tuple(sorted(ab)) in doubles for ab in combinations(candidates,2)))
                 all_ok[key] &= [False,repair(uncertain[:1]),repair(uncertain),repair(random[:1]),repair(random),
                                 bool(singles),bool(singles or doubles),True]
             for key,ok in all_ok.items():
                 assert ok[0]==saved[key+'_mixed_vector'][n,0]
+                random_layout_rates[key].append(chance[key])
                 for name,flag in zip(names,ok):
                     sums[key][name]+=int(flag)
     for key,v in sums.items():
@@ -64,7 +80,17 @@ def audit(home):
             assert v['original']<=v[prefix+'1']<=v[prefix+'2']<=v['any2']<=v['possible']
     proceed=all(2*(v['uncertain2']-v['original'])>=v['possible']-v['original'] and v['uncertain2']>v['random2']
                 for key,v in sums.items() if key.endswith('_1'))
-    return dict(layouts=64,systems=sums,prioritize_ambiguous=proceed)
+    null={}
+    for key,layout_rates in random_layout_rates.items():
+        null[key]={}
+        for ix,probabilities in enumerate(np.array(layout_rates).T):
+            mass=np.array([1.])
+            for p in probabilities:
+                mass=np.convolve(mass,[1-p,p])
+            assert np.isclose(mass.sum(),1)
+            lo,hi=np.searchsorted(mass.cumsum(),[.025,.975])
+            null[key][str(ix+1)]=dict(mean=float(probabilities.sum()),central95=[int(lo),int(hi)])
+    return dict(layouts=64,systems=sums,random_expectation=null,prioritize_ambiguous=proceed)
 
 
 if __name__=='__main__':

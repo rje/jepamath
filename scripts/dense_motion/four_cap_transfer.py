@@ -11,7 +11,12 @@ from dense_motion.covered_assemblies import model,BindingModel,patches,patch_sco
 ARMS=('start','reference','mixed')
 
 
-def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False,require_cap_visibility=True,steady_phase=False,turn_scale=1.,all_departures=False):
+def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False,require_cap_visibility=True,steady_phase=False,turn_scale=1.,all_departures=False,contact=None):
+    if contact is not None:
+        target,side=contact
+        if target not in range(-1,n) or side not in (-1,1) or not touching or expansion is not None:
+            raise ValueError("contact requires a touching assembly and a valid actuator target")
+        nudge=False;turn_scale=0.
     if nudge is None:nudge=touching
     rng=np.random.default_rng(ident);b=scene(ident,c);tray=b.scene.box
     meta={'box':box_tokens(b),'hopper':hopper_px(b,128,8)[0]};keep=window(meta)
@@ -68,6 +73,11 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
                 base=np.zeros((n,2))
                 for i,parent in enumerate(parents):base[i+1]=base[parent]+lens[i]*axes[i]
                 points=center+time/4*movement+(base-base.mean(0))
+            if contact is not None:
+                points=points-time/4*movement
+                if target>=0:
+                    excursion=(0.,.5,1.,.5,0.)[time]*side*.010*scale
+                    points=points+(np.asarray(owner)==owner[target])[:,None]*excursion*rotation(theta)[:,1]
             shapes=[(pos,np.array([radius,thick]),tuple(coat),ang) for pos,coat in zip(points,coats,strict=True)];keys=list(owner)
             for j,is_open in enumerate(bits):
                 parent=parents[j];axis=axes[j];link_angle=angles[j]

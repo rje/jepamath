@@ -7,7 +7,7 @@ from dense_motion.localized_probes import read,source,LocalCenter
 from dense_motion.two_weak_probes import load_movies,score,ranges,pair_up,components
 
 
-def matched_reference(a,b):
+def matched_reference(a,b,vector=False):
     one,valid=ranges(a['dist'],a['ok'])
     result=one.copy();links=np.full(len(one),-1,int)
     if len(one) and len(b['pair']):
@@ -18,16 +18,25 @@ def matched_reference(a,b):
         match&=(match.sum(0)==1)[None]&(match.sum(1)==1)[:,None]
         i,j=np.where(match)
         vis=a['ok'][i]&b['ok'][j];enough=vis.sum(1)>=3
-        delta=a['dist'][i]-b['dist'][j];change=abs(delta-delta[:,0,None])
+        if vector:
+            forward=(abs(a['pos'][i]-b['pos'][j])<.0001).all((1,2))
+            reverse=(abs(a['pos'][i]-b['pos'][j,::-1])<.0001).all((1,2))
+            assert (forward^reverse).all()
+            av=a['vector'][i];bv=b['vector'][j]*np.where(forward,1.,-1.)[:,None,None]
+            residual=av-bv
+            change=np.linalg.norm(residual-residual[:,:1],axis=-1)
+        else:
+            delta=a['dist'][i]-b['dist'][j];change=abs(delta-delta[:,0,None])
         result[i[enough]]=np.where(vis,change,-np.inf).max(1)[enough]
         links[i[enough]]=j[enough]
     return one,result,valid,links
 
 
 @torch.inference_mode()
-def run(root):
+def run(root,geometry=False,reference=False):
     cache=root.parent/'localized-probes'
-    identity={k:v for c in range(4) for k,v in json.loads((root/f'identity-{c}.json').read_text()).items()}
+    identity_root=root.parent/'matched-rigid-replay'
+    identity={k:v for c in range(4) for k,v in json.loads((identity_root/f'identity-{c}.json').read_text()).items()}
     assert len(identity)==32 and all(len(obs)==4 and all(row[2]==0 for row in obs) for obs in identity.values())
     ck=root.parent/'precise-centers-505/results';models=[]
     for s in (0,1):
@@ -42,10 +51,13 @@ def run(root):
             take=np.flatnonzero(z['seed']==s)
             for batch in np.array_split(take,(len(take)+255)//256):
                 points[batch]+=models[s](torch.from_numpy(z['x'][batch])).numpy()
+        if reference:
+            points=np.where(np.isfinite(z['actual']),z['actual'],points)
         by={}
         for k,v in z['rows'].items():
             ind=v['indices'];xy=np.where((ind>=0)[...,None],points[ind],v['native'])
-            by[k]=dict(v,dist=np.linalg.norm(xy[:,:,0]-xy[:,:,1],axis=-1))
+            relative=xy[:,:,0]-xy[:,:,1]
+            by[k]=dict(v,vector=relative,dist=np.linalg.norm(relative,axis=-1))
         for k,v in rows.items():
             s,q,j,t,d,w=k
             a=by[k];refkey=(s,q,0,t,0,0)
@@ -57,23 +69,30 @@ def run(root):
             stable[good]=audit[ident][k]['stable'][good]&audit[ident][refkey]['stable'][links[good]]
             v['single']=single
             v['arms']={'opposite':(opp,match,audit[ident][k]['both_stable']),'rigid':(other,good,stable)}
+            if geometry:
+                _,value,_,vlinks=matched_reference(a,by[refkey],vector=True)
+                np.testing.assert_array_equal(links,vlinks)
+                v['arms']['vector']=(value,good,stable)
     original=json.loads((root.parent/'directed-separation/final.json').read_text())['thresholds']['range']
     compare={};cuts={}
-    for mode in ('opposite','rigid'):
+    for mode in (('opposite','rigid','vector') if geometry else ('opposite','rigid')):
         folds=[]
         for c in (0,1,2,3,None):
-            values=[[],[]]
+            values=[[],[]];single_values=[[],[]]
             for ident,rows in panels:
                 if (ident-501000000)//200000==c:continue
                 for k,v in rows.items():
                     s,q,j,t,d,w=k
+                    if reference:
+                        negative=(v['known']&~v['target']&(v['y']==0)) if j else np.ones(len(v['y']),bool)
+                        single_values[s].extend(v['single'][negative&v['valid']&audit[ident][k]['stable']])
                     if not j:continue
                     # Use exactly the same qualified negative candidate set for both paired calibrations.
                     ok=v['known']&~v['target']&(v['y']==0)
                     for _,match,stable in v['arms'].values():ok&=match&stable
                     values[s].extend(v['arms'][mode][0][ok])
             anchor=original['folds'][c] if c is not None else original['locked']
-            folds.append({str(s):[anchor[str(s)][0],float(np.quantile(vals,.95,method='higher'))] for s,vals in enumerate(values)})
+            folds.append({str(s):[float(np.quantile(single_values[s],.95,method='higher')) if reference else anchor[str(s)][0],float(np.quantile(vals,.95,method='higher'))] for s,vals in enumerate(values)})
         cuts[mode]=folds
         for _,rows in panels:
             for v in rows.values():v['paired'],v['match'],_=v['arms'][mode]
@@ -93,8 +112,8 @@ def run(root):
     for s in (0,1):
         passed=True
         for q in (0,1):
-            k=f'{s}_{q}_two';new=compare['rigid']['score'];signal=new['signals'][k]
-            for control in [previous,compare['opposite']['score']]:
+            k=f'{s}_{q}_two';new=compare['vector' if geometry else 'rigid']['score'];signal=new['signals'][k]
+            for control in ([compare['rigid']['score'],compare['opposite']['score']] if geometry and q else [compare['opposite']['score']] if geometry else [previous,compare['opposite']['score']]):
                 gain=round(32*(new['systems'][k]['joint'][0]-control['systems'][k]['joint'][0]))
                 passed &= gain>=(3 if q else -1)
             passed &= signal[1]/signal[0]>=.85
@@ -103,4 +122,5 @@ def run(root):
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('root',type=Path);run(p.parse_args().root)
+    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--geometry',action='store_true');p.add_argument('--reference',action='store_true')
+    args=p.parse_args();args.root.mkdir(exist_ok=True);run(args.root,args.geometry,args.reference)

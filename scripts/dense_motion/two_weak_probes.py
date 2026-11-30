@@ -60,9 +60,9 @@ def pair_up(a,b):
 def collect(root,panel,c,fold):
     nets=networks(root.parent)
     for rank in range(fold,8 if panel==501 else 16,2):
-        n=3+(rank//4+c)%2;paint=settings(c+101,rank,n,panel==502)
+        n=3+(rank//4+c)%2;paint=settings(c+101,rank,n,panel!=501)
         for attempt in range(1000):
-            ident=panel*1000000+c*200000+rank*1000+attempt;coats=coatings(ident,c,rank,panel==502)
+            ident=panel*1000000+c*200000+rank*1000+attempt;coats=coatings(ident,c,rank,panel!=501)
             try:
                 clips={(q,j,t):film(ident,c,rank,n,paint,coats[q],moving=j,sign=t) for q,j,t in np.ndindex(2,2,2)}
                 break
@@ -110,10 +110,13 @@ def load_movies(root,panel):
     return movies
 
 
-def score(root,panel):
-    movies=load_movies(root,panel);N=32 if panel==501 else 64;assert len(movies)==N
+def score(root,panel,movies=None,thresholds_override=None):
+    if movies is None:movies=load_movies(root,panel)
+    N=32 if panel==501 else 64;assert len(movies)==N
     def cell(i):return (i-panel*1000000)//200000
-    if panel==501:
+    if thresholds_override is not None:
+        folds=thresholds_override
+    elif panel==501:
         folds=[calibrate([(i,v) for i,v in movies if cell(i)!=c]) for c in range(4)]
         locked=calibrate(movies)
         (root/'thresholds.json').write_text(json.dumps(dict(all_layouts=locked,omit_camera=folds),indent=2)+'\n')
@@ -155,7 +158,7 @@ def score(root,panel):
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--panel',type=int,choices=(501,502),required=True);p.add_argument('--cell',type=int);p.add_argument('--fold',type=int,choices=(0,1))
+    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--panel',type=int,choices=(501,502,503),required=True);p.add_argument('--cell',type=int);p.add_argument('--fold',type=int,choices=(0,1))
     a=p.parse_args()
     if a.cell is None:score(a.root,a.panel)
     else:collect(a.root,a.panel,a.cell,a.fold)

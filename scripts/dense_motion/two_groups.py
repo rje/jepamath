@@ -29,6 +29,20 @@ def overlap(a,b):
     return np.all(abs((p-q)@axes) <= ext@abs(A.T@axes)+dim@abs(B.T@axes)+.0005)
 
 
+def render_rows(b, rows):
+    tray=b.scene.box
+    engines=[]
+    for row in rows:
+        specs=[(np.array(tray.center)+p,.02,'box') for p,*_ in row]
+        ep=episode(b,'two moving groups',specs)
+        objs=[o.model_copy(update=dict(shape='box',size=(*ext,.009),color=col,
+              start_quat=(np.cos(a/2),0.,0.,np.sin(a/2)),start_pos=(*o.start_pos[:2],tray.wall_thickness+.009)))
+              for o,(_,ext,col,a) in zip(ep.objects,row,strict=True)]
+        engines.append(RustBackend(ep.model_copy(update={'objects':objs}),None).eng)
+    return np.concatenate([downsample(jepamath_engine.render_batch(engines[i:i+40])[0],128)
+                           for i in range(0,len(engines),40)])
+
+
 def build(ident,c,rank,apart=False,varied_axes=False,departures=False):
     rng=np.random.default_rng(ident)
     b=scene(ident,c); tray=b.scene.box
@@ -62,16 +76,7 @@ def build(ident,c,rank,apart=False,varied_axes=False,departures=False):
             caps.append((origin,np.array([band[j],dims[j,1]]),tray.color,rot))
         return caps
     def render(rows):
-        engines=[]
-        for row in rows:
-            specs=[(np.array(tray.center)+p,.02,'box') for p,*_ in row]
-            ep=episode(b,'two moving groups',specs)
-            objs=[o.model_copy(update=dict(shape='box',size=(*ext,.009),color=col,
-                  start_quat=(np.cos(a/2),0.,0.,np.sin(a/2)),start_pos=(*o.start_pos[:2],tray.wall_thickness+.009)))
-                  for o,(_,ext,col,a) in zip(ep.objects,row,strict=True)]
-            engines.append(RustBackend(ep.model_copy(update={'objects':objs}),None).eng)
-        return np.concatenate([downsample(jepamath_engine.render_batch(engines[i:i+40])[0],128)
-                               for i in range(0,len(engines),40)])
+        return render_rows(b,rows)
     empty=render([[]])[0]
     movies=[];masks=[];futures=[]
     for spacing in (rng.uniform(.115,.13),rng.uniform(.052,.068)):

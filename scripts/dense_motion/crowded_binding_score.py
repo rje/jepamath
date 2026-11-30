@@ -14,9 +14,10 @@ from motion_grouping.analyze import describe
 
 
 @torch.inference_mode()
-def decisions(nets,pts,physical,original):
+def decisions(nets,pts,physical,original,world=None,details=None):
     n,pairs,X=candidates(pts)
-    old,_,_=score_scene(pts,physical,original,(1,1))
+    if world is None:world=(1,)*(len(physical)//2)
+    old,_,_=score_scene(pts,physical,original,world)
     result={key:old[key] for key in ('native','near','mixed','oracle','static')}
     cross={}
     start=pts[0,:n]
@@ -39,14 +40,19 @@ def decisions(nets,pts,physical,original):
             picked=greedy(edges)
             result[name]=n-len(picked)
             cross[name]=any(i in mapping and j in mapping and mapping[i]//2!=mapping[j]//2 for i,j in picked)
+            if details is not None and view=='full':
+                actual={tuple(sorted((mapping[i],mapping[j]))) for i,j in picked if i in mapping and j in mapping}
+                rigid={(2*j,2*j+1) for j in range(len(world)) if world[j]==0}
+                details[key]=dict(mapped_start=n==len(mapping)==len(physical),
+                                  missed_rigid=len(rigid-actual),required=len(rigid),edges=picked)
             if view=='full':
                 allowed=[e for e in edges if e[1] in mapping and e[2] in mapping and
                          mapping[e[1]]//2==mapping[e[2]]//2]
-                result[name+'_known_pairs']=n-len(greedy(allowed)) if n==len(mapping)==4 else np.nan
+                result[name+'_known_pairs']=n-len(greedy(allowed)) if n==len(mapping)==len(physical) else np.nan
     return result,cross
 
 
-def run(root):
+def load_models(root):
     old={};new={}
     for s in (0,1):
         old[s]={};new[s]={}
@@ -58,6 +64,11 @@ def run(root):
             net=model().eval()
             net.load_state_dict(torch.load(root/'results'/f'{s}-{k}.pt',map_location='cpu',weights_only=True))
             new[s][k]=net
+    return old,new
+
+
+def run(root):
+    old,new=load_models(root)
     systems={};diagnostics={};effects={};gates={};archives={}
     for name,folder,base in [('new',root/'replay',410),('retention',root.parent/'independent-groups/apart',408)]:
         rd=draws(4,16,base*1000+929)

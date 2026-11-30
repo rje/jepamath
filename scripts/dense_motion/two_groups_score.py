@@ -73,7 +73,7 @@ def score_scene(frames,truth,nets,world):
                 elif d>12:continue
                 if arm=='near' or val<.5:candidates.append((val,a,b))
             edges[arm]=greedy(candidates)
-    complete=n==4 and len(mapping)==4
+    complete=n==len(truth) and len(mapping)==len(truth)
     for arm,lst in edges.items():
         records[arm]=n-len(lst) if arm!='oracle' or complete else np.nan
     selected=edges['mixed']
@@ -82,7 +82,7 @@ def score_scene(frames,truth,nets,world):
         return (mapping[a],mapping[b]) if a in mapping and b in mapping else (-1,-2)
     physical_edges=[physical(e) for e in selected]
     resolved={tuple(sorted(p)) for p in physical_edges}
-    required={(2*j,2*j+1) for j in range(2) if world[j]==0}
+    required={(2*j,2*j+1) for j in range(len(world)) if world[j]==0}
     false_cross=any(a>=0 and b>=0 and a//2!=b//2 for a,b in physical_edges)
     return records,np.array([complete,vis.all() and complete,required<=resolved,false_cross,
                              any(a<0 for a,b in physical_edges),len(required & resolved),

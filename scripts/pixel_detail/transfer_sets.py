@@ -35,11 +35,30 @@ def files(home, split):
 
 
 @torch.inference_mode()
+def visual_sets(imgs, z, nets, final):
+    enc, parent, heads = nets
+    grid = frame_grid(view(imgs, "gray"), z, enc)
+    logits = parent(grid)
+    ch = contrast_channels(imgs, z, "cpu")
+    pr = {k: h(logits, ch, k).sigmoid()[:, 0].numpy() for k, h in heads.items()}
+    keep = z["box"].repeat(8, 0).repeat(8, 1) & ~z["hopper"]
+    seen = []
+    for i, img in enumerate(imgs):
+        n, r = [masks((pr[k][i] >= 0.5) & keep, True) for k in ("neutral", "rgb")]
+        seen.append(
+            completed_regions(img, keep, pr["rgb"][i], n, r, {"appearance": final})[
+                "appearance"
+            ]
+        )
+    return region_features(grid, seen)
+
+
+@torch.inference_mode()
 def run(home, root, s, split, cell):
     names = [v for v in files(home, split) if v[0] == cell]
     quota = {"fit": 512, "held": 32, "edit": 32}[split]
     assert len(names) == quota and len(set(f for _, f, _ in names)) == quota
-    enc, parent, heads = load_detectors(home, s)
+    nets = load_detectors(home, s)
     final = load_head(home / "mask-completion/results", s, "appearance")
     vectors = []
     occupancy = []
@@ -60,22 +79,7 @@ def run(home, root, s, split, cell):
                 imgs[:, z["hopper"]] = np.median(z["empty"][z["ring"]], axis=0).astype(
                     np.uint8
                 )
-            grid = frame_grid(view(imgs, "gray"), z, enc)
-            logits = parent(grid)
-            ch = contrast_channels(imgs, z, "cpu")
-            pr = {k: h(logits, ch, k).sigmoid()[:, 0].numpy() for k, h in heads.items()}
-            keep = z["box"].repeat(8, 0).repeat(8, 1) & ~z["hopper"]
-            seen = []
-            for i, img in enumerate(imgs):
-                n, r = [
-                    masks((pr[k][i] >= 0.5) & keep, True) for k in ("neutral", "rgb")
-                ]
-                seen.append(
-                    completed_regions(
-                        img, keep, pr["rgb"][i], n, r, {"appearance": final}
-                    )["appearance"]
-                )
-            vectors.extend(region_features(grid, seen))
+            vectors.extend(visual_sets(imgs, z, nets, final))
             ids.append(int(f.stem))
     counts = np.asarray([len(v) for v in vectors])
     dest = root / split

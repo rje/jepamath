@@ -23,7 +23,7 @@ def camera_view(b,view):
     return b
 
 
-def build(ident,c,rank,scale=1.,matched=False,with_removals=False,common_motion=False,bridge_width=.28,tab_fraction=.20,touching=False,outward=False,view="reference",site=None):
+def build(ident,c,rank,scale=1.,matched=False,with_removals=False,common_motion=False,bridge_width=.28,tab_fraction=.20,touching=False,outward=False,view="reference",site=None,paint_override=None):
     rng=np.random.default_rng(ident if site is None else ident+3089*site);b=scene(ident,c)
     b=camera_view(b,view)
     meta=dict(camera_pos=np.array(b.scene.camera.pos),camera_target=np.array(b.scene.camera.lookat),box=box_tokens(b));meta['hopper'],_=hopper_px(b,128,8)
@@ -35,7 +35,7 @@ def build(ident,c,rank,scale=1.,matched=False,with_removals=False,common_motion=
     center=rng.uniform(-.025,.025,2)
     signs=np.array([(-1)**rank,(-1)**(rank//2)])
     step=signs*rng.uniform(.012,.017,2)
-    paint=((.95,.54,.12,1.),(.26,.90,.55,1.))[(rank+c)%2]
+    paint=paint_override if paint_override is not None else ((.95,.54,.12,1.),(.26,.90,.55,1.))[(rank+c)%2]
     if site is not None:
         center=center*.16+np.array([(-.073,.073)[site],0.])
         theta=np.pi/2+.12*np.sin(theta)

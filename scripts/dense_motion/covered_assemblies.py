@@ -17,11 +17,11 @@ from dense_motion.direction_curriculum_score import batch_scores
 from dense_motion.appearance_lesson_score import scores as patch_scores
 
 
-def stock(ident,c,rank,trace=False,matched_sites=False):
+def stock(ident,c,rank,trace=False,matched_sites=False,paint_override=None):
     b=scene(ident,c);scale=(.85,1.15)[rank%2];height=.009*scale
     lids=[(np.array([x,0.]),np.array([.067,.108])) for x in (-.073,.073)]
     sites=[build(ident,c,rank,scale=scale,matched=True,touching=j==(rank//2)%2,
-                 common_motion=j!=(rank//2)%2,outward=True,site=j) for j in range(2)]
+                 common_motion=j!=(rank//2)%2,outward=True,site=j,paint_override=paint_override) for j in range(2)]
     g=[z.pop('geometry') for z in sites]
     if matched_sites:
         donor=(rank//4)%2

@@ -9,7 +9,9 @@ from motion_grouping.footprints import difference
 from small_piece.thin_start import start, Reject
 
 
-def run(root, cell):
+def run(root, cell, base_seed=285000000):
+    if base_seed not in (285000000, 286000000):
+        raise ValueError("Unknown registered six-piece stream")
     dest = root / f"cell-{cell}"
     dest.mkdir(exist_ok=True, parents=True)
     rows = []
@@ -17,7 +19,7 @@ def run(root, cell):
     for i in range(32):
         near = bool(i % 2)
         for attempt in range(1200):
-            seed = 285000000 + cell * 150000 + i * 1200 + attempt
+            seed = base_seed + cell * 150000 + i * 1200 + attempt
             try:
                 physical, data, row = start(seed, cell, 6, near)
             except Reject as exc:
@@ -47,4 +49,5 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("root", type=Path)
     p.add_argument("cell", type=int)
+    p.add_argument("--base-seed", type=int, default=285000000)
     run(**vars(p.parse_args()))

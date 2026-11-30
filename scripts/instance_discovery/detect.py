@@ -47,6 +47,12 @@ def targets(d):
     return torch.as_tensor(result, device=d["grid"].device)
 
 
+def detector_loss(logits, y):
+    p = logits.sigmoid()
+    dice = (2 * (p * y).sum((2, 3)) + 1) / (p.sum((2, 3)) + y.sum((2, 3)) + 1)
+    return (1 - dice).mean() + 0.25 * F.binary_cross_entropy_with_logits(logits, y)
+
+
 def fit(d, seed, steps=4000, *, view_grids=None, view_schedule=None):
     device = d["grid"].device
     torch.manual_seed(151780 + seed)
@@ -61,9 +67,7 @@ def fit(d, seed, steps=4000, *, view_grids=None, view_schedule=None):
         y = target[ix]
         grid = d["grid"][ix] if view_grids is None else view_grids[view_schedule[i], ix]
         logits = model(grid)
-        p = logits.sigmoid()
-        dice = (2 * (p * y).sum((2, 3)) + 1) / (p.sum((2, 3)) + y.sum((2, 3)) + 1)
-        loss = (1 - dice).mean() + 0.25 * F.binary_cross_entropy_with_logits(logits, y)
+        loss = detector_loss(logits, y)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()

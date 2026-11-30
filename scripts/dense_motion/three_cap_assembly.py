@@ -23,8 +23,8 @@ def camera_view(b,view):
     return b
 
 
-def build(ident,c,rank,scale=1.,matched=False,with_removals=False,common_motion=False,bridge_width=.28,tab_fraction=.20,touching=False,outward=False,view="reference"):
-    rng=np.random.default_rng(ident);b=scene(ident,c)
+def build(ident,c,rank,scale=1.,matched=False,with_removals=False,common_motion=False,bridge_width=.28,tab_fraction=.20,touching=False,outward=False,view="reference",site=None):
+    rng=np.random.default_rng(ident if site is None else ident+3089*site);b=scene(ident,c)
     b=camera_view(b,view)
     meta=dict(camera_pos=np.array(b.scene.camera.pos),camera_target=np.array(b.scene.camera.lookat),box=box_tokens(b));meta['hopper'],_=hopper_px(b,128,8)
     keep=window(meta);tray=b.scene.box;limits=np.asarray(tray.inner_size)/2
@@ -36,6 +36,11 @@ def build(ident,c,rank,scale=1.,matched=False,with_removals=False,common_motion=
     signs=np.array([(-1)**rank,(-1)**(rank//2)])
     step=signs*rng.uniform(.012,.017,2)
     paint=((.95,.54,.12,1.),(.26,.90,.55,1.))[(rank+c)%2]
+    if site is not None:
+        center=center*.16+np.array([(-.073,.073)[site],0.])
+        theta=np.pi/2+.12*np.sin(theta)
+        motion*=.4
+        meta['geometry']=[]
     radius*=scale;thick*=scale;gap*=scale;step*=scale
     if matched:step=np.sign(step)*np.minimum(abs(step),.45*gap)
     if outward:step=abs(step)
@@ -82,6 +87,7 @@ def build(ident,c,rank,scale=1.,matched=False,with_removals=False,common_motion=
             if t==0:
                 futures=[[v for j,v in zip(owned,pieces,strict=True) if j!=index] for index in range(sum(loose)+1)]
                 futures.extend([pieces]*(3-len(futures)))
+        if site is not None:meta['geometry'].append(stages)
         raw=render_rows(b,stages+removals+futures,height)
         if with_removals:
             # Each shape retains the same owner at every observed pose.

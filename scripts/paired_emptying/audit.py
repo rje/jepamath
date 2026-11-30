@@ -24,7 +24,7 @@ def paired_relation(a, b):
     return 2 if observations[t, 1] else -2
 
 
-def audit(root):
+def measurements(root):
     ids = []
     meta = []
     occ = []
@@ -73,6 +73,13 @@ def audit(root):
             dist[k] = np.maximum(0, sq[:, None] + sq[None] - 2 * (a @ a.T))
         else:
             dist[k] = abs(a[:, None] - a[None]).sum(-1)
+    return np.asarray(ids), cell, relation, dist
+
+
+def audit(root):
+    ids, cell, relation, dist = measurements(root)
+    n = len(ids)
+    equiv = relation == 0
     by = {k: [] for k in dist}
     groups = 0
     for i in range(n):

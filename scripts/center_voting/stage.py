@@ -4,7 +4,7 @@ import argparse, hashlib, io, json, tarfile
 from pathlib import Path
 
 
-def stage(root):
+def stage(root, lock_file):
     def add(t, k, b):
         entry = tarfile.TarInfo(k)
         entry.size = len(b)
@@ -54,10 +54,13 @@ def stage(root):
             blob = json.dumps(pairs).encode()
             add(out, k + "/manifest.json", blob)
             lock[k] = sha(blob)
-    Path(__file__).with_name("lock.json").write_text(json.dumps(lock, indent=2) + "\n")
+    lock_file.write_text(json.dumps(lock, indent=2) + "\n")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("root", type=Path)
+    p.add_argument(
+        "--lock-file", type=Path, default=Path(__file__).with_name("lock.json")
+    )
     stage(**vars(p.parse_args()))

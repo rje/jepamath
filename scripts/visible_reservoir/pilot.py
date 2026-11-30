@@ -19,7 +19,7 @@ from inventory_static.render import (
 from resize_lesson.render import sizes
 
 
-def camera_frames(base, poses):
+def camera_frames(base, poses, *, box_aspects=None):
     sims = []
     for xy, z, radii in poses:
         ep = episode(
@@ -31,6 +31,22 @@ def camera_frames(base, poses):
             o.model_copy(update=dict(start_pos=(*pos, float(h))))
             for o, pos, h in zip(ep.objects, xy, z, strict=True)
         ]
+        if box_aspects is not None:
+            rects = []
+            for obj, radius, aspect in zip(
+                objects, radii, box_aspects[: len(objects)], strict=True
+            ):
+                half_width = np.sqrt(np.pi * aspect) * radius / 2
+                half_depth = np.sqrt(np.pi / aspect) * radius / 2
+                rects.append(
+                    obj.model_copy(
+                        update=dict(
+                            shape="box", size=(half_width, half_depth, obj.size[1])
+                        )
+                    )
+                )
+                assert np.isclose(4 * half_width * half_depth, np.pi * radius**2)
+            objects = rects
         sims.append(RustBackend(ep.model_copy(update=dict(objects=objects)), None))
     chunks = []
     ids = []

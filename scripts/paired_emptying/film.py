@@ -32,7 +32,7 @@ def initial_geometry(sid, cell, n):
     return base, xy, radii, side
 
 
-def make(sid, cell, n):
+def make(sid, cell, n, *, box_aspects=None):
     base, xy, radii, side = initial_geometry(sid, cell, n)
     zbox = base.scene.box.wall_thickness + 0.022
     zside = base.scene.hopper.wall_thickness + 0.022
@@ -47,7 +47,7 @@ def make(sid, cell, n):
             h[-1] = (1 - t) * zbox + t * zside + 0.09 * np.sin(np.pi * t)
             states.append((a, h, radii[:k]))
         states.append((xy[: k - 1], np.full(k - 1, zbox), radii[: k - 1]))
-    rgb, ids = camera_frames(base, [empty_pose, *states])
+    rgb, ids = camera_frames(base, [empty_pose, *states], box_aspects=box_aspects)
     empty = rgb[0]
     rgb = rgb[1:]
     ids = ids[1:]

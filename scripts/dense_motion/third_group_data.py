@@ -12,7 +12,7 @@ from dense_motion.two_groups import (scene,box_tokens,hopper_px,window,rotation,
                                      render_rows,Reject,load,partition)
 
 
-def build(ident,c,rank,direction=None,departures=False):
+def build(ident,c,rank,direction=None,departures=False,balanced=False):
     rng=np.random.default_rng(ident)
     b=scene(ident,c);tray=b.scene.box
     meta=dict(box=box_tokens(b));meta['hopper'],_=hopper_px(b,128,8)
@@ -25,6 +25,8 @@ def build(ident,c,rank,direction=None,departures=False):
     dim=rng.uniform(.0115,.0155,(3,2)) if direction is None else rng.uniform(.009,.012,(3,2))
     band=rng.uniform(.005,.009,3) if direction is None else rng.uniform(.012,.0155,3)
     drift=rng.uniform(.015,.021,3) if direction is None else direction*rng.uniform(.008,.0105,3)
+    if balanced:
+        drift=np.sign(drift)*np.abs(drift).mean()
     turn=rng.choice((-1,1),3)*np.deg2rad(rng.uniform(25,40,3))
     motion=rotation(rng.uniform(0,2*np.pi))[:,0]*rng.uniform(.019,.031)
     paint=((.95,.54,.12,1.),(.26,.90,.55,1.))[rank%2]
@@ -74,25 +76,33 @@ def build(ident,c,rank,direction=None,departures=False):
 
 
 @torch.inference_mode()
-def pack(root,c,paired=False,base=None):
+def pack(root,c,paired=False,base=None,opposed=False):
     base=base or (412 if paired else 411)
     home=next(d for d in root.resolve().parents if (d/'near-pair-fit').is_dir())
     nets=[load(home/'near-pair-fit',s,'near') for s in (0,1)]
     folders=[root/'outward',root/'inward'] if paired else [root]
+    if opposed:folders.append(root/'opposed')
     stores=[{'ids':[],'physical2':[],'physical3':[]} for _ in folders];bad=Counter()
     for folder in folders:folder.mkdir(exist_ok=True,parents=True)
     for rank in range(16):
         for at in range(1800):
             ident=base*1000000+c*200000+rank*1000+(at//1000)*65000+at%1000
             try:
-                variants=[build(ident,c,rank,direction=k) for k in ((1,-1) if paired else (None,))]
+                directions=[1,-1] if paired else [None]
+                if opposed:
+                    assert paired
+                    signs=np.array([1,-1,(-1)**(rank//2)])*(-1)**(rank+c)
+                    directions.append(signs)
+                variants=[build(ident,c,rank,direction=k,balanced=opposed) for k in directions]
                 break
             except Reject as e:bad[str(e)]+=1
         else:raise RuntimeError((c,rank,bad))
         if paired:
             for n in (2,3):
-                right,left=[v[f'movies{n}'] for v in variants]
-                assert np.array_equal(right[:,0],left[:,0]) and np.array_equal(right[0],left[0])
+                right=variants[0][f'movies{n}']
+                for v in variants[1:]:
+                    left=v[f'movies{n}']
+                    assert np.array_equal(right[:,0],left[:,0]) and np.array_equal(right[0],left[0])
         for data,folder,z in zip(stores,folders,variants,strict=True):
             data['ids'].append(ident)
             if rank==0:np.savez_compressed(folder/f'example-{c}.npz',**z)
@@ -118,4 +128,5 @@ if __name__=='__main__':
     p.add_argument('root',type=Path);p.add_argument('camera',type=int)
     p.add_argument('--paired',action='store_true')
     p.add_argument('--base',type=int)
-    a=p.parse_args();pack(a.root,a.camera,a.paired,a.base)
+    p.add_argument('--opposed',action='store_true')
+    a=p.parse_args();pack(a.root,a.camera,a.paired,a.base,a.opposed)

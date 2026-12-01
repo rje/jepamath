@@ -13,8 +13,8 @@ from dense_motion.quantity_operator_score import evaluate
 
 
 def film(args):
-    dest,cell,k=args;n=3+2*(k%2)
-    ident=704000000+10000*cell+k
+    dest,bank,cell,k=args;n=3+2*(k%2)
+    ident=bank*1000000+10000*cell+k
     p=dest/'films'/f'{ident}.npz';bad=p.with_suffix('.rejected')
     if p.exists() or bad.exists():return
     try:data,_=make(ident,cell,n)
@@ -22,12 +22,14 @@ def film(args):
     tmp=p.with_suffix('.tmp.npz');np.savez_compressed(tmp,**data);tmp.replace(p)
 
 
-def run(root):
+def run(root,affine=False):
     home=root.parent
-    assert json.loads((root/'development/scores.json').read_text())['qualified']
-    event=home/'quantity-operator-confirm-events';stocks=home/'quantity-operator-confirm-stocks'
+    decision='comparison.json' if affine else 'scores.json'
+    assert json.loads((root/'development'/decision).read_text())['qualified']
+    prefix='quantity-affine' if affine else 'quantity-operator'
+    event=home/(prefix+'-confirm-events');stocks=home/(prefix+'-confirm-stocks')
     (event/'films').mkdir(parents=True,exist_ok=True);(event/'events').mkdir(exist_ok=True)
-    with ProcessPoolExecutor(8) as pool:list(pool.map(film,[(event,c,k) for c,k in np.ndindex(4,64)]))
+    with ProcessPoolExecutor(8) as pool:list(pool.map(film,[(event,708 if affine else 704,c,k) for c,k in np.ndindex(4,64)]))
     paths=sorted((event/'films').glob('*.npz'));bad={p.stem:p.read_text() for p in (event/'films').glob('*.rejected')}
     assert len(paths)+len(bad)==256
     cells=np.zeros((4,2),int)
@@ -35,12 +37,20 @@ def run(root):
     good=bool(cells.min()>=4 and cells.sum(0).min()>=32)
     (event/'admission.json').write_text(json.dumps(dict(adequate=good,by_cell=cells.tolist(),rejected=bad),indent=2)+'\n')
     if not good:return
-    for module,args in [('quantity_operator_stocks',[stocks,706,16]),('quantity_operator_targets',[stocks])]:
+    for module,args in [('quantity_operator_stocks',[stocks,710 if affine else 706,16]),('quantity_operator_targets',[stocks])]:
         subprocess.run([sys.executable,'-m','dense_motion.'+module,*map(str,args)],check=True)
     if not json.loads((stocks/'retrieval.json').read_text())['qualified']:return
     with ProcessPoolExecutor(4) as pool:list(pool.map(encode,[(event,p,3+2*(int(p.stem)%2)) for p in paths]))
-    evaluate(root,stocks,event,root/'independent')
+    if affine:
+        from dense_motion.quantity_operator_foil import run as prepare_foil
+        from dense_motion.quantity_operator_compare import compare
+        prepare_foil(stocks)
+        if not json.loads((stocks/'foil-admission.json').read_text())['adequate']:return
+        evaluate(home/'quantity-physical-operator',stocks,event,root/'reference-independent')
+        evaluate(root,stocks,event,root/'independent',affine=True)
+        compare(root,root/'independent',root/'reference-independent')
+    else:evaluate(root,stocks,event,root/'independent')
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('root',type=Path);run(p.parse_args().root.resolve())
+    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--affine',action='store_true');a=p.parse_args();run(a.root.resolve(),a.affine)

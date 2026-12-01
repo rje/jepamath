@@ -57,6 +57,51 @@ def centers(masks, enlarged, genuine):
 
 
 @torch.inference_mode()
+def measure(film, truth, home, cutoffs):
+    detectors, limits = setup(home)
+    fitted, (heads, _) = students(home/'native-repaint-student'), readers(home)
+    flags = np.ones((2, 3), bool)
+    totals = np.zeros((2, 3, 3))
+    den = np.zeros(2, int)
+    fallback = regions = 0
+    enlarged, genuine = foreground(film)
+    frames = torch.from_numpy(film['movies'].reshape(-1, 128, 128, 3))
+    keep = window(film)
+    for s, (selector, cut, _) in enumerate(detectors):
+        use, _ = choose(selector, cut, frames[0], film['empty'], keep, s, limits)
+        net = fitted[s][0]
+        heat = multiscale(net, frames) if use else net(frames)[:, 0].sigmoid().numpy()
+        for w, clip in enumerate(film['movies']):
+            masks = [changed_masks(im, film['empty'], keep, locations(h, keep, 'centroid', cut))
+                     for im, h in zip(clip, heat[5*w:5*w+5], strict=True)]
+            positions = []
+            for f, group in enumerate(masks):
+                points, lost = centers(group, enlarged[w, f], genuine[w, f])
+                fallback += lost
+                regions += len(group)
+                positions.append(points)
+            native, up, high = zip(*positions, strict=True)
+            for d in (0, 1):
+                f = 4 * d
+                row = geometry(masks[f], native[f], film['track_masks'][w, f], truth[d, w])
+                pair = row['pair']
+                base = pair_features(native, d, pair)[0]
+                two = len(set(row['tr'])) == 2
+                den[s] += two
+                for arm, observed in enumerate((native, up, high)):
+                    x = base.copy()
+                    if arm:
+                        x[:, 1:9] = pair_features(observed, d, pair, match_positions=native)[0][:, 1:9]
+                    edge = heads[s](torch.from_numpy(x)).numpy() > cutoffs[s]
+                    hit = correct(row, edge)
+                    flags[s, arm] &= hit
+                    if two:
+                        count = components(row['n'], pair[edge])[0]
+                        totals[s, arm] += [count == 2, hit, count-2]
+    return flags, totals, den, fallback, regions
+
+
+@torch.inference_mode()
 def scene(root, panel, c, k):
     torch.set_num_threads(1)
     ident = panel * 1000000 + c * 200000 + k * 1000
@@ -73,8 +118,6 @@ def scene(root, panel, c, k):
     held = panel != 509
     n = 3 + (k // 4 + c) % 2
     paint, coats = settings(101+c, k, n, held), coatings(ident, c, k, held)
-    detectors, limits = setup(home)
-    fitted, (heads, _) = students(home/'native-repaint-student'), readers(home)
     flags = np.ones((2, 2, 2, 2, 3), bool)
     totals = np.zeros((*flags.shape, 3))
     den = np.zeros(flags.shape[:-1], int)
@@ -87,40 +130,12 @@ def scene(root, panel, c, k):
         if truth is None:
             truth = painted_owners(film, ident, c, k, paint, coats[q], renderer)
         assert (truth >= 0).all()
-        enlarged, genuine = foreground(film)
-        frames = torch.from_numpy(film['movies'].reshape(-1, 128, 128, 3))
-        keep = window(film)
-        for s, (selector, cut, _) in enumerate(detectors):
-            use, _ = choose(selector, cut, frames[0], film['empty'], keep, s, limits)
-            net = fitted[s][0]
-            heat = multiscale(net, frames) if use else net(frames)[:, 0].sigmoid().numpy()
-            for w, clip in enumerate(film['movies']):
-                masks = [changed_masks(im, film['empty'], keep, locations(h, keep, 'centroid', cut))
-                         for im, h in zip(clip, heat[5*w:5*w+5], strict=True)]
-                positions = []
-                for f, group in enumerate(masks):
-                    points, lost = centers(group, enlarged[w, f], genuine[w, f])
-                    fallback += lost
-                    regions += len(group)
-                    positions.append(points)
-                native, up, high = zip(*positions, strict=True)
-                for d in (0, 1):
-                    f = 4 * d
-                    row = geometry(masks[f], native[f], film['track_masks'][w, f], truth[d, w])
-                    pair = row['pair']
-                    base = pair_features(native, d, pair)[0]
-                    two = len(set(row['tr'])) == 2
-                    den[i, j, s, q] += two
-                    for arm, observed in enumerate((native, up, high)):
-                        x = base.copy()
-                        if arm:
-                            x[:, 1:9] = pair_features(observed, d, pair, match_positions=native)[0][:, 1:9]
-                        edge = heads[s](torch.from_numpy(x)).numpy() > 0
-                        hit = correct(row, edge)
-                        flags[i, j, s, q, arm] &= hit
-                        if two:
-                            count = components(row['n'], pair[edge])[0]
-                            totals[i, j, s, q, arm] += [count == 2, hit, count-2]
+        hits, stats, count, lost, seen = measure(film, truth, home, (0., 0.))
+        flags[i, j, :, q] &= hits
+        totals[i, j, :, q] += stats
+        den[i, j, :, q] += count
+        fallback += lost
+        regions += seen
     rates = totals / den[..., None, None]
     with np.load(ref) as archived:
         np.testing.assert_array_equal(flags[..., 0], archived['flags'][..., 0])

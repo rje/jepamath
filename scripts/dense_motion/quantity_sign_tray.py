@@ -14,8 +14,9 @@ from resize_lesson.render import build,scene,Reject
 
 
 def tray(args):
-    home,c,k=args;torch.set_num_threads(1)
-    ident=872000000+10000*c+k;totals=(6,4,8,8,6,2,3,4)
+    home,c,k,*banks=args;torch.set_num_threads(1)
+    bank=banks[0] if banks else 872
+    ident=bank*1000000+10000*c+k;totals=(6,4,8,8,6,2,3,4)
     try:data,meta,movies=build(ident,c,True,paths=paths,stock_counts=totals)
     except Reject as exc:return ident,str(exc),None
     rng=np.random.default_rng([ident,31]);base=scene(ident,c)
@@ -41,7 +42,7 @@ def tray(args):
             clip=np.where(keep[None,:,:,None],clip,empty)
             values=[[observe(home,x[None],empty,s) for x in clip] for s in (0,1)]
         examples[f'demo{i}']=clip;readings.append(values)
-    dest=home/'quantity-sign-872'
+    dest=home/f'quantity-sign-{bank}'
     np.savez_compressed(dest/f'{ident}-samples.npz',**examples)
     return ident,'',readings
 

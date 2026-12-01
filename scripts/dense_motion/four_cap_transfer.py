@@ -11,11 +11,13 @@ from dense_motion.covered_assemblies import model,BindingModel,patches,patch_sco
 ARMS=('start','reference','mixed')
 
 
-def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False,require_cap_visibility=True,steady_phase=False,turn_scale=1.,all_departures=False,contact=None,lateral_nudge=0,oblique_angle=0.,early_rotation=False,more_poses=False,capture_high=False,chain_arrangement=None,fold_clearance=False,individual_link_evidence=False):
+def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False,require_cap_visibility=True,steady_phase=False,turn_scale=1.,all_departures=False,contact=None,lateral_nudge=0,oblique_angle=0.,early_rotation=False,more_poses=False,capture_high=False,chain_arrangement=None,fold_clearance=False,individual_link_evidence=False,record_positions=False,reverse_last_release=False):
     if oblique_angle and (lateral_nudge or not np.isfinite(oblique_angle) or abs(oblique_angle)>=90):
         raise ValueError('oblique angle must be between -90 and 90 degrees')
     if (lateral_nudge or oblique_angle) and (lateral_nudge not in (-1,0,1) or not nudge or expansion is not None or contact is not None):
         raise ValueError('lateral nudge requires an independently moving ordinary assembly')
+    if reverse_last_release and (chain_arrangement is None or not lateral_nudge):
+        raise ValueError('Reversing the final release requires a lateral paired-chain movie')
     if contact is not None:
         target,side=contact
         if target not in range(-1,n) or side not in (-1,1) or not touching or expansion is not None:
@@ -68,6 +70,7 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
         high_movies=[]
     movies=[];departures=[];material=[];cap_masks=[];track_masks=[];without_links=[];final_removals=[];pose_lifts=[]
     individual_views=[]
+    recorded_positions=[]
     if individual_link_evidence and not touching:
         raise ValueError('Individual connector evidence expects two halves per link')
     times=np.linspace(0,4,9) if more_poses else range(5)
@@ -104,6 +107,8 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
                     sideways=np.cos(angle)*radial+np.sin(angle)*perpendicular
                 else:
                     sideways=lateral_nudge*perpendicular
+                    if reverse_last_release:
+                        sideways[-1]*=-1
                 offset=np.zeros_like(points)
                 for j,parent in enumerate(parents):
                     offset[j+1]=offset[parent]+sideways[j]-radial[j]
@@ -116,6 +121,8 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
                 if target>=0:
                     excursion=.5*min(time,4-time)*side*.010*scale
                     points=points+(np.asarray(owner)==owner[target])[:,None]*excursion*rotation(theta)[:,1]
+            if record_positions:
+                recorded_positions.append(points.copy())
             shapes=[(pos,np.array([radius,thick]),tuple(coat),ang) for pos,coat in zip(points,coats,strict=True)];keys=list(owner)
             for j,is_open in enumerate(bits):
                 parent=parents[j];axis=axes[j];link_angle=angles[j]
@@ -164,6 +171,8 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
     if cap_evidence:meta['cap_masks']=np.stack(cap_masks)
     if end_departures:meta['end_departures']=final_removals
     if track_evidence:meta['track_masks']=np.stack(track_masks)
+    if record_positions:
+        meta['world_positions']=np.asarray(recorded_positions).reshape(len(movies),num_frames,n,2)
     if individual_link_evidence:
         meta['individual_link_removals']=np.asarray(individual_views).reshape(len(movies),2,n-1,128,128,3)
     if link_evidence:meta['without_links']=np.stack(without_links)

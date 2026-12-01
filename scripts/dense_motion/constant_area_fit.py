@@ -20,14 +20,14 @@ class PairReader(nn.Module):
         return self.readout((x-self.center)/self.scale).squeeze(-1)
 
 
-def train(root,out,*,lock='constant-area-lessons-lock.json',arms=None):
+def train(root,out,*,lock='constant-area-lessons-lock.json',arms=None,steps=4000,training_file='training.npz'):
     if arms is None:
         arms=[(name,'distance' if name=='distance' else 'x','shift' if name=='shifted' else 'y') for name in ARMS]
     verify(root,lock);out.mkdir(exist_ok=True,parents=True)
-    with np.load(root/'training.npz') as d:
-        bank={k:torch.from_numpy(d[k]).cuda() for k in ('x','distance','y','shift')}
-        table,count=d['table'],d['count']
     for s in (0,1):
+        with np.load(root/training_file.format(seed=s)) as d:
+            bank={k:torch.from_numpy(d[k]).cuda() for k in ('x','distance','y','shift')}
+            table,count=d['table'],d['count']
         for a,(name,features,labels) in enumerate(arms):
             path=out/f'{s}-{name}.pt'
             if path.exists():continue
@@ -35,13 +35,13 @@ def train(root,out,*,lock='constant-area-lessons-lock.json',arms=None):
             x=bank[features];y=bank[labels]
             net=PairReader().cuda();net.center.copy_(x.mean(0));net.scale.copy_(x.std(0,unbiased=False).clamp_min(.01))
             opt=torch.optim.AdamW(net.parameters(),lr=.001)
-            for step in range(1,4001):
+            for step in range(1,steps+1):
                 idx=draw(rng,table,count,96)
                 loss=nn.functional.binary_cross_entropy_with_logits(net(x[idx]),y[idx])
                 opt.zero_grad(set_to_none=True);loss.backward();opt.step()
                 if step%500==0:
                     assert torch.isfinite(loss)
-                    print('equal_area_step',(3*s+a)*4000+step,s,name,float(loss.detach()),flush=True)
+                    print('equal_area_step',(len(arms)*s+a)*steps+step,s,name,float(loss.detach()),flush=True)
             save(path,net.state_dict())
 
 

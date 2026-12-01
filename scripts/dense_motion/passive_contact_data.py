@@ -35,7 +35,7 @@ def distance_features(dist,visible):
 
 
 @torch.inference_mode()
-def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coat_reserved=None,marker_readout=None,include_direction=False,select_marker=None,training_layouts=None,clean_transfer=False):
+def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coat_reserved=None,marker_readout=None,include_direction=False,select_marker=None,training_layouts=None,clean_transfer=False,single_forecast=False):
     from functools import partial
     renderer=renderer or fixed_film
     h=root.parent;nets=networks(h);models=[]
@@ -103,6 +103,9 @@ def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coa
                             tr=truth[t,d,w].copy()
                             if (truth[:,:,w]!=tr).any() or len(set(tr))!=len(vz['departures'][w]):tr[:]=-1
                             v=record(pair,x,ms,vz['cap_masks'][w],tr,np.asarray(y),app,d)
+                            if single_forecast:
+                                from dense_motion.native_forecast_groups import pair_features
+                                v['single_forecast']=pair_features(positions[5*w:5*w+5],d,pair)
                             track=tracks(pair,x,[positions[i] for i in order[w]],[offsets[i] for i in order[w]],d)
                             idx=track['indices'];xy=track['native'].copy()
                             if len(centers):xy=np.where((idx>=0)[...,None],centers[idx],xy)
@@ -129,6 +132,7 @@ def collect(root,panel,c,fold,only_rank=None,renderer=None,cap_reserved=None,coa
                 if include_direction:
                     from dense_motion.opposed_turn_features import transverse_features
                     keep['direction']=transverse_features(v,ov,i,j)
+                if single_forecast:keep['single_forecast']=v['single_forecast']
                 if clean_transfer:
                     from dense_motion.constant_area_native import encode
                     keep['clean_transfer']=encode(v,ov,i,j)

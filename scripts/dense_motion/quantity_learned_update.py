@@ -21,27 +21,37 @@ class InventoryReader(nn.Module):
         return self.quantity(hidden[0])[:,0]
 
 
-def fit(arrays, seed, arm, dest, vary_delay=False):
-    torch.manual_seed(40981+seed)
-    batch_rng = torch.Generator(device='cuda').manual_seed(90176+seed)
+def training_arrays(arrays, seed, arm, two_transfers=False):
     x, start, target = [torch.as_tensor(arrays[key][:,seed],device='cuda',dtype=torch.float32) for key in ('x','start','target')]
-    delay_rng = np.random.default_rng(98211+seed)
-    n = len(x)
     if arm=='blind':
         x = x.clone()
         x[:,:,:,1:] = 0
     if arm=='shuffled':
         perm_rng = np.random.default_rng(77011+seed)
-        flip = perm_rng.integers(0,2,size=(n,2)).repeat(2,axis=1)
-        indices = torch.as_tensor(np.arange(4)[None,:]^flip,device='cuda')
-        target = target.gather(1,indices)
+        if two_transfers:
+            perm = np.argsort(perm_rng.random((len(x),4)),axis=1)
+        else:
+            flip = perm_rng.integers(0,2,size=(len(x),2)).repeat(2,axis=1)
+            perm = np.arange(4)[None,:]^flip
+        target = target.gather(1,torch.as_tensor(perm,device='cuda'))
+    return x,start,target
+
+
+def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None):
+    torch.manual_seed(40981+seed)
+    batch_rng = torch.Generator(device='cuda').manual_seed(90176+seed)
+    delay_rng = np.random.default_rng(98211+seed)
+    single = training_arrays(arrays,seed,arm)
+    double = training_arrays(reversals,seed,arm,True) if reversals is not None else None
     reader = InventoryReader().cuda()
     optim = torch.optim.AdamW(reader.parameters(),lr=.001,weight_decay=.001)
     for step in range(1,3001):
-        layout = torch.randint(n,(64,),device='cuda',generator=batch_rng)
+        use_reversal = double is not None and step%2==0
+        x,start,target = double if use_reversal else single
+        layout = torch.randint(len(x),(64,),device='cuda',generator=batch_rng)
         case = torch.randint(4,(64,),device='cuda',generator=batch_rng)
         sequence = x[layout,case]
-        if vary_delay:
+        if vary_delay and not use_reversal:
             total = int(delay_rng.integers(33))
             before = int(delay_rng.integers(total+1))
             after = total-before
@@ -64,13 +74,20 @@ if __name__=='__main__':
     p.add_argument('source',type=Path)
     p.add_argument('destination',type=Path)
     p.add_argument('--vary-delay',action='store_true')
+    p.add_argument('--reversals',type=Path)
     a=p.parse_args()
     a.destination.mkdir(parents=True,exist_ok=True)
     with np.load(a.source) as source:
         arrays={key:source[key] for key in source.files}
     assert set(arrays)=={'x','start','target'} and arrays['x'].shape==(1024,2,4,27,3)
     assert all(np.isfinite(arr).all() for arr in arrays.values())
+    reversals=None
+    if a.reversals:
+        with np.load(a.reversals) as source:
+            reversals={key:source[key] for key in source.files}
+        assert set(reversals)=={'x','start','target'} and reversals['x'].shape==(128,2,4,51,3)
+        assert all(np.isfinite(arr).all() for arr in reversals.values())
     for seed in (0,1):
         for arm in ('paired','shuffled','blind'):
-            fit(arrays,seed,arm,a.destination,a.vary_delay)
+            fit(arrays,seed,arm,a.destination,a.vary_delay,reversals)
     (a.destination/'fit.json').write_text(json.dumps(dict(layouts=len(arrays['x']),steps=3000,seeds=2,arms=3))+'\n')

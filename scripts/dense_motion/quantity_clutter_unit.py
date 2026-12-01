@@ -60,10 +60,11 @@ def movie(source,plan,thin,moving,delta):
 
 
 @torch.inference_mode()
-def board(args):
+def board(args, models=None):
     home,bank,i=args;torch.set_num_threads(1);c=i//6
     rng=np.random.default_rng([bank,i,994]);plan=schedule(rng);source=make_scene(rng,c)
-    models=[load_model(home/'quantity-high-stock','context',s) for s in (0,1)]
+    if models is None:
+        models=[load_model(home/'quantity-high-stock','context',s) for s in (0,1)]
     rows=[];example={}
     for thin in (False,True):
         for moving in (False,True):
@@ -83,7 +84,7 @@ def board(args):
                 if i==0 and delta==1:example[f'{int(thin)}-{int(moving)}']=frames[[0,*OBS]]
     if example:np.savez_compressed(home/f'quantity-sign-{bank}/clutter-samples.npz',**example)
     a,b=zip(*rows)
-    return np.array(a).reshape(2,2,3,2,3,2),np.array(b).reshape(2,2,3,2)
+    return np.array(a).reshape(2,2,3,len(models),3,2),np.array(b).reshape(2,2,3,2)
 
 
 def study(home,bank):

@@ -30,7 +30,7 @@ def paste(image,used,center,color,mask):
 
 
 @torch.inference_mode()
-def layout(args):
+def layout(args, models=None):
     home,bank,p,k=args;index=int(p.stem.split('-')[-1]);rng=np.random.default_rng([bank,index,k])
     torch.set_num_threads(1)
     with np.load(p) as f:
@@ -40,7 +40,8 @@ def layout(args):
     base=np.array([(y,x) for y in (20,62,104) for x in (17,48,79,110)])
     sites=base+rng.integers(-2,3,base.shape)
     speed=rng.integers(-1,2,base.shape);speed[(speed==0).all(1),0]=1
-    models=[load_model(home/'quantity-high-stock','context',s) for s in (0,1)]
+    if models is None:
+        models=[load_model(home/'quantity-high-stock','context',s) for s in (0,1)]
     outcomes=[];area_rows=[]
     for shared in range(7):
         pos=rng.permutation(len(sites));clips=[];areas=[]

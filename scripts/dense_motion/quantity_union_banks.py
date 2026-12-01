@@ -11,6 +11,10 @@ def collect(home, bank):
     prerequisite = home/'quantity-union-foil-refill/perception/perception.json'
     if bank == 762:
         prerequisite = home/'quantity-binary-addition/development/decision.json'
+    if bank == 766:
+        prerequisite = home/'quantity-worked-operation/vocabulary.json'
+    elif bank == 768:
+        prerequisite = home/'quantity-worked-operation/development/decision.json'
     if not prerequisite.exists() or not json.loads(prerequisite.read_text())['qualified']:
         return
     root = home/f'quantity-binary-{bank}'
@@ -41,7 +45,7 @@ def collect(home, bank):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('home', type=Path)
-    parser.add_argument('bank',type=int,choices=[758,760,762],nargs='+')
+    parser.add_argument('bank',type=int,choices=[758,760,762,766,768],nargs='+')
     args = parser.parse_args()
     for bank in args.bank:
         collect(args.home.resolve(), bank)

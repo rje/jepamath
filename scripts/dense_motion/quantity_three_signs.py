@@ -54,30 +54,35 @@ def one(args):
     return ident,obs,deck
 
 
+def frozen_operations(home,s):
+    with np.load(home/'quantity-binary-addition/results/binary.npz') as z:w=z['weights'][s,0]
+    tab=stop_tables(read(home,s,'observed'))[0][1]
+    state=torch.load(home/'quantity-worked-operation/results'/f'{s}-0.pt',weights_only=True,map_location='cpu')
+    net=network().eval();net.load_state_dict(state['net']);mu,sd=state['mean'],state['std']
+    def predict(cards,a,b):
+        a=np.broadcast_to(a,(len(cards),));b=np.broadcast_to(b,a.shape)
+        x=np.column_stack((cards[:,[5,1,3]],a,b))
+        diff=net(torch.tensor((x-mu)/sd,dtype=torch.float32)).flatten().numpy()*sd+mu
+        stops=tab[np.clip(a.astype(int),0,10)]
+        return np.stack((addition(w,a,b),diff,np.where(stops,repeat(w,stops,b,False),np.nan)),axis=-1)
+    return predict
+
+
 @torch.inference_mode()
 def run(home):
     if not json.loads((home/'quantity-product-854/memory.json').read_text())['qualified']:return
     dest=home/'quantity-three-signs';dest.mkdir(exist_ok=True)
     with ProcessPoolExecutor(4) as pool:records=list(pool.map(one,[(home,c,k) for c in range(4) for k in range(6)]))
     ids,obs,decks=map(np.array,zip(*records));cells=ids%1000000//10000;rng=np.random.default_rng(856)
-    with np.load(home/'quantity-binary-addition/results/binary.npz') as z:weights=z['weights']
     results=[];all_single=[]
     for s in (0,1):
-        tab=stop_tables(read(home,s,'observed'))[0][1]
-        state=torch.load(home/'quantity-worked-operation/results'/f'{s}-0.pt',weights_only=True,map_location='cpu')
-        net=network().eval();net.load_state_dict(state['net']);mu,sd=state['mean'],state['std']
+        experts=frozen_operations(home,s)
         rows=[];singles=[]
         for i in range(len(ids)):
             j,k,l=np.array([(j,k,l) for j in range(len(ids)) for k in range(len(ids)) for l in range(len(ids)) if len({cells[i],cells[j],cells[k],cells[l]})==4]).T
-            cards=decks[l,s];w=weights[s,0]
+            cards=decks[l,s]
             # The answer deck is independently permuted for each observed teaching and query context.
             perm=rng.random(cards.shape).argsort(axis=1);options=np.take_along_axis(cards,perm,axis=1)
-            def experts(a,b):
-                a=np.broadcast_to(a,(len(l),));b=np.broadcast_to(b,a.shape)
-                x=np.column_stack((cards[:,[5,1,3]],a,b))
-                diff=net(torch.tensor((x-mu)/sd,dtype=torch.float32)).flatten().numpy()*sd+mu
-                stops=tab[np.clip(a.astype(int),0,10)]
-                return np.stack((addition(w,a,b),diff,np.where(stops,repeat(w,stops,b,False),np.nan)),axis=-1)
             board=[];by_single=[]
             for ds in SETS:
                 demos=obs[i,ds,s]
@@ -87,14 +92,14 @@ def run(home):
                 picked=[]
                 for meaning in range(3):
                     e=by_glyph[np.arange(len(l)),glyphs[:,meaning]]
-                    err=abs(experts(e[:,0],e[:,1])-e[:,2,None])
+                    err=abs(experts(cards,e[:,0],e[:,1])-e[:,2,None])
                     err=np.where(np.isfinite(err),err,np.inf)
                     selector=(err==err.min(1,keepdims=True)).astype(float)
                     selector/=selector.sum(1,keepdims=True);selector*=np.all(e>0,1)[:,None]
                     picked.append(selector)
                 scores=[];ss=[]
                 for a,b in QUERY:
-                    x,y=decks[j,s,a-1],decks[k,s,b-1];pred=experts(x,y)
+                    x,y=decks[j,s,a-1],decks[k,s,b-1];pred=experts(cards,x,y)
                     delta=abs(pred[:,:,None]-options[:,None]);near=(delta==np.min(delta,axis=-1,keepdims=True)).astype(float)
                     near/=np.maximum(1,near.sum(-1,keepdims=True))
                     valid=(x>0)&(y>0)&(cards>0).all(1)

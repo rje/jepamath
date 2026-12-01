@@ -33,8 +33,8 @@ def draw(scenes,mini,rng):
     return (before,after,empty,alone,other,other_empty,large,large_empty)
 
 
-def replay(net,scenes,rng,first,last):
-    frames=scenes[int(rng.integers(7))]
+def replay(net,scenes,rng,first,last,layout=None):
+    frames=scenes[int(rng.integers(len(scenes))) if layout is None else layout]
     if rng.integers(2):frames=frames.flip([-1])
     frames=(frames*float(rng.uniform(.9,1.1))).clamp(0,1)
     inputs=frames.flatten(0,1)

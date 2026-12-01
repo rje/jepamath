@@ -14,15 +14,16 @@ from metric_geometry.score import vectors
 
 
 @torch.inference_mode()
-def encode(args):
+def encode(args,pre_readout=False):
     root,p,n=args;home=root.parent;torch.set_num_threads(1)
-    dest=root/'events'/p.name
+    dest=root/('event-sums' if pre_readout else 'events')/p.name
     if dest.exists():return
     with np.load(p) as z:
         a,b=z['endpoints'][:2];clip=z['frames'][np.rint(np.linspace(a,b,5)).astype(int)]
         info={k:z[k] for k in ('box','ring','hopper','empty')}
     keep=info['box'].repeat(8,0).repeat(8,1)&~info['hopper']
     state=np.empty((2,2,2,3,32),float);counts=np.empty((2,2,2),int)
+    sums=np.empty((2,2,2,48),float) if pre_readout else None
     for s in (0,1):
         nets,head,hs=readers(home,s)
         grid,_=scene_partitions(clip[[0,4]],info,nets,head)
@@ -39,8 +40,22 @@ def encode(args):
             rows=region_features(grid.flip([0]) if rev else grid,grouped)
             size=torch.tensor([len(v) for v in rows]);x=pad_sequence(rows,batch_first=True)
             mask=torch.arange(x.shape[1])<size[:,None];counts[rev,:,s]=size.numpy()
-            for j,h in enumerate(hs):state[rev,:,s,j]=vectors(h,(x,mask)).numpy()
-    tmp=dest.with_suffix('.tmp.npz');np.savez_compressed(tmp,states=state,counts=counts,n=n);tmp.replace(dest)
+            for j,h in enumerate(hs):
+                if pre_readout and j==2:
+                    observed=[]
+                    hook=h.set_net.register_forward_pre_hook(lambda _module,inputs: observed.append(inputs[0].clone()))
+                    try:state[rev,:,s,j]=vectors(h,(x,mask)).numpy()
+                    finally:hook.remove()
+                    sums[rev,:,s]=torch.cat(observed).double().numpy()
+                else:state[rev,:,s,j]=vectors(h,(x,mask)).numpy()
+    tmp=dest.with_suffix('.tmp.npz')
+    if pre_readout:
+        with np.load(root/'events'/p.name) as archived:
+            np.testing.assert_allclose(state,archived['states'],atol=1e-9,rtol=1e-6)
+            np.testing.assert_array_equal(counts,archived['counts'])
+        np.savez_compressed(tmp,summed=sums)
+    else:np.savez_compressed(tmp,states=state,counts=counts,n=n)
+    tmp.replace(dest)
 
 
 def run(root):

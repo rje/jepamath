@@ -8,6 +8,7 @@ import torch
 
 from dense_motion.quantity_three_signs import SETS,QUERY,one,frozen_operations
 from dense_motion.quantity_sign_fit import network
+from dense_motion.quantity_sign_compare import ARMS,head,logits
 
 METHODS=['learned','shuffled','outcome only','operands only','fixed addition','shifted glyph lookup','supplied selector','given meaning']
 
@@ -25,19 +26,41 @@ def load_heads(root,seed):
     return models
 
 
+def compare_heads(root,s,arm):
+    models=[]
+    for control in ('observed','shuffled'):
+        model=head(arm).eval()
+        model.load_state_dict(torch.load(root/'results'/f'{s}-{arm}-{control}.pt',weights_only=True,map_location='cpu'))
+        models.append(model)
+    return models
+
+
 @torch.inference_mode()
-def exam(home,bank):
+def exam(home,bank,arm=None):
     root=home/'quantity-sign-selector'
     if bank==862 and not json.loads((home/'quantity-sign-860/decision.json').read_text())['qualified']:return
+    if bank==866 and not json.loads((home/f'quantity-sign-864/{arm}.json').read_text())['qualified']:return
     dest=home/f'quantity-sign-{bank}';dest.mkdir(exist_ok=True)
-    with ProcessPoolExecutor(4) as pool:records=list(pool.map(one,[(home,c,k,bank) for c in range(4) for k in range(6)]))
-    ids,obs,decks=map(np.array,zip(*records));cells=ids%1000000//10000;rng=np.random.default_rng(bank)
+    cache=dest/'material.npz'
+    if cache.exists():
+        with np.load(cache) as z:ids,obs,decks=[z[k] for k in ('ids','obs','decks')]
+    else:
+        with ProcessPoolExecutor(4) as pool:records=list(pool.map(one,[(home,c,k,bank) for c in range(4) for k in range(6)]))
+        ids,obs,decks=map(np.array,zip(*records))
+        np.savez_compressed(cache,ids=ids,obs=obs,decks=decks)
+    cells=ids%1000000//10000;rng=np.random.default_rng(bank)
     all_joint=[];individual=[];traces=[]
     for s in (0,1):
-        experts=frozen_operations(home,s);raw,shuf=load_heads(root,s)
+        experts=frozen_operations(home,s)
+        raw,shuf=load_heads(root,s) if arm is None else compare_heads(home/'quantity-sign-compare',s,arm)
+        def scores(model,e,cards):
+            raw_input=torch.tensor(e,dtype=torch.float32)
+            if arm is None:return model(raw_input/5)
+            predicted=experts(cards,e[:,0],e[:,1])
+            return logits(model,arm,raw_input,torch.tensor(predicted,dtype=torch.float32))
         rows=[];singles=[]
-        probe=torch.tensor(obs[0,:,s],dtype=torch.float32)/5
-        traces.append(dict(worked=obs[0,:,s].tolist(),probabilities=raw(probe).softmax(-1).numpy().tolist()))
+        probe=obs[0,:,s];ref=np.repeat(decks[:1,s],len(probe),axis=0)
+        traces.append(dict(worked=probe.tolist(),probabilities=scores(raw,probe,ref).softmax(-1).numpy().tolist()))
         for i in range(len(ids)):
             j,k,l=np.array([(j,k,l) for j in range(len(ids)) for k in range(len(ids)) for l in range(len(ids)) if len({cells[i],cells[j],cells[k],cells[l]})==4]).T
             cards=decks[l,s];perm=rng.random(cards.shape).argsort(1);options=np.take_along_axis(cards,perm,axis=1)
@@ -49,10 +72,9 @@ def exam(home,bank):
                 route=[]
                 for meaning in range(3):
                     e=attached[np.arange(len(l)),glyphs[:,meaning]]
-                    x=torch.tensor(e,dtype=torch.float32)/5
                     err=abs(experts(cards,e[:,0],e[:,1])-e[:,2,None])
                     err=np.where(np.isfinite(err),err,np.inf)
-                    cols=[winners(net(x*mask).numpy()) for net,mask in ((raw,1),(shuf,1),(raw,torch.tensor([0,0,1])),(raw,torch.tensor([1,1,0])))]
+                    cols=[winners(scores(net,e*mask,cards).numpy()) for net,mask in ((raw,1),(shuf,1),(raw,np.array([0,0,1])),(raw,np.array([1,1,0])))]
                     cols.append(winners(-err))
                     route.append(np.stack(cols,1)*np.all(e>0,axis=1)[:,None,None])
                 questions=[];per_mean=[]
@@ -75,10 +97,11 @@ def exam(home,bank):
                 (v[...,0]-v[...,[1,4,5]].max(-1)).min()>=.25)
     d=dict(qualified=passed,methods=METHODS,queries=QUERY,contrasts=['same operands','same outcome'],joint=v.tolist(),
            by_palette=p.tolist(),individual=np.mean(individual,axis=1).tolist(),traces=traces,layouts=ids.tolist())
-    np.savez_compressed(dest/'scores.npz',ids=ids,decks=decks,obs=obs,joint=h)
-    (dest/'decision.json').write_text(json.dumps(d,indent=2)+'\n')
-    print(bank,passed,v[...,0],flush=True)
+    np.savez_compressed(dest/(f'{arm}-scores.npz' if arm else 'scores.npz'),ids=ids,decks=decks,obs=obs,joint=h)
+    (dest/(f'{arm}.json' if arm else 'decision.json')).write_text(json.dumps(d,indent=2)+'\n')
+    print(bank,arm,passed,v[...,0],flush=True)
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('home',type=Path);p.add_argument('bank',type=int,choices=(860,862));a=p.parse_args();exam(a.home.resolve(),a.bank)
+    p=argparse.ArgumentParser();p.add_argument('home',type=Path);p.add_argument('bank',type=int,choices=(860,862,864,866));a=p.parse_args()
+    for arm in (ARMS if a.bank>=864 else (None,)):exam(a.home.resolve(),a.bank,arm)

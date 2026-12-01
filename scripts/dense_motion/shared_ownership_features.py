@@ -1,14 +1,12 @@
 """Pair evidence in the reference pose and four tracked RGB observations."""
 import numpy as np
-from scipy.ndimage import label, map_coordinates
-from scipy.optimize import linear_sum_assignment
-from scipy.spatial.distance import cdist
 
 LONG, CROSS = np.meshgrid(np.linspace(-.55,.55,7), [-.12,0.,.12])
 WIDTH = 8 + 3*LONG.size
 
 
 def frame_evidence(frame, empty, keep, points, pairs):
+    from scipy.ndimage import label, map_coordinates
     out = np.zeros((len(pairs), WIDTH),np.float32)
     if not len(pairs):
         return out
@@ -33,6 +31,8 @@ def frame_evidence(frame, empty, keep, points, pairs):
 
 
 def features(clip,empty,keep,centers):
+    from scipy.optimize import linear_sum_assignment
+    from scipy.spatial.distance import cdist
     n=len(centers[0]);pairs=np.transpose(np.triu_indices(n,1))
     rows=np.zeros((len(pairs),len(clip),WIDTH),np.float32)
     order=np.arange(n)

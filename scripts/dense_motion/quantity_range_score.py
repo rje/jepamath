@@ -25,7 +25,7 @@ def load_panel(root):
     return ids,*map(np.stack,cols)
 
 
-def score(root,bank,include_operator=True):
+def score(root,bank,include_operator=True,lowest=4):
     data=load_panel(root)
     if data is None:
         return
@@ -76,7 +76,7 @@ def score(root,bank,include_operator=True):
                 hard[i][j].extend(hit[disagree].tolist())
         for name in rates:
             rates[name].append(np.mean(log[name],axis=0))
-        sources.append((groups[i]==(4+np.arange(8)//2)[:,None,None]).reshape(4,2,2,2).mean((1,2)))
+        sources.append((groups[i]==(lowest+np.arange(8)//2)[:,None,None]).reshape(4,2,2,2).mean((1,2)))
     by={k:np.array(v) for k,v in rates.items()}
     avg={k:v.mean(0) for k,v in by.items()}
     # Equal weight per contributing query layout for each area-disagreement contrast.
@@ -86,15 +86,15 @@ def score(root,bank,include_operator=True):
     checks=dict(sign=bool(avg['sign'].min()>=.75),stock=bool(avg['stock'].min()>=.75),
                 area_disagreement=bool((hp>=.75).all()),area_coverage=bool(((hc>0).sum(0)>=8).all()))
     result=dict(qualified=all(checks.values()),checks=checks,
-                quantity_axes='quantity 4 through 7, seed (area has one column)',rates={k:v.tolist() for k,v in avg.items()},
-                exact_group_count=np.mean(sources,axis=0).tolist(),directions=(4+np.array(directions)).tolist(),
+                quantity_axes=f'quantity {lowest} through {lowest+3}, seed (area has one column)',rates={k:v.tolist() for k,v in avg.items()},
+                exact_group_count=np.mean(sources,axis=0).tolist(),directions=(lowest+np.array(directions)).tolist(),
                 area_disagreement=hp.tolist(),area_query_layouts=(hc>0).sum(0).tolist(),query_layouts=len(ids))
     (root/'perception.json').write_text(json.dumps(result,indent=2)+'\n')
     np.savez_compressed(root/'layout-scores.npz',ids=ids,**by,hard=per,hard_n=hc)
     if result['qualified'] and include_operator:
         out=root/'operator'
         out.mkdir(exist_ok=True)
-        evaluate_lessons(root.parent,(mem,labels,None,cells),bank,out,lowest=4)
+        evaluate_lessons(root.parent,(mem,labels,None,cells),bank,out,lowest=lowest)
 
 
 if __name__=='__main__':

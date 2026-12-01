@@ -13,18 +13,13 @@ from dense_motion.quantity_range import extract,prepare
 from dense_motion.quantity_range_score import score
 
 
-def panel(root,source,bank,small,tag,calibrated=False):
-    admission=json.loads((source/'admission.json').read_text())
-    out=root/tag;out.mkdir(exist_ok=True)
-    if not admission['qualified']:
-        (out/'decision.json').write_text(json.dumps(dict(qualified=False,reason='Insufficient physical layouts'))+'\n')
-        return False
-    ids=admission['selected'];home=root.parent
+def project_units(home,source,admission,derived):
+    ids=admission['selected']
     with np.load(home/'quantity-unit-code/results/unit.npz') as z:w=z['w'][:,:,0]
     (source/'sum-features').mkdir(exist_ok=True)
     with ProcessPoolExecutor(4) as pool:
         list(pool.map(partial(extract,pre_readout=True),[(source,i) for i in ids]))
-    values=[];derived=out/'perception'
+    values=[]
     (derived/'features').mkdir(parents=True,exist_ok=True)
     (derived/'admission.json').write_text(json.dumps(admission,indent=2)+'\n')
     for i in ids:
@@ -32,6 +27,17 @@ def panel(root,source,bank,small,tag,calibrated=False):
             v=np.einsum('itsf,sf->its',z['summed'],w)
             values.append(v[:,0])
             np.savez_compressed(derived/'features'/f'{i}.npz',emb=np.repeat(v[...,None],32,-1),area=z['area'],counts=z['counts'])
+    return values
+
+
+def panel(root,source,bank,small,tag,calibrated=False):
+    admission=json.loads((source/'admission.json').read_text())
+    out=root/tag;out.mkdir(exist_ok=True)
+    if not admission['qualified']:
+        (out/'decision.json').write_text(json.dumps(dict(qualified=False,reason='Insufficient physical layouts'))+'\n')
+        return False
+    home=root.parent;ids=admission['selected'];derived=out/'perception'
+    values=project_units(home,source,admission,derived)
     data=lessons(ids,np.array(values),bank)
     if not small:
         score(derived,bank,include_operator=False)

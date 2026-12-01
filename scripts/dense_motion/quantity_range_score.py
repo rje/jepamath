@@ -14,7 +14,9 @@ def load_panel(root):
     if not check['qualified']:
         return
     ids=np.asarray(check['selected'])
-    assert len(ids)==24
+    cells=(ids%1000000)//10000
+    per_cell=np.bincount(cells,minlength=4)
+    assert len(per_cell)==4 and (per_cell==per_cell[0]).all() and per_cell[0]>=4 and per_cell[0]%2==0
     cols=[[],[],[]]
     for i in ids:
         with np.load(root/'features'/f'{i}.npz') as z:

@@ -43,7 +43,7 @@ def locate(heat,truth):
 
 @torch.inference_mode()
 def layout(args):
-    root,source,ident,tile,dest=args
+    root,source,ident,tile,dest,*extra=args
     file=dest/f'{ident}.npz'
     if file.exists():return
     torch.set_num_threads(1)
@@ -68,10 +68,12 @@ def layout(args):
                 yy=int(round(cy));xx=int(round(cx))
                 patches.append(np.pad(im*(owner==j),32)[yy:yy+64,xx:xx+64])
     v=[];isolated=[];location=[]
-    for arm in ARMS:
+    arms=extra[0] if extra else ARMS
+    for arm in arms:
         var=[];iso=[];pos=[]
         for seed in range(2):
-            net=load_model(root,arm,seed)
+            net=load_model(root.parent/'quantity-mixed-density' if arm=='prior' else root,
+                           'mixed' if arm=='prior' else arm,seed)
             heat=torch.cat([net(batch).square() for batch in full.split(8)])[:,0].numpy()
             var.append(heat.sum(axis=(1,2))/MASS)
             pos.append([locate(h,c) for h,c in zip(heat,truth)])
@@ -125,26 +127,29 @@ def tray_accuracy(v,ids):
     return np.mean(hits,axis=0)
 
 
-def score(home,tile_source,tray_source,reference,bank,tag):
-    root=home/'quantity-mixed-density';out=root/tag;out.mkdir(exist_ok=True)
-    details={arm:{} for arm in ARMS}
+def score(home,tile_source,tray_source,reference,bank,tag,context=False):
+    arms=('context','prior') if context else ARMS
+    root=home/('quantity-context-density' if context else 'quantity-mixed-density');out=root/tag;out.mkdir(exist_ok=True)
+    details={arm:{} for arm in arms}
     for tile,source in ((True,tile_source),(False,tray_source)):
         admission=json.loads((source/'admission.json').read_text());dest=out/('tile' if tile else 'tray')
         assert admission['qualified'];ids=np.array(admission['selected'])
         dest.mkdir(exist_ok=True)
-        with ProcessPoolExecutor(4) as pool:list(pool.map(layout,[(root,source,i,tile,dest) for i in ids]))
+        with ProcessPoolExecutor(4) as pool:list(pool.map(layout,[(root,source,i,tile,dest,arms) for i in ids]))
         full=[];iso=[];loc=[];area=[]
         for i in ids:
             with np.load(dest/f'{i}.npz') as z:
                 full.append(z['unit']);iso.append(z['supplied']);loc.append(z['localization']);area.append(z['area'])
-        for ai,arm in enumerate(ARMS):
+        for ai,arm in enumerate(arms):
             q=7 if tile else 4
-            v=np.stack(full)[:,ai].reshape(24,q,2,2,2)
+            integrated=np.stack(full)[:,ai].reshape(24,q,2,2,2)
+            v=np.stack(loc)[:,ai,...,1].reshape(integrated.shape) if context else integrated
             if tile:
                 sizes=np.stack(area).reshape(24,7,2,2)
                 metrics=tile_metrics(v,sizes,ids,bank)
                 rates=np.stack(loc)[:,ai].reshape(4,6,-1,2,3).sum(axis=(1,2))
                 metrics['location_f1']=(2*rates[...,0]/(rates[...,1]+rates[...,2])).tolist()
+                if context:metrics['integral']=tile_metrics(integrated,sizes,ids,bank)
                 metrics['supplied']=tile_metrics(np.stack(iso)[:,ai].reshape(v.shape),sizes,ids,bank)
                 details[arm]['tile']=metrics
                 if ai==0:operation=(v,sizes,ids.copy())
@@ -154,10 +159,13 @@ def score(home,tile_source,tray_source,reference,bank,tag):
                     with np.load(reference/'features'/f'{i}.npz') as z:old.append(z['emb'][...,0])
                 baseline=tray_accuracy(np.array(old).reshape(v.shape),ids);accuracy=tray_accuracy(v,ids)
                 details[arm]['tray']=dict(accuracy=accuracy.tolist(),baseline=baseline.tolist(),difference=(accuracy-baseline).tolist())
-    m=details['mixed']['tile'];t=details['mixed']['tray']
+                if context:details[arm]['tray']['integral_accuracy']=tray_accuracy(integrated,ids).tolist()
+    m=details[arms[0]]['tile'];t=details[arms[0]]['tray']
     checks=dict(retrieval=np.min(m['accuracy'])>=.8,unseen_palettes=np.min(np.array(m['by_palette'])[[1,3]])>=.8,
                 area=np.min(m['area_disagreement'])>=.75,coverage=np.min(m['coverage'])>=8,
                 localization=np.min(m['location_f1'])>=.90,tray=np.min(t['accuracy'])>=.8 and np.min(t['difference'])>=-.050000001)
+    if context:
+        checks['gain_on_seven']=np.all(np.array(t['accuracy'])[-1]-np.array(details['prior']['tray']['accuracy'])[-1]>=[.10,.05])
     good=all(checks.values());d=dict(qualified=good,checks={k:bool(v) for k,v in checks.items()},arms=details,layouts_per_domain=24)
     (out/'decision.json').write_text(json.dumps(d,indent=2)+'\n')
     print(tag,good,d['checks'],flush=True)
@@ -169,23 +177,24 @@ def score(home,tile_source,tray_source,reference,bank,tag):
     return good
 
 
-def run(home):
+def run(home,context=False):
+    tile_bank,tray_bank=(788,790) if context else (780,782)
     if not score(home,home/'quantity-flat-772',home/'quantity-ending-confirm',
-                 home/'quantity-ending-calibration/independent/perception',772,'development'):return
-    source=home/'quantity-density-tiles-780';source.mkdir(exist_ok=True)
+                 home/'quantity-ending-calibration/independent/perception',772,'development',context):return
+    source=home/f'quantity-density-tiles-{tile_bank}';source.mkdir(exist_ok=True)
     with ProcessPoolExecutor(6) as pool:
-        rows=list(pool.map(make,[(source,780,c,k) for c in range(4) for k in range(8)]))
+        rows=list(pool.map(make,[(source,tile_bank,c,k) for c in range(4) for k in range(8)]))
     sets=[[r for r in rows[c*8:c*8+8] if r] for c in range(4)]
     ids=[r for cell in sets for r in cell[:6]]
     (source/'admission.json').write_text(json.dumps(dict(qualified=len(ids)==24,selected=ids))+'\n')
-    tray=home/'quantity-density-tray-782';prepare(tray,782);a=json.loads((tray/'admission.json').read_text())
+    tray=home/f'quantity-density-tray-{tray_bank}';prepare(tray,tray_bank);a=json.loads((tray/'admission.json').read_text())
     if len(ids)!=24 or not a['qualified']:
-        dest=home/'quantity-mixed-density/independent';dest.mkdir(exist_ok=True)
+        dest=home/('quantity-context-density' if context else 'quantity-mixed-density')/'independent';dest.mkdir(exist_ok=True)
         (dest/'decision.json').write_text(json.dumps(dict(qualified=False,reason='Physical admission missed'))+'\n')
         return
     ref=tray/'perception';project_units(home,tray,a,ref)
-    score(home,source,tray,ref,780,'independent')
+    score(home,source,tray,ref,tile_bank,'independent',context)
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('home',type=Path);run(p.parse_args().home.resolve())
+    p=argparse.ArgumentParser();p.add_argument('home',type=Path);p.add_argument('--context',action='store_true');a=p.parse_args();run(a.home.resolve(),a.context)

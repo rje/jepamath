@@ -8,15 +8,15 @@ from scipy.ndimage import label
 from dense_motion.quantity_flat_tiles import movie,PALETTES
 
 
-def run(home):
+def run(home,bank=776,layouts=2):
     parent=home/'quantity-flat-772/provided-groups.json'
     if not parent.exists():return
-    root=home/'quantity-tile-removals';root.mkdir(exist_ok=True)
+    root=home/('quantity-tile-removals' if bank==776 else f'quantity-tile-removals-{bank}');root.mkdir(exist_ok=True)
     rows=[]
     for cell in (0,2):
-        for k in range(2):
-            ident=776000000+cell*10000+k
-            rng=np.random.default_rng([776,cell,k])
+        for k in range(layouts):
+            ident=bank*1000000+cell*10000+k
+            rng=np.random.default_rng([bank,cell,k])
             choice=np.random.default_rng([ident,831])
             empty=np.full((128,128,3),PALETTES[cell][0],dtype=np.uint8)
             full=[];reduced=[];minimum=128*128
@@ -42,4 +42,4 @@ def run(home):
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('home',type=Path);run(p.parse_args().home.resolve())
+    p=argparse.ArgumentParser();p.add_argument('home',type=Path);p.add_argument('--extended',action='store_true');a=p.parse_args();run(a.home.resolve(),778 if a.extended else 776,24 if a.extended else 2)

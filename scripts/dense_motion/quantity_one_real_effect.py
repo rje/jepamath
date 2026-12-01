@@ -11,13 +11,16 @@ from dense_motion.quantity_scene_stock_exam import networks
 
 
 @torch.inference_mode()
-def study(data,out):
+def study(data,out,nets=None,order=None,manifest_path=None):
     torch.set_num_threads(1)
-    current=networks(out/'results',('conserve','control'))
-    original=networks(out.parent/'quantity-real-stock/results')
-    nets=[original[0],*current[:2],original[2],*current[2:]]
+    if nets is None:
+        current=networks(out/'results',('conserve','control'))
+        original=networks(out.parent/'quantity-real-stock/results')
+        nets=[original[0],*current[:2],original[2],*current[2:]]
+    if order is None:order=['original0','conserve0','control0','original1','conserve1','control1']
+    assert len(order)==len(nets)
     rows=[]
-    m=json.loads((out/'verified-table-files.json').read_text())
+    m=json.loads((manifest_path or out/'verified-table-files.json').read_text())
     for row in m:
         if row['split']!='validation':continue
         paths=[data/k for k in row['frames']]
@@ -46,7 +49,7 @@ def study(data,out):
                       unit_error=abs(unit-1).mean(0).tolist(),other_error=abs(background).mean(0).tolist(),
                       unit_exact=(abs(unit-1)<.5).mean(0).tolist(),other_exact=(abs(background)<.5).mean(0).tolist(),
                       area_rho=[float(spearmanr([r['area'] for r in rr],y).statistic) for y in unit.T])
-    return dict(order=['original0','conserve0','control0','original1','conserve1','control1'],views=views,rows=rows)
+    return dict(order=order,views=views,rows=rows)
 
 
 if __name__=='__main__':

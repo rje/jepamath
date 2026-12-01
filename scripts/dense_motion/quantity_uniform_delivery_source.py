@@ -15,10 +15,12 @@ from two_trip_endings import make_bank
 from dense_motion.quantity_two_trip_inputs import histogram,timeline
 
 
-def cell_job(args):
+def cell_job(args, *, quota=None, namespace=None):
     root,config,split,cell=args
-    quota=32 if split=='train' else 16
-    namespace=1809000000 if split=='train' else 1810000000
+    if quota is None:
+        quota=32 if split=='train' else 16
+    if namespace is None:
+        namespace=1809000000 if split=='train' else 1810000000
     output=root/split/f'cell-{cell}';output.mkdir(parents=True,exist_ok=True)
     template=load_yaml(config,Template);side=('left','right')[cell%2];stock=1+cell//2
     spec=template.model_copy(update={'scene':template.scene.model_copy(update={'hopper_sides':(side,)})})

@@ -27,12 +27,14 @@ def save(root, name, value):
 
 
 @torch.inference_mode()
-def evaluate(root, panel, head):
-    n = 64 if panel == 578 else 96
+def evaluate(root, panel, head, *, strong_source=None, checkpoints=None):
+    n = 96 if panel in (509,511) else 64
     weak = root.parent/'repaint-weak-grouping'
     nets, cuts = readers(root.parent)
     if head == 'refit':
         nets = [model(weak/'results'/f'{s}-forecast.pt') for s in (0,1)]
+    if checkpoints is not None:
+        nets = [model(checkpoints/f'{s}-{head}.pt') for s in (0,1)]
     flags = np.zeros((n,2,2,2,len(GRID)), bool)
     valid = np.zeros(n,bool)
     for i in range(n):
@@ -42,7 +44,7 @@ def evaluate(root, panel, head):
             continue
         valid[i] = True
         flags[i] = True
-        for a, path in enumerate((weak,root)):
+        for a, path in enumerate((weak,strong_source or root)):
             rows = rows_for(path/str(panel)/f'{ident}.pkl.gz')
             assert rows is not None
             for (s,q,t,d,w), row in rows.items():

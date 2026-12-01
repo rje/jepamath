@@ -20,7 +20,7 @@ class PairReader(nn.Module):
         return self.readout((x-self.center)/self.scale).squeeze(-1)
 
 
-def train(root,out,*,lock='constant-area-lessons-lock.json',arms=None,steps=4000,training_file='training.npz'):
+def train(root,out,*,lock='constant-area-lessons-lock.json',arms=None,steps=4000,training_file='training.npz',step_offset=0):
     if arms is None:
         arms=[(name,'distance' if name=='distance' else 'x','shift' if name=='shifted' else 'y') for name in ARMS]
     verify(root,lock);out.mkdir(exist_ok=True,parents=True)
@@ -42,7 +42,7 @@ def train(root,out,*,lock='constant-area-lessons-lock.json',arms=None,steps=4000
                 opt.zero_grad(set_to_none=True);loss.backward();opt.step()
                 if step%500==0:
                     assert torch.isfinite(loss)
-                    print('equal_area_step',(len(arms)*s+a)*steps+step,s,name,float(loss.detach()),flush=True)
+                    print('equal_area_step',step_offset+(len(arms)*s+a)*steps+step,s,name,float(loss.detach()),flush=True)
             save(path,net.state_dict())
 
 

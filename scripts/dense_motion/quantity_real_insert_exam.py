@@ -37,7 +37,7 @@ def observe(args):
     return dict(group=row['group'],counts=counts,visible_label_counts=observed)
 
 
-def paired_summary(rows):
+def paired_summary(rows, initial_stock=0):
     views={'top':{},'bottom':{}}
     for r in rows:
         _,_,view,*parts=r['group'].split('/')
@@ -49,7 +49,7 @@ def paired_summary(rows):
         x=np.stack(list(scenes.values()))
         change=np.stack([np.stack([other[g][:,j:j+9]-v[:,1:10] for j in (0,1,2)],axis=-1) for g,v in scenes.items()])
         correct=change==np.array([-1,0,1])
-        error=x[:,:,1:]-np.arange(1,11)
+        error=x[:,:,1:]-(np.arange(1,11)+initial_stock)
         results[view]=dict(sequences=len(x),exact=(error==0).mean((0,2)).tolist(),mae=abs(error).mean((0,2)).tolist(),
                            signed=correct.mean((0,2,3)).tolist(),by_change=correct.mean((0,2)).tolist(),
                            exact_by_stock=(error==0).mean(0).tolist())
@@ -66,7 +66,8 @@ def study(data,home):
     with ProcessPoolExecutor(6) as pool:
         for split in ('validation','test'):
             raw=list(pool.map(observe,[(data,home,r) for r in m if r['split']==split]))
-            report[split]=dict(raw=raw,views=paired_summary(raw),mask_agreement=float(np.mean([np.equal(r['visible_label_counts'],np.arange(11)) for r in raw])))
+            initial_stock=1 if split=='validation' else 0
+            report[split]=dict(raw=raw,views=paired_summary(raw,initial_stock),initial_stock=initial_stock,relative_views=paired_summary(raw),relative_mask_agreement=float(np.mean([np.equal(r['visible_label_counts'],np.arange(11)) for r in raw])))
         for tag,bank,first in [('tile','quantity-density-tiles-794',2),('tray','quantity-density-tray-796',4)]:
             src=home/bank;ids=json.loads((src/'admission.json').read_text())['selected']
             raw=np.array(list(pool.map(retaining,[(home,src if tag=='tile' else src/'films',i,first) for i in ids])))
@@ -76,7 +77,7 @@ def study(data,home):
     report['qualified']=all(passes(v,i) for v in report['test']['views'].values() for i in (1,4)) and all(row[1]>=row[0]-.05 for row in report['tray'])
     (out/'exam.json').write_text(json.dumps(report,indent=2))
     for split in ('validation','test'):
-        print(split,report[split]['mask_agreement'],[(k,v['exact'],v['signed']) for k,v in report[split]['views'].items()])
+        print(split,report[split]['relative_mask_agreement'],[(k,v['exact'],v['signed']) for k,v in report[split]['views'].items()])
     print('retained',report['tray'],'qualified',report['qualified'])
 
 

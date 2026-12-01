@@ -11,7 +11,7 @@ from dense_motion.covered_assemblies import model,BindingModel,patches,patch_sco
 ARMS=('start','reference','mixed')
 
 
-def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False,require_cap_visibility=True,steady_phase=False,turn_scale=1.,all_departures=False,contact=None,lateral_nudge=0,oblique_angle=0.,early_rotation=False):
+def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False,require_cap_visibility=True,steady_phase=False,turn_scale=1.,all_departures=False,contact=None,lateral_nudge=0,oblique_angle=0.,early_rotation=False,more_poses=False):
     if oblique_angle and (lateral_nudge or not np.isfinite(oblique_angle) or abs(oblique_angle)>=90):
         raise ValueError('oblique angle must be between -90 and 90 degrees')
     if (lateral_nudge or oblique_angle) and (lateral_nudge not in (-1,0,1) or not nudge or expansion is not None or contact is not None):
@@ -55,6 +55,8 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
             if graph=='branch':parents[2]=1
     limits=np.asarray(tray.inner_size)/2-.004;height=.009*scale;empty=render_rows(b,[[]],height)[0]
     movies=[];departures=[];material=[];cap_masks=[];track_masks=[];without_links=[];final_removals=[];pose_lifts=[]
+    times=np.linspace(0,4,9) if more_poses else range(5)
+    num_frames=len(times)
     for bits in product((0,1),repeat=n-1):
         owner=[0];groups=1
         for parent,separate in zip(parents,bits,strict=True):
@@ -64,7 +66,7 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
         if expansion is not None:
             divisor={'reference':2.,'weak':3.,'matched':float(np.dot(weights,bits))}[expansion]
             steps=travel*weights/(divisor if divisor>0 else 1.)
-        for time in range(5):
+        for time in times:
             phase=time/4 if steady_phase else max(time/2-1,0)
             rotation_phase=time/4 if early_rotation else phase
             ang=theta+rotation_phase*turn*turn_scale;axis=rotation(ang)[:,0]
@@ -113,13 +115,13 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
             material.append(sum(4*np.prod(v[1]) for v in shapes))
             stages.append(shapes);without.extend([shapes[:i]+shapes[i+1:] for i in range(n)])
             if time==0:after=[[v for k,v in zip(keys,shapes,strict=True) if k!=removed] for removed in range(groups)]
-            if all_departures and time in (1,2,3):
+            if all_departures and 0<time<4:
                 middle_lifts.append(render_rows(b,[[v for k,v in zip(keys,shapes,strict=True) if k!=removed] for removed in range(groups)],height))
             if (end_departures or all_departures) and time==4:
                 lifted=[[v for k,v in zip(keys,shapes,strict=True) if k!=removed] for removed in range(groups)]
                 final_removals.append(render_rows(b,lifted,height))
-        raw=render_rows(b,stages+without+after,height);frames=raw[:5]
-        visible=abs(frames[:,None].astype(np.int16)-raw[5:5+5*n].reshape(5,n,128,128,3)).max(-1)>10
+        raw=render_rows(b,stages+without+after,height);frames=raw[:num_frames]
+        visible=abs(frames[:,None].astype(np.int16)-raw[num_frames:num_frames*(n+1)].reshape(num_frames,n,128,128,3)).max(-1)>10
         if expansion is not None:
             edge_paths.append(endpoints);edge_masks.append(visible[:,[0,-1]])
         if require_cap_visibility and ((visible.sum((-1,-2))<12).any() or (visible.sum(1)>1).any()):raise Reject('cap visibility')
@@ -127,7 +129,7 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
         if cap_evidence:cap_masks.append(visible[0])
         if track_evidence:track_masks.append(visible)
         if link_evidence:without_links.append(render_rows(b,[stages[0][:n]],height)[0])
-        removed=raw[5+5*n:]
+        removed=raw[num_frames*(n+1):]
         if len(removed)==1:np.testing.assert_array_equal(removed[0],empty)
         if all_departures:pose_lifts.append([removed,*middle_lifts,final_removals[-1]])
         departures.append(removed);movies.append(frames)

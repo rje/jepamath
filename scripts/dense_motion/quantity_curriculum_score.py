@@ -12,7 +12,7 @@ from dense_motion.quantity_range_score import load_panel, score
 from dense_motion.quantity_range import prepare
 
 
-def extended(root,panel,bank,out,require_gain=True):
+def extended(root,panel,bank,out,require_gain=True,reference=None,min_gain=.10):
     ids,feat,_,_=load_panel(panel)
     rng=np.random.default_rng(bank)
     cards=[];mem=[];cells=[]
@@ -25,7 +25,7 @@ def extended(root,panel,bank,out,require_gain=True):
     out.mkdir(exist_ok=True)
     evaluate_lessons(root.parent,lessons,bank,out,4,root/'results')
     with tempfile.TemporaryDirectory() as d:
-        evaluate_lessons(root.parent,lessons,bank,Path(d),4)
+        evaluate_lessons(root.parent,lessons,bank,Path(d),4,reference)
         baseline=json.loads((Path(d)/'scores.json').read_text())
     (out/'reference.json').write_text(json.dumps(baseline,indent=2)+'\n')
     current=json.loads((out/'scores.json').read_text())
@@ -33,7 +33,7 @@ def extended(root,panel,bank,out,require_gain=True):
     gain=np.array(current['accuracy'])[:,0,1,0]-np.array(baseline['accuracy'])[:,0,1,0]
     checks=dict(behavior=current['qualified'],over_shuffle=bool(((joint[...,0]-joint[...,1])>=.20).all()))
     if require_gain:
-        checks['gain_five']=bool((gain>=.10).all())
+        checks['gain_five']=bool((gain>=min_gain).all())
     (out/'decision.json').write_text(json.dumps(dict(qualified=all(checks.values()),checks=checks,five_gain=gain.tolist()),indent=2)+'\n')
     return all(checks.values())
 

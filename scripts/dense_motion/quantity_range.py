@@ -45,9 +45,10 @@ def render(args):
 
 
 @torch.inference_mode()
-def extract(args):
+def extract(args, pre_readout=False):
     root,ident=args
-    out=root/'features'/f'{ident}.npz'
+    folder='sum-features' if pre_readout else 'features'
+    out=root/folder/f'{ident}.npz'
     if out.exists():
         return
     torch.set_num_threads(1)
@@ -57,7 +58,7 @@ def extract(args):
     keep=info['box'].repeat(8,0).repeat(8,1)&~info['hopper']
     imgs=clips[:,[0,-1]].reshape(-1,128,128,3)
     areas=np.sum((np.abs(imgs.astype('i2')-info['empty']).max(-1)>10)&keep,axis=(-1,-2))
-    emb=[];sizes=[]
+    emb=[];sizes=[];sums=[]
     for seed in (0,1):
         nets,head,hs=readers(root.parent,seed)
         grid,_=scene_partitions(imgs,info,nets,head)
@@ -72,10 +73,23 @@ def extract(args):
         length=torch.tensor([len(item) for item in rows])
         x=pad_sequence(rows,batch_first=True)
         mask=torch.arange(x.shape[1])<length[:,None]
-        emb.append(vectors(hs[2],(x,mask)).numpy().reshape(8,2,32))
+        captured=[]
+        handle=None
+        if pre_readout:
+            handle=hs[2].set_net.register_forward_pre_hook(lambda _module, inputs: captured.append(inputs[0].clone()))
+        try:
+            emb.append(vectors(hs[2],(x,mask)).numpy().reshape(8,2,32))
+        finally:
+            if handle is not None:handle.remove()
+        if captured:sums.append(torch.cat(captured).double().numpy().reshape(8,2,48))
         sizes.append(length.numpy().reshape(8,2))
     tmp=out.with_suffix('.tmp.npz')
-    np.savez_compressed(tmp,emb=np.stack(emb,axis=2),counts=np.stack(sizes,axis=2),area=areas.reshape(8,2))
+    extra={}
+    if pre_readout:
+        with np.load(root/'features'/out.name) as prior:
+            np.testing.assert_allclose(np.stack(emb,axis=2),prior['emb'],rtol=1e-6,atol=1e-9)
+        extra['summed']=np.stack(sums,axis=2)
+    np.savez_compressed(tmp,emb=np.stack(emb,axis=2),counts=np.stack(sizes,axis=2),area=areas.reshape(8,2),**extra)
     tmp.replace(out)
 
 

@@ -15,7 +15,7 @@ PALETTES=[((45,66,77),(240,183,91)),((215,201,171),(73,102,132)),
           ((58,72,63),(205,202,234)),((207,212,222),(129,68,58))]
 
 
-def movie(rng,n,cell,empty):
+def movie(rng,n,cell,empty,remove_index=None):
     for _ in range(100):
         weights=rng.uniform(.65,1.35,n);weights/=weights.sum()
         area=np.array([rng.uniform(175,340),rng.uniform(175,340)])[:,None]*weights
@@ -31,22 +31,29 @@ def movie(rng,n,cell,empty):
                     centers.append(point);break
             else:break
         if len(centers)!=n:continue
-        clips=[]
+        clips=[];reduced=[]
         for t in np.linspace(0,1,5):
             a=((1-t)*area[0]+t*area[1])*np.where(triangle,2.,1.)
             wh=np.array([np.sqrt(a*ratios),np.sqrt(a/ratios)]).T
             image=Image.new('RGB',(384,384),PALETTES[cell][0]);draw=ImageDraw.Draw(image)
+            if remove_index is not None:
+                other=image.copy();draw_other=ImageDraw.Draw(other)
             for k in range(n):
                 points=np.array([[-.5,.5],[0,-.5],[.5,.5]] if triangle[k] else [[-.5,-.5],[.5,-.5],[.5,.5],[-.5,.5]])*wh[k]
                 c,s=np.cos(angle[k]),np.sin(angle[k])
                 points=points@np.array([[c,s],[-s,c]])+centers[k]+(2*t-1)*speed[k]
-                draw.polygon([tuple(v) for v in (3*points).round().astype(int)],fill=PALETTES[cell][1])
+                polygon=[tuple(v) for v in (3*points).round().astype(int)]
+                draw.polygon(polygon,fill=PALETTES[cell][1])
+                if remove_index is not None and k!=remove_index:
+                    draw_other.polygon(polygon,fill=PALETTES[cell][1])
             frame=np.asarray(image.resize((128,128),Image.Resampling.BOX))
             fg=np.max(abs(frame.astype('i2')-empty),axis=-1)>10
             cc,num=label(fg,np.ones((3,3)))
             if num!=n or np.bincount(cc.ravel())[1:].min()<8:break
             clips.append(frame)
-        if len(clips)==5:return clips
+            if remove_index is not None:
+                reduced.append(np.asarray(other.resize((128,128),Image.Resampling.BOX)))
+        if len(clips)==5:return clips if remove_index is None else (clips,reduced)
     raise ValueError('insufficient readable trajectories')
 
 

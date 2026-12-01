@@ -30,13 +30,16 @@ def trial(ident,c,k,n,paint,coat,edit=False,*,shape,action=(-1,1)):
 
 
 @torch.inference_mode()
-def one(root,p,c,k):
+def one(root,p,c,k,*,return_responses=False):
     torch.set_num_threads(1)
     home=root.parent
     ident=p*1000000+c*200000+k*1000
     fresh=p==620
     archive=None if fresh else load_rows(home/'repaint-folded-teaching'/str(p)/f'{ident}.pkl.gz')
     entry=root/str(p)/f'{ident}.npz'
+    if fresh and return_responses:
+        raise ValueError('Response audit is restricted to the existing teaching banks')
+    observations={}
     if fresh and entry.exists():
         with np.load(entry) as z:
             return ident,str(z['rejection']) or None,z['flags'],z['stats'],z['hits']
@@ -110,6 +113,11 @@ def one(root,p,c,k):
                         hit=np.where(contact.sum(1)==1,contact.argmax(1),-1)
                         for sign in (-1,1):
                             response=np.asarray([respond(im,im if i<0 else returned[i,sign][w],masks) for i in hit]).reshape(len(hit),len(hit))
+                            if return_responses:
+                                from dense_motion.repaint_weak_regions import film_labels
+                                pairs=np.transpose(np.triu_indices(len(hit),1))
+                                labels=film_labels(im,f['departures'][w],masks,pairs)
+                                observations[g,s,q,w,sign]=(response,labels)
                             # One request can group regions that respond together; leave all others separate.
                             n=len(hit);partial_response=np.zeros_like(response)
                             if n:
@@ -132,6 +140,10 @@ def one(root,p,c,k):
         tmp=entry.with_suffix('.tmp.npz')
         np.savez_compressed(tmp,rejection=reason,flags=flags,stats=stats,hits=hits)
         tmp.replace(entry)
+    if return_responses:
+        if reason:
+            raise ValueError(f'Previously verified teacher rejected layout {ident}: {reason}')
+        return observations
     return ident,reason or None,flags,stats,hits
 
 

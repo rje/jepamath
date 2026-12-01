@@ -14,8 +14,8 @@ from resize_lesson.render import build, Reject
 METRICS = ('exact_members_and_count', 'count_only', 'region_coverage', 'foreground_count')
 
 
-def stage(root, cell, rank):
-    ident = 640000000 + 10000 * cell + rank
+def stage(root, cell, rank, panel=640):
+    ident = panel * 1000000 + 10000 * cell + rank
     path = root / f'{ident}.npz'
     rejected = path.with_suffix('.rejected')
     if path.exists() or rejected.exists():

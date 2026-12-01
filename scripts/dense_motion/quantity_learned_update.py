@@ -46,7 +46,7 @@ def training_arrays(arrays, seed, arm, two_transfers=False):
     return x,start,target
 
 
-def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None, higher_starts=None, carry_start=False, step_offset=0, state_lesson=None, empty_starts=None, continuations=None, carry_across=False):
+def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None, higher_starts=None, carry_start=False, step_offset=0, state_lesson=None, empty_starts=None, continuations=None, carry_across=False, reader_factory=None):
     torch.manual_seed(40981+seed)
     batch_rng = torch.Generator(device='cuda').manual_seed(90176+seed)
     delay_rng = np.random.default_rng(98211+seed)
@@ -62,7 +62,7 @@ def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None
         pools = [torch.as_tensor(records[(records[:,1]==a) & (records[:,3]==b)],
                                  device='cuda') for a in (0,1) for b in range(4)]
         pair_rng = torch.Generator(device='cuda').manual_seed(70131+seed)
-    reader = InventoryReader(carry_start=carry_start).cuda()
+    reader = (reader_factory() if reader_factory else InventoryReader(carry_start=carry_start)).cuda()
     optim = torch.optim.AdamW(reader.parameters(),lr=.001,weight_decay=.001)
     for step in range(1,3001):
         use_reversal = double is not None and step%2==0

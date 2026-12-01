@@ -70,9 +70,10 @@ def mixed_movies(pool_file, draws, bank, e, match, labels, seed):
     return movie
 
 
-def fit(data,out,worked=False,exact=False):
+def fit(data,out,worked=False,exact=False,visual_code=False):
     path=data/'student.npz'
     lock='quantity-exact-lock.json' if exact else 'quantity-student-lock.json'
+    if visual_code:lock='quantity-visual-code-lock.json'
     expected=json.loads(Path(__file__).with_name(lock).read_text())
     assert hashlib.sha256(path.read_bytes()).hexdigest()==expected[path.name]
     with np.load(path) as z:
@@ -113,7 +114,9 @@ def fit(data,out,worked=False,exact=False):
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('path',type=Path);p.add_argument('--out',type=Path)
     p.add_argument('--worked',action='store_true')
-    p.add_argument('--exact',action='store_true')
+    mode=p.add_mutually_exclusive_group()
+    mode.add_argument('--exact',action='store_true')
+    mode.add_argument('--visual-code',action='store_true')
     args=p.parse_args()
-    if args.out:fit(args.path,args.out,args.worked,args.exact)
+    if args.out:fit(args.path,args.out,args.worked,args.exact,args.visual_code)
     else:prepare(args.path.resolve())

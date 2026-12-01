@@ -11,7 +11,7 @@ from dense_motion.covered_assemblies import model,BindingModel,patches,patch_sco
 ARMS=('start','reference','mixed')
 
 
-def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False,require_cap_visibility=True,steady_phase=False,turn_scale=1.,all_departures=False,contact=None,lateral_nudge=0,oblique_angle=0.):
+def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False,require_cap_visibility=True,steady_phase=False,turn_scale=1.,all_departures=False,contact=None,lateral_nudge=0,oblique_angle=0.,early_rotation=False):
     if oblique_angle and (lateral_nudge or not np.isfinite(oblique_angle) or abs(oblique_angle)>=90):
         raise ValueError('oblique angle must be between -90 and 90 degrees')
     if (lateral_nudge or oblique_angle) and (lateral_nudge not in (-1,0,1) or not nudge or expansion is not None or contact is not None):
@@ -65,7 +65,9 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
             divisor={'reference':2.,'weak':3.,'matched':float(np.dot(weights,bits))}[expansion]
             steps=travel*weights/(divisor if divisor>0 else 1.)
         for time in range(5):
-            phase=time/4 if steady_phase else max(time/2-1,0);ang=theta+phase*turn*turn_scale;axis=rotation(ang)[:,0]
+            phase=time/4 if steady_phase else max(time/2-1,0)
+            rotation_phase=time/4 if early_rotation else phase
+            ang=theta+rotation_phase*turn*turn_scale;axis=rotation(ang)[:,0]
             lens=2*radius+gaps+nudge*np.array(bits)*steps*phase
             d=np.r_[0,np.cumsum(lens)];points=center+time/4*movement+(d-d.mean())[:,None]*axis
             if expansion is not None:

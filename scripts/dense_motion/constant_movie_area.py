@@ -52,22 +52,22 @@ def project(masks):
     return np.rint(2*np.array(pts)).astype(int)
 
 
-def layout(home,panel,cell,rank,example=False,*,method='distance',observations=False):
+def layout(home,panel,cell,rank,example=False,*,method='distance',observations=False,renderer=render,independent_witness=False):
     n=3+(rank//4+cell)%2;ident=panel*1000000+cell*200000+rank*1000
     sources={509:'selected-lesson',511:'stopping',522:'removal',523:'order'}
     reserved=panel not in (509,511)
-    bank=None if panel not in sources else read(home/f'{sources[panel]}-{panel}-lateral'/f'{ident}.pkl.gz')
+    bank=None if independent_witness or panel not in sources else read(home/f'{sources[panel]}-{panel}-lateral'/f'{ident}.pkl.gz')
     paint=settings(101+cell,rank,n,reserved);coat=coatings(ident,cell,rank,reserved)[1]
     native_start=None
     movies=[];tracks=[];truths=[];swaps=frames=0
     for t in (0,1):
-        f=render(ident,cell,rank,n,paint,coat,sign=t)
+        f=renderer(ident,cell,rank,n,paint,coat,sign=t)
         start=hashlib.sha256(f['movies'][0,0].tobytes()).hexdigest()
         if native_start is not None:assert start==native_start
         native_start=start
         if bank is None:
             from dense_motion.connector_coat_data import painted_owners
-            witness=painted_owners(f,ident,cell,rank,paint,coat,partial(render,sign=t))
+            witness=painted_owners(f,ident,cell,rank,paint,coat,partial(renderer,sign=t))
             if (witness<0).any() or not np.array_equal(witness[0],witness[1]):raise InvalidMovie('unverified native removal')
         else:
             assert start==bank['starts'][1]

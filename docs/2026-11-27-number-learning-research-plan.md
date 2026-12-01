@@ -2,6 +2,12 @@
 
 Two independently pretrained video models improved at anticipating a visible addition when the predictor trained on 2,048 distinct layouts instead of 512. Only the first model met the threshold for advancing to a screened transfer. At 100,000 predictor updates the first model anticipated 72–75% of additions and the second anticipated 58–60%, depending on lighting. The next research question is why their use of the approach movie differs. The screened behavioral study remains deferred. [Visible replication](2026-11-28-layout-scale.md) · [Screened protocol](2026-11-28-screened-transfer.md)
 
+## Current decision · December 1, 21:12 UTC
+
+The two frozen readers passed the independent incoming-only forecast. On the separate mixed-direction development panel, they predicted the exact hidden stock on 89.8% and 93.0% of 512 movies. A fixed rule still counts cargo episodes and adds or subtracts one. With true movement supplied, each reader selected the correct ending picture on every development movie. Gross visual stock errors therefore offer little headroom on these scenes. On 512 filmed histories across 64 disjoint layouts, the frozen system predicted the physical count on 87.3% and 90.2% and passed every prespecified criterion. [Independent repeat](https://number-from-video-worklog.rjevans1.chatgpt.site/confirming-the-signed-hidden-inventory.html)
+
+The next milestone is whether a learner trained on one transfer can update the hidden count through two. In the 64-layout teaching pilot both visual teachers met the registered stock and motion criteria. Both the independent repeat and the teaching pilot passed, qualifying the recurrent fit. Use the controls and frozen pass criteria in the [one-transfer learning protocol](2026-12-01-learning-to-update-the-hidden-stock.md). A failed two-transfer test after successful one-transfer learning would identify a composition problem. Open a detector investigation only if an error on the whole task implicates perception. [Mixed-direction evidence](2026-12-01-reading-a-single-box-for-a-signed-forecast-results.md)
+
 ## Goal
 
 Can a vision-only JEPA learn number through experience with objects, use that knowledge to anticipate the effects of adding or removing them, and eventually ground counting signs and written arithmetic in those experiences? The developmental sequence is a hypothesis to test. The model may develop a useful sense of quantity before our tests show reliable object identity. Measure both and let their failures determine what to teach next.

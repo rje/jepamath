@@ -1,0 +1,38 @@
+[job]
+name = "quantity-one-unit-transfer"
+command = "mkdir -p /tmp/sink-jepa-source && tar -xzf $DATA/groups/model-code.tgz -C /tmp/sink-jepa-source && pip install -q einops==0.8.0 timm==1.0.31 && export PYTHONPATH=$PWD/src:$PWD/scripts OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 && python -m dense_motion.quantity_one_unit_transfer $DATA/queries --weights $DATA/groups/context-half.pt --out $RUN_DIR --code /tmp/sink-jepa-source"
+progress_regex = 'operator_step (\d+)'
+
+[[data]]
+remote = "data/quantity-sink-pretrained-v1"
+local = "groups"
+
+[[data]]
+remote = "data/quantity-one-unit-transfer-v1"
+local = "queries"
+
+[machine]
+gpus = ["RTX 3060","RTX 3070","RTX 3080","RTX 3090","RTX 4060 Ti","RTX 4070","RTX 4090"]
+max_price_per_gpu = 0.35
+interruptible = false
+bid_multiplier = 1.25
+min_reliability = 0.98
+min_disk_gb = 32
+min_gpu_ram_gb = 8
+min_ram_gb = 16
+min_cpu_cores = 4
+min_inet_down_mbps = 300
+min_cuda = 12.6
+episode_hours = 0.5
+upload_gb = 0.01
+
+[budget]
+max_spend = 0.50
+max_hours = 1.5
+
+[watch]
+poll_s = 15
+boot_min = 12
+setup_grace_min = 24
+stall_min = 8
+max_failures = 0

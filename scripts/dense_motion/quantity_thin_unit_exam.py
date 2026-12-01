@@ -26,14 +26,14 @@ def painted(args):return layout(args,models(args[0]))
 
 
 @torch.inference_mode()
-def ordinary(args):
+def ordinary(args, readers=None):
     home,folder,ident,first=args
     with np.load(folder/f'{ident}.npz') as f:
         keep=f['box'].repeat(8,0).repeat(8,1)&~f['hopper']
         signal=(abs(f['clips'].astype('i2')-f['empty']).max(-1)*keep).clip(0,48).astype('f')/48
     truth=first+np.arange(len(signal))//2;rows=[]
     images=torch.from_numpy(signal.reshape(-1,1,128,128))
-    for net in models(home):
+    for net in (models(home) if readers is None else readers):
         heat=torch.cat([net(x).square() for x in images.split(8)])[:,0].numpy()
         count=np.array([peaks(x) for x in heat]).reshape(len(signal),-1)
         rows.append(np.median(count,axis=1)==truth)

@@ -6,7 +6,7 @@ import numpy as np
 import torch
 from dense_motion.integrated_confirm_mixed import film
 from dense_motion.integrated_ownership_pack import observe_evidence
-from dense_motion.integrated_ownership_fit import ARMS,predict_logits
+from dense_motion.integrated_ownership_fit import ARMS,predict_logits as retained_logits
 from dense_motion.shared_ownership_fit import partition
 from dense_motion.repaint_folded_predict import predict_tracked
 from dense_motion.repaint_folded_teaching import stage as folded
@@ -33,8 +33,12 @@ def mixed_movies(path):
             yield (a,w,-1,-1),im[a,w],empty,keep,ids[a,w],2+w.bit_count()
 
 
-def score(root,f,path):
-    torch.set_num_threads(1);home=root.parent;integrated=home/'integrated-ownership'
+def score(root,f,path,complete_units=False):
+    torch.set_num_threads(1);home=root.parent
+    if complete_units:
+        from dense_motion.complete_unit_fit import ARMS as arms,predict_logits
+        integrated=home/'complete-ownership'
+    else:arms=ARMS;predict_logits=retained_logits;integrated=home/'integrated-ownership'
     out=root/'scored'/f/(path.stem+'.npz')
     if out.exists():return
     if f=='folded668':
@@ -42,7 +46,7 @@ def score(root,f,path):
     elif f=='mixed':
         with np.load(path) as z:sizes=(2,2**(int(z['parts'])-1))
     else:sizes=(8,2)
-    counts=np.full((*sizes,2,4,2),-1,int);exact=np.zeros(counts.shape,bool);truth=np.zeros(sizes,int)
+    counts=np.full((*sizes,2,1+len(arms),2),-1,int);exact=np.zeros(counts.shape,bool);truth=np.zeros(sizes,int)
     movies=mixed_movies(path) if f=='mixed' else clips(home,f,path,held_paint=True)
     for key,movie,empty,keep,witness,ntrue in movies:
         ix=key if f=='folded668' else key[:2];truth[ix]=ntrue
@@ -56,7 +60,7 @@ def score(root,f,path):
                 if f=='folded668':
                     g,q,t,w=key;r=rows[g,0,q,t,s,d,w];assert r['n']==len(pos) and len(set(r['tr']))==ntrue
                 groups=[old]
-                for arm in ARMS:
+                for arm in arms:
                     v=predict_logits(integrated,(612,614),s,arm,x,legacy,shared.astype(np.float16))
                     groups.append(partition(len(pos),v))
                 for j,v in enumerate(groups):
@@ -75,8 +79,11 @@ def bounded(values,rng):
     return dict(total=values.sum(0).tolist(),fraction=values.mean(0).tolist(),interval=ci.tolist())
 
 
-def run(root):
-    study=root.parent/'integrated-ownership'
+def run(root,complete_units=False):
+    if complete_units:
+        from dense_motion.complete_unit_fit import ARMS as arms
+    else:arms=ARMS
+    study=root.parent/('complete-ownership' if complete_units else 'integrated-ownership')
     decision=json.loads((study/'training.json').read_text());eligible=decision['eligible']
     if not eligible:return
     root.mkdir(exist_ok=True)
@@ -100,7 +107,7 @@ def run(root):
     (root/'admission.json').write_text(json.dumps(dict(adequate=adequate,sets=admission),indent=2)+'\n')
     if not adequate:return
     with ProcessPoolExecutor(8) as pool:
-        tasks=[pool.submit(score,root,f,p) for f in files for p in files[f]]
+        tasks=[pool.submit(score,root,f,p,complete_units) for f in files for p in files[f]]
         for t in tasks:t.result()
     rng=np.random.default_rng(664);report={};checks={a:{} for a in eligible};margins={}
     for f,paths in [(f'mixed{n}',pp) for n,pp in part_paths.items()]+[(k,files[k]) for k in ('cylinders','folded668')]:
@@ -118,22 +125,24 @@ def run(root):
                     v=w|(1<<bit)
                     if v!=w:release&=((counts[:,:,v]-counts[:,:,w])==1).all((1,-1))
             report[f]=dict(n=len(paths),complete=tally,count=bounded(right.all((1,2,-1)),rng),all_releases=bounded(release,rng),growth=bounded((counts[:,0]==counts[:,1]).all((1,-1)),rng))
-            for a in eligible:checks[a][f]=bool((layout.mean(0)[:,1+ARMS.index(a)]>=.75).all())
+            for a in eligible:checks[a][f]=bool((layout.mean(0)[:,1+arms.index(a)]>=.75).all())
             margins[f]=(layout.sum(0)[:,1]-layout.sum(0)[:,2]).tolist()
         elif f=='cylinders':
-            stocks=hits.all((2,-1)).reshape(len(paths),2,4,2,4).sum(2)
+            stocks=hits.all((2,-1)).reshape(len(paths),2,4,2,1+len(arms)).sum(2)
             report[f]=dict(n=len(paths),total_stocks_per_count=4*len(paths),complete_stocks=stocks.sum(0).tolist(),stock_rate=bounded(stocks/4.,rng),complete_layouts=bounded(hits.all((1,2,-1)),rng))
             for a in eligible:
-                j=1+ARMS.index(a);nums=stocks.sum(0);checks[a][f]=bool((nums[...,j]>=.8*len(paths)*4).all() and (nums[...,j]>=nums[...,0]-2).all())
+                j=1+arms.index(a);nums=stocks.sum(0);checks[a][f]=bool((nums[...,j]>=.8*len(paths)*4).all() and (nums[...,j]>=nums[...,0]-2).all())
         else:
             layout=hits.all((3,4,-1)).transpose(0,1,3,2,4)
             report[f]=dict(n=len(paths),complete=bounded(layout,rng),count=bounded(right.all((3,4,-1)).transpose(0,1,3,2,4),rng))
             for a in eligible:
-                j=1+ARMS.index(a);nums=layout.sum(0);checks[a][f]=bool((nums[1,:,1,j]>=.75*len(paths)).all() and (nums[...,j]>=nums[...,0]-2).all())
-            margins[f]=(layout.sum(0)[1,:,1,1]-layout.sum(0)[1,:,1,3]).tolist()
-    out=dict(eligible=eligible,arms=['original',*ARMS],scores=report,checks=checks,integrated_control_margins=margins,confirmed=[a for a in eligible if all(checks[a].values())])
+                j=1+arms.index(a);nums=layout.sum(0);checks[a][f]=bool((nums[1,:,1,j]>=.75*len(paths)).all() and (nums[...,j]>=nums[...,0]-2).all())
+            if complete_units:
+                margins[f]={str(q):(layout.sum(0)[1,:,q,1]-layout.sum(0)[1,:,q,2]).tolist() for q in (0,1)}
+            else:margins[f]=(layout.sum(0)[1,:,1,1]-layout.sum(0)[1,:,1,3]).tolist()
+    out=dict(eligible=eligible,arms=['original',*arms],scores=report,checks=checks,control_margins=margins,confirmed=[a for a in eligible if all(checks[a].values())])
     (root/'confirmation.json').write_text(json.dumps(out,indent=2)+'\n')
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('root',type=Path);run(p.parse_args().root)
+    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--complete-units',action='store_true');a=p.parse_args();run(a.root,a.complete_units)

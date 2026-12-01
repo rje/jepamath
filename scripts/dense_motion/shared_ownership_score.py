@@ -9,30 +9,33 @@ from dense_motion.repaint_folded_transfer import load_rows
 from dense_motion.shared_ownership_fit import ARMS,logits,partition
 
 
-def readout(root,family,path,integrated=False):
+def readout(root,family,path,integrated=False,complete=False):
     torch.set_num_threads(1)
     out=root/'evaluation'/family/path.name
     if out.exists():return
     folded=family.startswith('folded')
     banks=(1226-int(family[-3:]),) if folded else (612,614)
     ref=load_rows(root.parent/'repaint-folded-teaching'/family[-3:]/(path.stem+'.pkl.gz')) if folded else {}
+    if complete:
+        from dense_motion.complete_unit_fit import ARMS as arms,predict_logits
+    elif integrated:
+        from dense_motion.integrated_ownership_fit import ARMS as arms,predict_logits
+    else:arms=ARMS
     shape=(2,2,2,8) if folded else ((8,2) if family=='cylinder_dev' else (2,2))
-    correct=np.zeros((*shape,2,len(ARMS),2),bool);counts=np.full(correct.shape,-1,int)
+    correct=np.zeros((*shape,2,len(arms),2),bool);counts=np.full(correct.shape,-1,int)
     truth=np.zeros(shape,int)
     with np.load(path) as z:
         x,key,meta,physical=(z[k] for k in ('x','key','meta','owners'))
     by_seed=np.repeat(key[:,-2],np.diff(meta[:,0],prepend=0))
-    if integrated:
-        from dense_motion.integrated_ownership_fit import ARMS as arms,predict_logits
+    if integrated or complete:
         with np.load(path) as z:
             assert tuple(z['banks'])==banks
             legacy,shared=z['legacy'],z['shared']
-    else:arms=ARMS
     scores=np.empty((len(arms),len(x)),np.float32)
     for s in (0,1):
         mask=by_seed==s
         for a,arm in enumerate(arms):
-            if integrated:scores[a,mask]=predict_logits(root,banks,s,arm,x[mask],legacy[mask],shared[mask])
+            if integrated or complete:scores[a,mask]=predict_logits(root,banks,s,arm,x[mask],legacy[mask],shared[mask])
             else:scores[a,mask]=logits(root,banks,s,arm,x[mask])
     lo=offset=0
     for (g,q,t,w,s,d),(hi,end,ntrue) in zip(key,meta,strict=True):
@@ -59,16 +62,19 @@ def readout(root,family,path,integrated=False):
     tmp.replace(out)
 
 
-def run(root,integrated=False):
-    if integrated:
+def run(root,integrated=False,complete=False):
+    if complete:
+        from dense_motion.complete_unit_fit import ARMS as arms
+    elif integrated:
         from dense_motion.integrated_ownership_fit import ARMS as arms
     else:arms=ARMS
     families=('mixed_dev','cylinder_dev','folded612','folded614')
-    files={f:sorted((root/('evidence' if integrated else 'packed')/f).glob('*.npz')) for f in families}
+    source=root.parent/'integrated-ownership/evidence' if complete else root/('evidence' if integrated else 'packed')
+    files={f:sorted((source/f).glob('*.npz')) for f in families}
     assert [len(files[f]) for f in families]==[16,32,55,63]
     for f in families:(root/'evaluation'/f).mkdir(parents=True,exist_ok=True)
     with ProcessPoolExecutor(8) as pool:
-        jobs=[pool.submit(readout,root,f,p,integrated) for f in families for p in files[f]]
+        jobs=[pool.submit(readout,root,f,p,integrated,complete) for f in families for p in files[f]]
         for j in jobs:j.result()
     report=dict(arms=arms);checks={}
     for family in families:
@@ -86,7 +92,7 @@ def run(root,integrated=False):
                 release=((num[:,:,1]-num[:,:,0])==1).all((1,-1)).sum(0).tolist(),
                 growth=(num[:,0]==num[:,1]).all((1,-1)).sum(0).tolist(),by_release=hits.all((1,-1)).sum(0).tolist())
         elif family=='cylinder_dev':
-            joint=hits.all((2,-1)).reshape(len(hits),2,4,2,len(ARMS));stock=joint.sum((0,2))
+            joint=hits.all((2,-1)).reshape(len(hits),2,4,2,len(arms));stock=joint.sum((0,2))
             baseline=np.array(json.loads((root.parent/'mixed-whole-bodies/pilot.json').read_text())['cylinders'])[...,0]
             checks['cylinder_absolute']=bool((stock[:,:,0]>=.80*128).all())
             checks['cylinder_retention']=bool((stock[:,:,0]>=baseline-2).all())
@@ -100,7 +106,7 @@ def run(root,integrated=False):
             checks[family+'_retention']=bool((full[...,0]>=previous-2).all())
             report[family]=dict(layouts=len(hits),complete=full.tolist(),previous=previous.tolist())
     report.update(checks=checks,qualified=all(checks.values()))
-    if integrated:
+    if integrated or complete:
         mix=np.array(report['mixed_dev']['complete']);cyl=np.array(report['cylinder_dev']['stock'])
         base=np.array(report['cylinder_dev']['baseline'])
         per_arm={}
@@ -111,7 +117,10 @@ def run(root,integrated=False):
                 b=report[f];z=np.array(b['complete'])[...,a]
                 criteria[f]=bool((z>=np.array(b['previous'])-2).all() and (z[1,:,1]>=.75*b['layouts']).all())
             per_arm[arm]=criteria
-        incremental=dict(mixed_over_earlier=bool((mix[:,0]>=mix[:,1]+2).all()),
+        if complete:
+            incremental=dict(tray_gain=all((np.array(report[f]['complete'])[1,:,0,0]>=np.array(report[f]['complete'])[1,:,0,1]+4).all() for f in ('folded612','folded614')),
+                prominent_retention=all((np.array(report[f]['complete'])[1,:,1,0]>=np.array(report[f]['complete'])[1,:,1,1]-2).all() for f in ('folded612','folded614')))
+        else:incremental=dict(mixed_over_earlier=bool((mix[:,0]>=mix[:,1]+2).all()),
             folds_over_newer=all((np.array(report[f]['complete'])[1,:,1,0]>=np.array(report[f]['complete'])[1,:,1,2]+2).all()
                                  for f in ('folded612','folded614')))
         eligible=[arm for arm in arms if all(per_arm[arm].values()) and (arm!='integrated' or all(incremental.values()))]
@@ -120,4 +129,4 @@ def run(root,integrated=False):
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--integrated',action='store_true');a=p.parse_args();run(a.root,a.integrated)
+    p=argparse.ArgumentParser();p.add_argument('root',type=Path);mode=p.add_mutually_exclusive_group();mode.add_argument('--integrated',action='store_true');mode.add_argument('--complete-units',action='store_true');a=p.parse_args();run(a.root,a.integrated,a.complete_units)

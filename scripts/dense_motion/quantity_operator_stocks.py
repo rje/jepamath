@@ -5,9 +5,11 @@ import numpy as np
 from scipy.ndimage import label
 from resize_lesson.render import build,scene,episode,RustBackend,jepamath_engine,downsample,Reject
 
-def render_states(base,row,order_seed,removals,keep,empty,source):
+def render_states(base,row,order_seed,removals,keep,empty,source,*,order=None):
     center=np.array(base.scene.box.center)
-    rr=row['r0'];order=np.random.default_rng(order_seed).permutation(len(rr))
+    rr=row['r0']
+    if order is None:order=np.random.default_rng(order_seed).permutation(len(rr))
+    else:np.testing.assert_array_equal(np.sort(order),np.arange(len(rr)))
     sims=[]
     sampled=(0,4,8,12,16)
     radii=np.linspace(row['r0'],row['r1'],17)

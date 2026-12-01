@@ -8,11 +8,11 @@ import numpy as np
 from dense_motion.quantity_card_binding import CARDS, balanced_weights, credit, load
 
 
-def run(root):
+def run(root,demos=None,queries=None):
     root=root.resolve();admission=json.loads((root/'admission.json').read_text())
     if not all(v['adequate'] for v in admission.values()):return
-    names,demo=load(root.parent/'quantity-card-two-demos')
-    ids,query=load(root.parent/'quantity-card-two-queries')
+    names,demo=load(demos or root.parent/'quantity-card-two-demos')
+    ids,query=load(queries or root.parent/'quantity-card-two-queries')
     assert len(names)==32 and len(ids)==admission['queries']['layouts']
     assert np.all(names[::2]+1==names[1::2])
     dc=(names[::2]%1000000)//10000;qc=(ids%1000000)//10000
@@ -56,4 +56,4 @@ def run(root):
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('root',type=Path);run(p.parse_args().root)
+    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--demos',type=Path);p.add_argument('--queries',type=Path);run(**vars(p.parse_args()))

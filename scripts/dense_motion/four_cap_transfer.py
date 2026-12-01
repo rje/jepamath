@@ -11,7 +11,7 @@ from dense_motion.covered_assemblies import model,BindingModel,patches,patch_sco
 ARMS=('start','reference','mixed')
 
 
-def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False,require_cap_visibility=True,steady_phase=False,turn_scale=1.,all_departures=False,contact=None,lateral_nudge=0,oblique_angle=0.,early_rotation=False,more_poses=False):
+def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False,require_cap_visibility=True,steady_phase=False,turn_scale=1.,all_departures=False,contact=None,lateral_nudge=0,oblique_angle=0.,early_rotation=False,more_poses=False,capture_high=False):
     if oblique_angle and (lateral_nudge or not np.isfinite(oblique_angle) or abs(oblique_angle)>=90):
         raise ValueError('oblique angle must be between -90 and 90 degrees')
     if (lateral_nudge or oblique_angle) and (lateral_nudge not in (-1,0,1) or not nudge or expansion is not None or contact is not None):
@@ -54,6 +54,9 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
             directions[2]=[0.,(-1.)**rank]
             if graph=='branch':parents[2]=1
     limits=np.asarray(tray.inner_size)/2-.004;height=.009*scale;empty=render_rows(b,[[]],height)[0]
+    if capture_high:
+        meta["empty_high"]=render_rows(b,[[]],height,output_size=256)[0]
+        high_movies=[]
     movies=[];departures=[];material=[];cap_masks=[];track_masks=[];without_links=[];final_removals=[];pose_lifts=[]
     times=np.linspace(0,4,9) if more_poses else range(5)
     num_frames=len(times)
@@ -121,6 +124,8 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
                 lifted=[[v for k,v in zip(keys,shapes,strict=True) if k!=removed] for removed in range(groups)]
                 final_removals.append(render_rows(b,lifted,height))
         raw=render_rows(b,stages+without+after,height);frames=raw[:num_frames]
+        if capture_high:
+            high_movies.append(render_rows(b,stages,height,output_size=256))
         visible=abs(frames[:,None].astype(np.int16)-raw[num_frames:num_frames*(n+1)].reshape(num_frames,n,128,128,3)).max(-1)>10
         if expansion is not None:
             edge_paths.append(endpoints);edge_masks.append(visible[:,[0,-1]])
@@ -138,6 +143,7 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
     if expansion=='matched':
         if np.max(abs(np.asarray(edge_paths)[1:]-edge_paths[1]))>1e-12:raise AssertionError('physical endpoints differ')
         if np.any(np.asarray(edge_masks)[1:]!=edge_masks[1]):raise Reject('endpoint masks differ')
+    if capture_high:meta['movies_high']=np.stack(high_movies)
     if all_departures:meta['pose_lifts']=pose_lifts
     if cap_evidence:meta['cap_masks']=np.stack(cap_masks)
     if end_departures:meta['end_departures']=final_removals

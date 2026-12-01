@@ -68,7 +68,7 @@ def run_one(root,panel,c,k):
     home=root.parent;ident=panel*1000000+c*200000+k*1000;folder=root/str(panel);folder.mkdir(exist_ok=True)
     out=folder/f'{ident}.npz';rejected=folder/f'{ident}.rejected'
     if out.exists() or rejected.exists():return
-    held=panel==586;n=3+(k//4+c)%2;paint=settings(101+c,k,n,held);coats=coatings(ident,c,k,held)
+    held=panel not in (509,511);n=3+(k//4+c)%2;paint=settings(101+c,k,n,held);coats=coatings(ident,c,k,held)
     flags=np.ones((2,2,2,2,2),bool);totals=np.zeros((2,2,2,2,len(METRICS)));den=np.zeros_like(totals)
     refs=None;fallback=0;native=(k//2+c)%2;areas=np.full(2,np.nan)
     if not held:

@@ -27,7 +27,7 @@ def integrated_residuals(x, tracks, ids):
         x[:, col+1] = (residual*normal).sum(1)
 
 
-def pair_features(positions,end,pairs,*,integrate=False):
+def pair_features(positions,end,pairs,*,integrate=False,match_positions=None):
     from scipy.optimize import linear_sum_assignment
     width=len(positions[0]);query=positions[-1 if end else 0]
     if width<2 or any(len(p)!=width for p in positions):
@@ -35,8 +35,10 @@ def pair_features(positions,end,pairs,*,integrate=False):
         x[:,0]=np.linalg.norm(query[pairs[:,0]]-query[pairs[:,1]],axis=-1)
         return x,x.copy()
     tracks=[positions[0]];perm=np.arange(width)
-    for v in positions[1:]:
-        _,perm=linear_sum_assignment(((tracks[-1][:,None]-v[None,:])**2).sum(-1))
+    matching=positions if match_positions is None else match_positions
+    for t,v in enumerate(positions[1:],start=1):
+        costs=((matching[t-1][perm][:,None]-matching[t][None,:])**2).sum(-1)
+        _,perm=linear_sum_assignment(costs)
         tracks.append(v[perm])
     ids=np.argsort(perm)[pairs] if end else pairs
     result=describe(np.array(tracks)[None,None],ids)

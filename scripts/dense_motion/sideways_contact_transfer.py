@@ -8,14 +8,14 @@ from dense_motion.motion_evidence_held import build_chain
 from dense_motion.localized_probes import read
 
 
-def render(ident,c,rank,n,paint,coat,edit=False,*,sign,oblique_angle=0.,strength=.48,early_rotation=False,more_poses=False,geometry_scale=None):
+def render(ident,c,rank,n,paint,coat,edit=False,*,sign,oblique_angle=0.,strength=.48,early_rotation=False,more_poses=False,geometry_scale=None,capture_high=False):
     scale=(.85,1.15)[(rank//2+c)%2] if geometry_scale is None else geometry_scale
     if not np.isfinite(scale) or scale<=0:raise ValueError("geometry scale must be positive and finite")
     return build_chain(ident,c,rank,scale,True,n,
         graph=('bend','branch')[(rank+c)%2] if n==4 else None,nudge=True,nudge_scale=strength,
         turn_scale=(-1,1)[(sign+rank+c)%2],cap_evidence=True,track_evidence=True,
         end_departures=True,paint_override=paint,link_paint=coat,require_cap_visibility=False,
-        lateral_nudge=0 if oblique_angle else (-1,1)[(rank+c)%2],oblique_angle=oblique_angle,early_rotation=early_rotation,more_poses=more_poses)
+        lateral_nudge=0 if oblique_angle else (-1,1)[(rank+c)%2],oblique_angle=oblique_angle,early_rotation=early_rotation,more_poses=more_poses,capture_high=capture_high)
 
 
 def validate(root,c):

@@ -50,8 +50,8 @@ def sample(args):
 
 
 def run(home):
-    status=home/'quantity-inferred-code/independent/decision.json'
-    if not status.exists() or not json.loads(status.read_text())['qualified']:return
+    decisions=[home/name/'independent/decision.json' for name in ('quantity-inferred-code','quantity-ending-calibration')]
+    if not any(p.exists() and json.loads(p.read_text())['qualified'] for p in decisions):return
     root=home/'quantity-union-pilot';root.mkdir(exist_ok=True)
     with ProcessPoolExecutor(8) as pool:rows=list(pool.map(sample,[(root,c,k) for c,k in np.ndindex(4,2)]))
     cells=np.bincount([r['cell'] for r in rows if r['qualified']],minlength=4)

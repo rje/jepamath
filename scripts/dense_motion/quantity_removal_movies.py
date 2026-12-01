@@ -1,5 +1,4 @@
 """Produce and decode settled photographs of individual removals in a fixed arrangement."""
-from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 import argparse,json
 import numpy as np
@@ -24,7 +23,7 @@ def movie(rng,bgs,k):
     return np.stack(clip),empty,ids,order
 
 
-def decode(clip,empty):
+def decode_regions(clip,empty):
     home=clip[0].astype('i2');foreground=abs(home-empty).max(-1)>4
     regions=[];admitted=[]
     for i in range(1,len(clip)-1):
@@ -37,6 +36,11 @@ def decode(clip,empty):
             if (reg&old).sum()>=.5*min(reg.sum(),old.sum()):
                 regions[j]=old|reg;break
         else:regions.append(reg)
+    return regions,admitted
+
+
+def decode(clip,empty):
+    regions,admitted=decode_regions(clip,empty)
     points=[]
     for reg in regions:
         depth=distance_transform_edt(reg)[::4,::4]

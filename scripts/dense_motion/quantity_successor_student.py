@@ -45,7 +45,32 @@ def prepare(root):
     (root/'preflight.json').write_text(json.dumps(dict(qualified=True,layouts=2*len(pairs),lessons=len(orig),pairs=len(matches),events=len(events),source_maximum=5,sha256=digest),indent=2)+'\n')
 
 
-def fit(data,out):
+def mixed_movies(pool_file, draws, bank, e, match, labels, seed):
+    expected=json.loads(Path(__file__).with_name('quantity-worked-lock.json').read_text())
+    assert hashlib.sha256(pool_file.read_bytes()).hexdigest()==expected[pool_file.name]
+    device=bank.device
+    with np.load(pool_file) as z:
+        cells=z['cells']
+        pools=np.zeros((4,4,len(z['0_1'])),int)
+        for a,b in np.ndindex(4,4):
+            if a!=b:pools[a,b]=z[f'{a}_{b}']
+    question,_,film,action,_=draws
+    movie=e[film,action]
+    rng=np.random.default_rng(73630+seed)
+    mixed=np.argsort(rng.random(tuple(film.shape)),axis=1)[:,:film.shape[1]//2]
+    rows=np.arange(len(mixed))[:,None]
+    src,dst=cells[match[question].cpu().numpy()[rows,mixed]].transpose(2,0,1)
+    pair=pools[src,dst,rng.integers(pools.shape[-1],size=mixed.shape)]
+    rank=torch.as_tensor(rng.integers(2,size=mixed.shape),device=device)
+    ri=torch.as_tensor(rows,device=device);mi=torch.as_tensor(mixed,device=device)
+    pair=torch.as_tensor(pair,device=device)
+    source,target=match[pair].unbind(-1)
+    chosen=labels[pair,rank,action[ri,mi],seed]
+    movie[ri,mi]=torch.stack((bank[source,rank+1],bank[target,chosen]),dim=-2)
+    return movie
+
+
+def fit(data,out,worked=False):
     path=data/'student.npz'
     expected=json.loads(Path(__file__).with_name('quantity-student-lock.json').read_text())
     assert hashlib.sha256(path.read_bytes()).hexdigest()==expected[path.name]
@@ -58,20 +83,21 @@ def fit(data,out):
         e=events[:,:,:,seed]
         rng=np.random.default_rng(70010+seed)
         draws=[torch.as_tensor(rng.integers(n,size=(10000,64)),device='cuda') for n in (len(match),2,len(e),3,3)]
+        mixture=mixed_movies(data/'demo-pools.npz',draws,bank,e,match,label,seed) if worked else None
         temp=(bank[:,1:]-bank[:,:-1]).square().sum(-1).median().clamp_min(1e-10)
         for arm_no,arm in enumerate(('proper','shuffled')):
             file=out/f'{seed}-{arm}.pt'
             if file.exists():continue
             torch.manual_seed(70021+seed)
             model=AffineUpdate().cuda()
-            model.calibrate(e,bank,bank[:,1:3].flatten(0,1))
+            model.calibrate(e if mixture is None else mixture,bank,bank[:,1:3].flatten(0,1))
             opt=torch.optim.AdamW(model.parameters(),lr=.0003,weight_decay=.01)
             for step,(i,j,film,act,rotation) in enumerate(zip(*draws,strict=True),1):
                 query,candidate=match[i].T
                 target_action=act if arm=='proper' else (act+rotation)%3
                 index=label[i,j,target_action,seed]
                 options=bank[candidate]
-                movie=e[film,act]
+                movie=e[film,act] if mixture is None else mixture[step-1]
                 pred=model(movie[:,0],movie[:,1],bank[query,j+1])
                 squared=(pred[:,None]-options).square().sum(-1)/temp
                 loss=F.cross_entropy(-squared,index)+squared[batch,index].mean()
@@ -85,6 +111,7 @@ def fit(data,out):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('path',type=Path);p.add_argument('--out',type=Path)
+    p.add_argument('--worked',action='store_true')
     args=p.parse_args()
-    if args.out:fit(args.path,args.out)
+    if args.out:fit(args.path,args.out,args.worked)
     else:prepare(args.path.resolve())

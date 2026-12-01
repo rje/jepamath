@@ -12,12 +12,12 @@ from dense_motion.repaint_extra_links import forest
 from dense_motion.repaint_folded_predict import observe,final_to_initial
 from dense_motion.repaint_folded_transfer import load_rows,trained
 from dense_motion.repaint_onset_ceiling import result
-from dense_motion.repaint_pixel_fit import ARMS,fitted,predictions
+from dense_motion.repaint_pixel_fit import ARMS,SCALE_ARMS,fitted,predictions
 from dense_motion.sideways_contact_transfer import render,settings,coatings
 
 
 @torch.inference_mode()
-def one(root,p,path):
+def one(root,p,path,arms=ARMS):
     torch.set_num_threads(1)
     out=root/'evaluation'/str(p)/path.name
     if out.exists():return
@@ -25,18 +25,19 @@ def one(root,p,path):
     rows=load_rows(source/str(p)/f'{ident}.pkl.gz');c,k=divmod((ident-p*1000000)//1000,200)
     with np.load(path) as z:
         keys=z['keys'];raw=z['raw'];native=z['motion'];visible=z['visible']
-    probs=np.tile(native,(1+len(ARMS),1))
+    num=1+len(arms)
+    probs=np.tile(native,(num,1))
     for s in (0,1):
         pick=keys[:,1]==s
-        for a,arm in enumerate(ARMS):
+        for a,arm in enumerate(arms):
             probs[a+1,pick]=predictions(fitted(root,1226-p,s,arm),raw[pick],native[pick],visible[pick])
-    flags=np.ones((2,2,2,5,2),bool);queries=np.zeros((*flags.shape,3),int)
-    labels=np.zeros((2,2,2,5,4),int)
-    counting=np.zeros((2,2,2,5,2,4),int)
+    flags=np.ones((2,2,2,num,2),bool);queries=np.zeros((*flags.shape,3),int)
+    labels=np.zeros((2,2,2,num,4),int)
+    counting=np.zeros((2,2,2,num,2,4),int)
     for g,q,t in np.ndindex(2,2,2):
         f=render(ident,c,k,4,settings(101+c,k,4,False),coatings(ident,c,k,False)[q],sign=t,
                  strength=.48,early_rotation=True,chain_arrangement=('open','folded')[g],fold_clearance=True)
-        counts=np.full((2,8,5,2),-1,int)
+        counts=np.full((2,8,num,2),-1,int)
         exact=np.zeros_like(counts,bool)
         for s,w in np.ndindex(2,8):
             r=rows[g,0,q,t,s,0,w];end=rows[g,0,q,t,s,1,w]
@@ -84,13 +85,15 @@ def one(root,p,path):
     tmp.replace(out)
 
 
-def run(root):
-    banks={};passed=True;movie=3
+def run(root,scaled=False):
+    arms=SCALE_ARMS if scaled else ARMS
+    original=root.parent/'repaint-forecast-pixels' if scaled else root
+    banks={};passed=True;movie=1+arms.index('movie')
     for p in (612,614):
         dst=root/'evaluation'/str(p);dst.mkdir(parents=True,exist_ok=True)
-        paths=sorted((root/str(p)).glob('*.npz'))
+        paths=sorted((original/str(p)).glob('*.npz'))
         with ProcessPoolExecutor(8) as pool:
-            jobs=[pool.submit(one,root,p,path) for path in paths]
+            jobs=[pool.submit(one,root,p,path,arms) for path in paths]
             for j in jobs:j.result()
         groups={k:[] for k in ('flags','queries','labels','counting')}
         for path in paths:
@@ -108,15 +111,23 @@ def run(root):
             controls=bool((diff[:,[1,2,4]]>=2).all()),
             query_gain=bool((frac[1,:,1,movie]-frac[1,:,1,0]>=.02).all()),
             retention=bool((gain.sum(0)[0,...,0]>=-2).all() and (gain.sum(0)[:,:,0,0]>=-2).all()))
+        if scaled:
+            replay=1+arms.index('replay')
+            delta=gain.sum(0)
+            checks=dict(absolute=checks['absolute'],native_gain=bool((diff[:,0]>=4).all()),
+                replay_gain=bool((diff[:,replay]>=2).all() and (ci[0,:,replay]>0).all()),
+                controls=checks['controls'],
+                retention=all((delta[0,...,ref]>=-2).all() and (delta[:,:,0,ref]>=-2).all() for ref in (0,replay)))
         passed &= all(checks.values())
         banks[p]=dict(attempted=64,verified=n,complete=totals.tolist(),complete_of_attempted=(totals/64).tolist(),
             queries=queries.tolist(),exact_by_pose=q.sum(0).tolist(),labels=labels.sum(0).tolist(),counting=counting.sum(0).tolist(),
             gain=diff.tolist(),interval=ci.tolist(),checks=checks)
-    (root/'training.json').write_text(json.dumps(dict(qualified=passed,arms=['original',*ARMS],banks=banks,
+    (root/'training.json').write_text(json.dumps(dict(qualified=passed,arms=['original',*arms],banks=banks,
         counting=['increase_by_one','both_counts','both_partitions','comparisons']),indent=2)+'\n')
 
 
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     p.add_argument('root',type=Path)
-    run(p.parse_args().root)
+    p.add_argument('--scaled',action='store_true')
+    a=p.parse_args();run(a.root,a.scaled)

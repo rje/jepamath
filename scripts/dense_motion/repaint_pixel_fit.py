@@ -13,6 +13,23 @@ ARMS=('calibration','static','movie','wrong')
 LOCK='repaint-forecast-pixels-lock.json'
 
 
+SCALE_ARMS=(*ARMS,'replay')
+SCALE_LOCK='repaint-pixel-scale-lock.json'
+
+
+def training_rows(path,seed):
+    with np.load(path) as data:
+        keys=data['keys'];take=keys[:,1]==seed
+        meta=keys[take];raw=data['raw'][take]
+        active=data['active'][take];visible=data['visible'][take]
+        lookup={tuple(row):i for i,row in enumerate(meta)}
+        assert len(lookup)==len(meta)
+        wrong=meta.copy();wrong[:,4]=(wrong[:,4]+1)%8
+        idx=np.array([lookup[tuple(row)] for row in wrong])
+        good=np.isfinite(active)&visible&visible[idx]
+        return raw[good],raw[idx[good]],active[good],data['motion'][take][good]
+
+
 def prepare(root):
     verdict=json.loads((root/'result.json').read_text())
     if not verdict['qualified']:
@@ -23,18 +40,10 @@ def prepare(root):
         for s in (0,1):
             chunks=[];counts=[]
             for layout in sorted((root/str(p)).glob('*.npz')):
-                with np.load(layout) as data:
-                    keys=data['keys'];take=keys[:,1]==s
-                    meta=keys[take];raw=data['raw'][take]
-                    active=data['active'][take];visible=data['visible'][take]
-                    lookup={tuple(row):i for i,row in enumerate(meta)}
-                    assert len(lookup)==len(meta)
-                    wrong=meta.copy();wrong[:,4]=(wrong[:,4]+1)%8
-                    idx=np.array([lookup[tuple(row)] for row in wrong])
-                    good=np.isfinite(active)&visible&visible[idx]
-                    if good.any():
-                        chunks.append((raw[good],raw[idx[good]],active[good],data['motion'][take][good]))
-                        counts.append(good.sum())
+                chunk=training_rows(layout,s)
+                if len(chunk[2]):
+                    chunks.append(chunk)
+                    counts.append(len(chunk[2]))
             x,other,y,logit=(np.concatenate(v) for v in zip(*chunks,strict=True))
             assert len(np.unique(y))==2 and np.isfinite(logit).all()
             dest=upload/f'{p}-{s}.npz'
@@ -73,17 +82,20 @@ def fitted(root,panel,seed,arm):
     return net.eval()
 
 
-def fit(data,out):
+def fit(data,out,scaled=False):
     from dense_motion.binding_curves_fit import save
     from dense_motion.direction_curriculum_fit import verify
-    verify(data,LOCK);out.mkdir(parents=True,exist_ok=True)
+    verify(data,SCALE_LOCK if scaled else LOCK);out.mkdir(parents=True,exist_ok=True)
+    arms=SCALE_ARMS if scaled else ARMS
     for bank,p in enumerate((612,614)):
         for s in (0,1):
             with np.load(data/f'{p}-{s}.npz') as z:
                 raw,wrong,target,native=(torch.from_numpy(z[k]).cuda() for k in ('raw','other','y','logit'))
                 counts=z['count']
+                expanded=np.arange(len(counts))
+                replay=z['replay'] if scaled else expanded
             starts=np.cumsum(counts)-counts
-            for a,arm in enumerate(ARMS):
+            for a,arm in enumerate(arms):
                 dest=out/f'{p}-{s}-{arm}.pt'
                 if dest.exists():continue
                 torch.manual_seed(62600+s)
@@ -91,8 +103,9 @@ def fit(data,out):
                 net=Correction(arm).cuda()
                 optim=torch.optim.AdamW(net.parameters(),lr=.001)
                 samples=wrong if arm=='wrong' else raw
+                slots=replay if arm=='replay' else expanded
                 for step in range(1,3001):
-                    layout=rng.integers(len(counts),size=96)
+                    layout=slots[rng.integers(len(slots),size=96)]
                     idx=torch.from_numpy(starts[layout]+(rng.random(96)*counts[layout]).astype(int)).cuda()
                     flips=tuple(d for d in (-2,-1) if rng.integers(2))
                     images=samples[idx] if arm!='calibration' else None
@@ -102,7 +115,7 @@ def fit(data,out):
                     optim.zero_grad(set_to_none=True);loss.backward();optim.step()
                     if step%500==0:
                         assert torch.isfinite(loss)
-                        print('pixel_step',((bank*2+s)*4+a)*3000+step,p,s,arm,step,float(loss.detach()),flush=True)
+                        print('pixel_step',((bank*2+s)*len(arms)+a)*3000+step,p,s,arm,step,float(loss.detach()),flush=True)
                 save(dest,net.state_dict())
 
 
@@ -123,6 +136,7 @@ if __name__=='__main__':
     p.add_argument('data',type=Path)
     p.add_argument('out',type=Path,nargs='?')
     p.add_argument('--prepare',action='store_true')
+    p.add_argument('--scaled',action='store_true')
     a=p.parse_args()
     if a.prepare:prepare(a.data)
-    else:fit(a.data,a.out)
+    else:fit(a.data,a.out,a.scaled)

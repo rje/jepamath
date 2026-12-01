@@ -36,7 +36,7 @@ def compare_heads(root,s,arm):
 
 
 @torch.inference_mode()
-def exam(home,bank,arm=None):
+def exam(home,bank,arm=None,rng_bank=None):
     root=home/'quantity-sign-selector'
     if bank==862 and not json.loads((home/'quantity-sign-860/decision.json').read_text())['qualified']:return
     if bank==866 and not json.loads((home/f'quantity-sign-864/{arm}.json').read_text())['qualified']:return
@@ -48,7 +48,7 @@ def exam(home,bank,arm=None):
         with ProcessPoolExecutor(4) as pool:records=list(pool.map(one,[(home,c,k,bank) for c in range(4) for k in range(6)]))
         ids,obs,decks=map(np.array,zip(*records))
         np.savez_compressed(cache,ids=ids,obs=obs,decks=decks)
-    cells=ids%1000000//10000;rng=np.random.default_rng(bank)
+    cells=ids%1000000//10000;rng=np.random.default_rng(bank if rng_bank is None else rng_bank)
     all_joint=[];individual=[];traces=[]
     for s in (0,1):
         experts=frozen_operations(home,s)

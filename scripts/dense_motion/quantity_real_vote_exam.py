@@ -38,7 +38,7 @@ def teacher_exam(data,manifest,targets):
 
 
 @torch.inference_mode()
-def evaluate(data,records,nets):
+def evaluate(data,records,nets,location_reader=None):
     raw=[];details=[]
     for r in records:
         photos=[data/p for p in r['frames']]
@@ -48,7 +48,11 @@ def evaluate(data,records,nets):
         area=abs(rgb.astype('i2')-rgb[:1]).max(-1).clip(0,48).mean((1,2))
         counts=[];coords=[]
         for net in nets:
-            locations=[peaks(z) for z in net(images,images[:1].expand_as(images)).numpy()]
+            empty=images[:1].expand_as(images)
+            if location_reader is None:
+                locations=[peaks(z) for z in net(images,empty).numpy()]
+            else:
+                locations=location_reader(net,images,empty)
             coords.append(locations);counts.append([len(pt) for pt in locations])
         raw.append(dict(group=r['group'],counts=counts,area=area.tolist()))
         for k,mask in enumerate(m):

@@ -11,17 +11,12 @@ import numpy as np
 import torch
 from dense_motion.connector_coat_data import painted_owners
 from dense_motion.group_consistency import correct
-from dense_motion.initial_scale_confirmation import choose as choose_scale,multiscale
-from dense_motion.motion_evidence_held import changed_masks,locations,window
-from dense_motion.native_forecast_groups import pair_features
-from dense_motion.native_marker_recovery import geometry,readers
-from dense_motion.native_motion_forecast import setup
+from dense_motion.native_marker_recovery import readers
 from dense_motion.native_motion_student import model
-from dense_motion.repaint_factorial_teaching import ARMS
+from dense_motion.repaint_factorial_teaching import ordinary_rows
+from dense_motion.repaint_factorial_fit import ARMS
 from dense_motion.repaint_scale_displacement import owners
 from dense_motion.repaint_shared_cutoff import GRID,choose
-from dense_motion.repaint_split_ranking import weighted_points
-from dense_motion.repaint_student_score import students
 from dense_motion.sideways_contact_transfer import coatings,render,settings
 from dense_motion.three_cap_assembly import Reject
 
@@ -33,8 +28,7 @@ def heads(root):
 
 def fresh_rows(home,ident,c,k):
     paint_count=3+(k//4+c)%2;paint=settings(101+c,k,paint_count,True)
-    coats=coatings(ident,c,k,True);parts=students(home/'native-repaint-student')
-    detectors,limits=setup(home);original,cuts=readers(home);rows={};relation=None
+    coats=coatings(ident,c,k,True);original,cuts=readers(home);rows={};relation=None
     for a,q,t in np.ndindex(2,2,2):
         renderer=partial(render,sign=t,strength=(.48,.96)[a],early_rotation=True)
         film=renderer(ident,c,k,paint_count,paint,coats[q])
@@ -45,21 +39,9 @@ def fresh_rows(home,ident,c,k):
         np.testing.assert_array_equal(both[0],both[1])
         if relation is None:relation=both
         np.testing.assert_array_equal(relation,both)
-        keep=window(film);movies=film['movies'];frames=torch.from_numpy(movies.reshape(-1,128,128,3))
-        diff=np.abs(movies.astype(np.int16)-film['empty']).max(-1)
-        for s,(selector,cut,_) in enumerate(detectors):
-            scaled,_=choose_scale(selector,cut,frames[0],film['empty'],keep,s,limits)
-            net=parts[s][0];heat=multiscale(net,frames) if scaled else net(frames)[:,0].sigmoid().numpy()
-            for w,clip in enumerate(movies):
-                masks=[changed_masks(im,film['empty'],keep,locations(h,keep,'centroid',cut))
-                       for im,h in zip(clip,heat[5*w:5*w+5],strict=True)]
-                base,p=zip(*(weighted_points(group,delta) for group,delta in zip(masks,diff[w],strict=True)))
-                for d in (0,1):
-                    f=4*d;row=geometry(masks[f],base[f],film['track_masks'][w,f],truth[d,w])
-                    x=pair_features(base,d,row['pair'])[0]
-                    x[:,1:9]=pair_features(p,d,row['pair'],match_positions=base)[0][:,1:9]
-                    row['x']=x;row['logits']=[None,original[s](torch.from_numpy(x)).numpy()-(cuts[s] if a else 0.)]
-                    rows[a,q,t,s,d,w]=row
+        for s,d,w,row in ordinary_rows(film,truth,home):
+            row['logits']=[None,original[s](torch.from_numpy(row['x'])).numpy()-(cuts[s] if a else 0.)]
+            rows[a,q,t,s,d,w]=row
     return rows
 
 

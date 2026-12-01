@@ -30,11 +30,10 @@ def assignments(panel,c,k):
 
 
 @torch.inference_mode()
-def extract(film,truth,home,cutoffs,archive,q,t):
-    detectors,limits=setup(home);heads,_=readers(home);fitted=students(home/'native-repaint-student')
+def ordinary_rows(film,truth,home,archive=None,q=None,t=None):
+    detectors,limits=setup(home);fitted=students(home/'native-repaint-student')
     keep=window(film);movies=film['movies'];tensor=torch.from_numpy(movies.reshape(-1,128,128,3))
     contrast=np.abs(movies.astype(np.int16)-film['empty']).max(-1)
-    flags=np.ones((2,2),bool);examples=[[],[]]
     for s,(selector,cut,_) in enumerate(detectors):
         scaled,_=choose(selector,cut,tensor[0],film['empty'],keep,s,limits)
         net=fitted[s][0];heat=multiscale(net,tensor) if scaled else net(tensor)[:,0].sigmoid().numpy()
@@ -50,11 +49,21 @@ def extract(film,truth,home,cutoffs,archive,q,t):
                     np.testing.assert_array_equal(truth[d,w,:,None]==truth[d,w],ref['tr'][:,None]==ref['tr'])
                     for key in ('pair','anchor','ov','area'):np.testing.assert_array_equal(row[key],ref[key])
                     np.testing.assert_array_equal(y,ref['y']);np.testing.assert_array_equal(x,ref['single_forecast'][0])
-                x[:,1:9]=pair_features(weighted,d,pair,match_positions=base)[0][:,1:9]
-                assert np.isfinite(x).all()
-                edge=heads[s](torch.from_numpy(x)).numpy()>cutoffs[s]
-                flags[s]&=[correct(row,edge),correct(row,np.where(np.isfinite(y),y==0,edge))]
-                examples[s].append((x,(1-y).astype('f')))
+                weighted_x=x.copy()
+                weighted_x[:,1:9]=pair_features(weighted,d,pair,match_positions=base)[0][:,1:9]
+                assert np.isfinite(weighted_x).all()
+                row['native_x']=x;row['x']=weighted_x;row['y']=y
+                yield s,d,w,row
+
+
+@torch.inference_mode()
+def extract(film,truth,home,cutoffs,archive,q,t):
+    heads,_=readers(home);flags=np.ones((2,2),bool);examples=[[],[]]
+    for s,d,w,row in ordinary_rows(film,truth,home,archive,q,t):
+        x,y=row['x'],row['y']
+        edge=heads[s](torch.from_numpy(x)).numpy()>cutoffs[s]
+        flags[s]&=[correct(row,edge),correct(row,np.where(np.isfinite(y),y==0,edge))]
+        examples[s].append((x,(1-y).astype('f')))
     return flags,examples
 
 

@@ -1,0 +1,14 @@
+{
+  "mixed_train-612-0.npz": "42d69d786d800d3b80450bc44eff01fafabff345dc7bb5e252899fd783bb973d",
+  "mixed_train-612-1.npz": "4fd3dadb02f39536d8e2302f8fee1423f98b575f752ffb49fed7c426d85aa7fa",
+  "mixed_train-614-0.npz": "e3e3277a7f02d654e0c204692dd3f84eea8d9df272a5ca0e7fe4ee877fd7d004",
+  "mixed_train-614-1.npz": "5e7d80c7800c19b91b30e79c2015b5eca5720e31813b711643d6a3f2becec8f3",
+  "cylinder_train-612-0.npz": "fa2ea832eea876c64825e78796fea7f508a994c8ba7674843d563efd16a09686",
+  "cylinder_train-612-1.npz": "fae2f9d70ed83c11bdc756f3db0454d5db562a5b1316bc5516b9d273d7e79323",
+  "cylinder_train-614-0.npz": "2fa76c9f29e8bcd3880143ee030ba3369dd08d720af1ae7b494e345365049cee",
+  "cylinder_train-614-1.npz": "4fc8e570423642ce174035494262d8faa4f8444e4c3c9aea44aa570e5a202c1f",
+  "folded658-612-0.npz": "a5375595d8c023be8d2ef936fe822235f711f617ab6430f83bd0d5bf6c7a7e9c",
+  "folded658-612-1.npz": "24dbee29967b9b2acd2d65819ffe345a3f8c9efcbb4beea37bfec7a8acac79ce",
+  "folded658-614-0.npz": "ca52e045fe17c105e1ff347a2c239708e0788ef9f7c9a548204ad6116d2a2d7a",
+  "folded658-614-1.npz": "01257d45e4d4a2d83b054950ba7b2ee429adeb4193c3b4c051590ad9922d68d3"
+}

@@ -88,7 +88,7 @@ def predictions(calc,cal,a,b):
 
 
 @torch.inference_mode()
-def run(home,bank):
+def run(home,bank, factory=frozen_operations, arm=None):
     root=home/'quantity-deep-rules'
     if bank==912 and not json.loads((home/'quantity-sign-910/deep.json').read_text())['qualified']:return
     spec=json.loads((root/'design.json').read_text())
@@ -104,7 +104,7 @@ def run(home,bank):
         cal,left,right,out=[decks[ix,s] for ix in placement.T]
         visual=(cal>0).all(1)&(left>0).all(1)&(right>0).all(1)&(out>0).all(1)
         x,y=np.array(PAIRS).T
-        pred=predictions(frozen_operations(home,s),np.repeat(cal,len(x),0),left[:,x-1].ravel(),right[:,y-1].ravel()).reshape(len(ids),len(x),-1)
+        pred=predictions(factory(home,s),np.repeat(cal,len(x),0),left[:,x-1].ravel(),right[:,y-1].ravel()).reshape(len(ids),len(x),-1)
         net=compare_heads(home/'quantity-sign-compare',s,'shared-risk')[0]
         rs=[];qs=[];seed_trace=[]
         for rule in groups:
@@ -150,8 +150,11 @@ def run(home,bank):
     d=dict(qualified=passed,layouts=ids.tolist(),methods=['learned comparison','two calls maximum','squared error',
         'ideal integer search','given program / learned execution','shuffled endings'],complete=v.tolist(),by_camera=pal.tolist(),
         individual_queries=np.array(all_queries).mean((1,2)).tolist(),per_rule=h.mean(2).tolist(),picks_first_layout=traces)
-    (dest/'deep.json').write_text(json.dumps(d,indent=2));np.savez_compressed(dest/'deep.npz',complete=h,query_mean=all_queries)
-    print(bank,passed,v.round(3),flush=True)
+    stem='deep' if arm is None else arm
+    (dest/(stem+'.json')).write_text(json.dumps(d,indent=2))
+    np.savez_compressed(dest/(stem+'.npz'),complete=h,query_mean=all_queries)
+    print(bank,stem,passed,v.round(3),flush=True)
+    return d
 
 
 if __name__=='__main__':

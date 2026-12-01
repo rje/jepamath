@@ -26,7 +26,8 @@ def train(root,out,*,lock='constant-area-lessons-lock.json',arms=None,steps=4000
     verify(root,lock);out.mkdir(exist_ok=True,parents=True)
     for s in (0,1):
         with np.load(root/training_file.format(seed=s)) as d:
-            bank={k:torch.from_numpy(d[k]).cuda() for k in ('x','distance','y','shift')}
+            fields={key for _,features,labels in arms for key in (features,labels)}
+            bank={k:torch.from_numpy(d[k]).cuda() for k in fields}
             table,count=d['table'],d['count']
         for a,(name,features,labels) in enumerate(arms):
             path=out/f'{s}-{name}.pt'

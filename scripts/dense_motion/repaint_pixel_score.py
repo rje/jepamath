@@ -1,0 +1,113 @@
+"""Evaluate learned single-movie movement corrections on the opposite layout bank."""
+import argparse
+from concurrent.futures import ProcessPoolExecutor
+from functools import lru_cache
+import json
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from dense_motion.motion_evidence_held import window
+from dense_motion.repaint_extra_links import forest
+from dense_motion.repaint_folded_predict import observe,final_to_initial
+from dense_motion.repaint_folded_transfer import load_rows,trained
+from dense_motion.repaint_onset_ceiling import result
+from dense_motion.repaint_pixel_fit import ARMS,Correction,predictions
+from dense_motion.sideways_contact_transfer import render,settings,coatings
+
+
+@lru_cache(maxsize=16)
+def model(root,p,s,arm):
+    net=Correction(arm)
+    net.load_state_dict(torch.load(root/'results'/f'{p}-{s}-{arm}.pt',map_location='cpu',weights_only=True))
+    return net.eval()
+
+
+@torch.inference_mode()
+def one(root,p,path):
+    torch.set_num_threads(1)
+    out=root/'evaluation'/str(p)/path.name
+    if out.exists():return
+    home=root.parent;source=home/'repaint-folded-teaching';ident=int(path.stem)
+    rows=load_rows(source/str(p)/f'{ident}.pkl.gz');c,k=divmod((ident-p*1000000)//1000,200)
+    with np.load(path) as z:
+        keys=z['keys'];raw=z['raw'];native=z['motion'];visible=z['visible']
+    probs=np.tile(native,(1+len(ARMS),1))
+    for s in (0,1):
+        pick=keys[:,1]==s
+        for a,arm in enumerate(ARMS):
+            probs[a+1,pick]=predictions(model(root,1226-p,s,arm),raw[pick],native[pick],visible[pick])
+    flags=np.ones((2,2,2,5,2),bool);queries=np.zeros((*flags.shape,3),int)
+    labels=np.zeros((2,2,2,5,4),int)
+    for g,q,t in np.ndindex(2,2,2):
+        f=render(ident,c,k,4,settings(101+c,k,4,False),coatings(ident,c,k,False)[q],sign=t,
+                 strength=.48,early_rotation=True,chain_arrangement=('open','folded')[g],fold_clearance=True)
+        for s,w in np.ndindex(2,8):
+            r=rows[g,0,q,t,s,0,w];end=rows[g,0,q,t,s,1,w]
+            select=(keys[:,:5]==[g,s,q,t,w]).all(1)
+            np.testing.assert_array_equal(keys[select,5:],r['pair'])
+            scores=probs[:,select]
+            np.testing.assert_array_equal(scores[0]>0,r['frozen_join'])
+            net,=trained(source,(1226-p,),s,'material')
+            def graph(v):
+                logit=net(torch.from_numpy(v['prior_x'])).numpy()
+                return forest(v['n'],v['pair'],np.argsort(-logit,kind='stable'))
+            possible=graph(r);active=r['active_y']
+            centers,_,_=observe(home,f['movies'][w],f['empty'],window(f),s)
+            tracks=final_to_initial(centers)
+            fallback=result(end,graph(end)&end['frozen_join'])[0] if tracks is None else None
+            for a,pick in enumerate(scores>0):
+                labels[g,s,q,a]+=[(active==0).sum(),((active==0)&~pick).sum(),(active==1).sum(),((active==1)&pick).sum()]
+                initial,group=result(r,possible&pick)
+                if tracks is None:
+                    last=fallback
+                else:
+                    terminal=group[tracks];pairs=np.transpose(np.triu_indices(end['n'],1))
+                    last=result(dict(end,pair=pairs),terminal[pairs[:,0]]==terminal[pairs[:,1]])[0]
+                for d,m in enumerate((initial,last)):
+                    flags[g,s,q,a,d]&=bool(m[0])
+                    queries[g,s,q,a,d]+=m
+    with np.load(home/'repaint-onset-ceiling'/str(p)/path.name) as z:
+        np.testing.assert_array_equal(flags[...,0,:],z['flags'][...,0,:])
+        np.testing.assert_array_equal(queries[...,0,:,:],z['queries'][...,0,:,:])
+    tmp=out.with_suffix('.tmp.npz')
+    np.savez_compressed(tmp,flags=flags,queries=queries,labels=labels)
+    tmp.replace(out)
+
+
+def run(root):
+    banks={};passed=True;movie=3
+    for p in (612,614):
+        dst=root/'evaluation'/str(p);dst.mkdir(parents=True,exist_ok=True)
+        paths=sorted((root/str(p)).glob('*.npz'))
+        with ProcessPoolExecutor(8) as pool:
+            jobs=[pool.submit(one,root,p,path) for path in paths]
+            for j in jobs:j.result()
+        groups={k:[] for k in ('flags','queries','labels')}
+        for path in paths:
+            with np.load(dst/path.name) as z:
+                for k in groups:groups[k].append(z[k])
+        f,q,labels=(np.stack(v) for v in groups.values())
+        n=len(paths);complete=f.all(-1).astype(int);totals=complete.sum(0);queries=q.sum((0,-2))
+        gain=complete[...,movie,None]-complete
+        frac=queries[...,0]/queries[...,2]
+        fold=gain[:,1,:,1];diff=fold.sum(0)
+        idx=np.random.default_rng(p).integers(n,size=(5000,n))
+        ci=np.quantile(fold[idx].sum(1),[.025,.975],axis=0)
+        checks=dict(absolute=bool((totals[1,:,1,movie]>=.75*n).all()),
+            native_gain=bool((diff[:,0]>=4).all() and (ci[0,:,0]>0).all()),
+            controls=bool((diff[:,[1,2,4]]>=2).all()),
+            query_gain=bool((frac[1,:,1,movie]-frac[1,:,1,0]>=.02).all()),
+            retention=bool((gain.sum(0)[0,...,0]>=-2).all() and (gain.sum(0)[:,:,0,0]>=-2).all()))
+        passed &= all(checks.values())
+        banks[p]=dict(attempted=64,verified=n,complete=totals.tolist(),complete_of_attempted=(totals/64).tolist(),
+            queries=queries.tolist(),exact_by_pose=q.sum(0).tolist(),labels=labels.sum(0).tolist(),
+            gain=diff.tolist(),interval=ci.tolist(),checks=checks)
+    (root/'training.json').write_text(json.dumps(dict(qualified=passed,arms=['original',*ARMS],banks=banks),indent=2)+'\n')
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser()
+    p.add_argument('root',type=Path)
+    run(p.parse_args().root)

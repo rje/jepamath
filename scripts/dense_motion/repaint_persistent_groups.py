@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 
 import numpy as np
-from scipy.optimize import linear_sum_assignment
 import torch
 
 from dense_motion.group_consistency import correct
@@ -13,7 +12,7 @@ from dense_motion.native_forecast_groups import pair_features
 from dense_motion.native_marker_recovery import nearby_pairs,readers
 from dense_motion.motion_evidence_held import window
 from dense_motion.repaint_extra_links import forest
-from dense_motion.repaint_folded_predict import observe
+from dense_motion.repaint_folded_predict import observe,final_to_initial
 from dense_motion.repaint_folded_transfer import load_rows,trained
 from dense_motion.sideways_contact_transfer import render,settings,coatings
 from dense_motion.two_weak_probes import components
@@ -25,14 +24,7 @@ def reading(home,film,w,s,head):
     x=pair_features(centers,0,pair)[0]
     x[:,1:9]=pair_features(weighted,0,pair,match_positions=centers)[0][:,1:9]
     sensed=head(torch.from_numpy(x)).numpy()>0
-    final=None
-    if all(len(pos)==len(centers[0]) for pos in centers):
-        order=np.arange(len(centers[0]))
-        for i in range(1,len(centers)):
-            cost=((centers[i-1][order][:,None]-centers[i][None,:])**2).sum(-1)
-            _,order=linear_sum_assignment(cost)
-        final=np.argsort(order)
-    return pair,sensed,final
+    return pair,sensed,final_to_initial(centers)
 
 
 @torch.inference_mode()

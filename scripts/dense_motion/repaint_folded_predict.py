@@ -5,13 +5,15 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from scipy.optimize import linear_sum_assignment
 
 from dense_motion.initial_scale_confirmation import choose, multiscale
 from dense_motion.motion_evidence_held import changed_masks, locations
 from dense_motion.native_forecast_groups import pair_features
-from dense_motion.native_marker_recovery import nearby_pairs
+from dense_motion.native_marker_recovery import nearby_pairs, readers
 from dense_motion.native_motion_forecast import setup
 from dense_motion.repaint_corridor_evidence import evidence
+from dense_motion.repaint_extra_links import forest
 from dense_motion.repaint_filmed_neighbors import features
 from dense_motion.repaint_folded_transfer import trained
 from dense_motion.repaint_split_ranking import weighted_points
@@ -46,8 +48,7 @@ def observe(home, clip, empty, keep, seed):
 
 
 @torch.inference_mode()
-def measure(home, clip, empty, keep, seed):
-    centers,weighted,contrast=observe(home,clip,empty,keep,seed)
+def endpoint_features(centers,weighted,contrast):
     out=[]
     for d,f in enumerate((0,4)):
         pos=centers[f]
@@ -58,6 +59,52 @@ def measure(home, clip, empty, keep, seed):
         spatial=features(dict(x=x,pair=pair))
         out.append(dict(centers=pos,pair=pair,x=x,prior_x=np.column_stack((spatial,color[:,:2]/255)).astype('f')))
     return out
+
+
+@torch.inference_mode()
+def measure(home, clip, empty, keep, seed):
+    return endpoint_features(*observe(home,clip,empty,keep,seed))
+
+
+def final_to_initial(centers):
+    if any(len(pos)!=len(centers[0]) for pos in centers):
+        return None
+    order=np.arange(len(centers[0]))
+    for left,right in zip(centers[:-1],centers[1:]):
+        cost=((left[order][:,None]-right[None,:])**2).sum(-1)
+        _,order=linear_sum_assignment(cost)
+    return np.argsort(order)
+
+
+@torch.inference_mode()
+def predict_tracked(home,clip,empty,keep,seed,banks):
+    """Single ordinary movie with the material-ranked forest and frozen movement reader."""
+    centers,weighted,contrast=observe(home,clip,empty,keep,seed)
+    tracks=final_to_initial(centers)
+    material=trained(home/'repaint-folded-teaching',banks,seed,'material')
+    movement=readers(home)[0][seed]
+    answers=[]
+    for d,row in enumerate(endpoint_features(centers,weighted,contrast)):
+        n=len(row['centers'])
+        if d==1 and tracks is not None:
+            group=initial[tracks]
+            pairs=np.transpose(np.triu_indices(n,1))
+            edges=pairs[group[pairs[:,0]]==group[pairs[:,1]]]
+            origin='tracked_initial_groups'
+        else:
+            x=torch.from_numpy(row['prior_x'])
+            logits=np.mean([net(x).numpy() for net in material],axis=0)
+            possible=forest(n,row['pair'],np.argsort(-logits,kind='stable'))
+            moves_together=movement(torch.from_numpy(row['x'])).numpy()>0
+            edges=row['pair'][possible & moves_together]
+            _,group=components(n,edges)
+            origin='initial_groups' if d==0 else 'endpoint_fallback'
+        if d==0:
+            initial=group
+        answers.append(dict(count=len(set(group)),region_groups=group.tolist(),
+                            row_column_centers=row['centers'].tolist(),joined_pairs=edges.tolist(),
+                            source=origin))
+    return answers
 
 
 @torch.inference_mode()
@@ -83,7 +130,9 @@ if __name__=='__main__':
     p.add_argument('movie',type=Path,help='NPZ with clip, empty and keep')
     p.add_argument('--seed',type=int,choices=(0,1),required=True)
     p.add_argument('--trained-on',type=int,choices=(612,614),nargs='+',required=True)
+    p.add_argument('--rule',choices=('paired-heads','tracked-forest'),default='paired-heads')
     a=p.parse_args()
     torch.set_num_threads(1)
     with np.load(a.movie) as z:
-        print(json.dumps(predict(a.home,z['clip'],z['empty'],z['keep'],a.seed,tuple(a.trained_on))))
+        read=predict_tracked if a.rule=='tracked-forest' else predict
+        print(json.dumps(read(a.home,z['clip'],z['empty'],z['keep'],a.seed,tuple(a.trained_on))))

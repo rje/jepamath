@@ -27,9 +27,10 @@ def prior_inputs(positions,delta):
     return pairs,np.column_stack((spatial,color[:,:2]/255)).astype('f')
 
 
-def observations(positions,delta,net):
+def observations(positions,delta,net,*,swap=False):
     frames=[]
     maps=[]
+    first_x={}
     stable=all(len(x)==len(positions[0]) for x in positions)
     current=np.arange(len(positions[0]))
     for i,(pos,contrast) in enumerate(zip(positions,delta,strict=True)):
@@ -41,7 +42,10 @@ def observations(positions,delta,net):
         frames.append((pairs,x,logit))
         if stable:
             ids=np.argsort(current)[pairs]
-            maps.append({tuple(sorted(v)):value for v,value in zip(ids,logit,strict=True)})
+            keys=[tuple(sorted(v)) for v in ids]
+            maps.append(dict(zip(keys,logit,strict=True)))
+            if i==0 and swap:
+                first_x=dict(zip(keys,x,strict=True))
     for d,i in enumerate((0,4)):
         pairs,frame_x,_=frames[i]
         # The frozen prior uses the third pose as the motion reference on stable tracks.
@@ -50,6 +54,7 @@ def observations(positions,delta,net):
         x=np.column_stack((geometry,frame_x[:,7:]))
         ordinary=net(torch.from_numpy(x)).numpy()
         first,pooled=ordinary.copy(),ordinary.copy()
+        first_geometry=x.copy();first_color=x.copy()
         used=np.zeros(len(pairs),bool)
         if stable:
             ids=list(maps[i])
@@ -57,18 +62,26 @@ def observations(positions,delta,net):
                 if all(key in view for view in maps[:3]):
                     vals=[view[key] for view in maps[:3]]
                     used[j]=True;first[j]=vals[0];pooled[j]=np.mean(vals)
-        yield d,pairs,x,(ordinary,first,pooled),used
+                    if swap:
+                        first_geometry[j,:7]=first_x[key][:7]
+                        first_color[j,7:]=first_x[key][7:]
+        scores=(ordinary,first,pooled)
+        if swap:
+            scores=(ordinary,net(torch.from_numpy(first_geometry)).numpy(),net(torch.from_numpy(first_color)).numpy(),first)
+        yield d,pairs,x,scores,used
 
 
 @torch.inference_mode()
-def one(root,p,c,k):
+def one(root,p,c,k,*,swap=False):
     torch.set_num_threads(1)
     home=root.parent;ident=p*1000000+c*200000+k*1000
     file=root/str(p)/f'{ident}.pkl.gz'
     rows=load_rows(file)
-    flags=np.ones((2,2,2,3),bool)
+    n_arms=4 if swap else 3
+    flags=np.ones((2,2,2,n_arms),bool)
     coverage=np.zeros((2,2,2,2),int)
-    metric=np.zeros((2,2,2,3,2),int)
+    metric=np.zeros((2,2,2,n_arms,2),int)
+    endpoints=np.zeros((2,2,2,2,n_arms,2),int)
     bank=(614 if p==612 else 612,)
     for g,q,t in np.ndindex(2,2,2):
         film=render(ident,c,k,4,settings(101+c,k,4,False),coatings(ident,c,k,False)[q],
@@ -77,7 +90,7 @@ def one(root,p,c,k):
             net,=trained(root,bank,s,'material')
             for w,clip in enumerate(film['movies']):
                 pos,_,delta=observe(home,clip,film['empty'],window(film),s)
-                for d,pairs,x,scores,used in observations(pos,delta,net):
+                for d,pairs,x,scores,used in observations(pos,delta,net,swap=swap):
                     row=rows[g,0,q,t,s,d,w]
                     np.testing.assert_array_equal(pairs,row['pair'])
                     np.testing.assert_array_equal(x,row['prior_x'])
@@ -89,7 +102,8 @@ def one(root,p,c,k):
                         hit=correct(row,mask & row['frozen_join'])
                         flags[g,s,q,j]&=hit
                         metric[g,s,q,j]+=[hit,1]
-    return flags,coverage,metric
+                        endpoints[g,s,q,d,j]+=[hit,1]
+    return (flags,coverage,metric,endpoints) if swap else (flags,coverage,metric)
 
 
 def pilot(root):
@@ -111,7 +125,46 @@ def pilot(root):
             arms=['endpoint','transported_first','first_three']),indent=2)+'\n')
 
 
+def attribution(root):
+    selected={}
+    for p in (612,614):
+        selected[p]=[]
+        for c in range(4):
+            available=[k for k in range(2,16) if (root/str(p)/f'{p*1000000+c*200000+k*1000}.pkl.gz').exists()]
+            assert len(available)>=2
+            selected[p].extend([(c,k) for k in available[:2]])
+    manifest=root/'pose-swap-layouts.json'
+    encoded=json.dumps(selected,indent=2)+'\n'
+    if manifest.exists():
+        assert manifest.read_text()==encoded
+    else:
+        manifest.write_text(encoded)
+    banks={};qual=np.ones(3,bool);explain=np.ones(2,bool)
+    for p,layouts in selected.items():
+        with ProcessPoolExecutor(8) as pool:
+            jobs=[pool.submit(one,root,p,c,k,swap=True) for c,k in layouts]
+            flags,cov,hits,endpoints=map(np.stack,zip(*(j.result() for j in jobs)))
+        score=flags.sum(0);counts=cov.sum(0);query=hits.sum(0)
+        coverage=counts[...,0]/counts[...,1].clip(1)
+        acc=query[...,0]/query[...,1].clip(1)
+        gain=score[...,1:]-score[...,:1]
+        delta=acc[...,1:]-acc[...,:1]
+        for j in range(3):
+            qual[j]&=((coverage[1,:,0]>=.90).all() and (gain[1,:,0,j]>=2).all()
+                      and (gain[0,...,j]>=-1).all() and (gain[1,:,1,j]>=-1).all()
+                      and (delta[1,:,0,j]>=.02).all())
+        for j in range(2):
+            explain[j]&=((score[1,:,0,j+1]>=score[1,:,0,3]-1).all() and
+                         (acc[1,:,0,j+1]>=acc[1,:,0,3]-.02).all())
+        banks[p]=dict(complete=score.tolist(),coverage=coverage.tolist(),queries=query.tolist(),
+                      endpoints=endpoints.sum(0).tolist(),per_layout_queries=hits.tolist())
+    (root/'pose-swap.json').write_text(json.dumps(dict(banks=banks, qualifies=qual.tolist(),
+         single_component_qualified=(explain&qual[:2]).tolist(),arms=['endpoint','first_geometry','first_material','both_first']),indent=2)+'\n')
+
+
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     p.add_argument('root',type=Path)
-    pilot(p.parse_args().root)
+    p.add_argument('--attribute',action='store_true')
+    a=p.parse_args()
+    (attribution if a.attribute else pilot)(a.root)

@@ -11,7 +11,7 @@ from dense_motion.covered_assemblies import model,BindingModel,patches,patch_sco
 ARMS=('start','reference','mixed')
 
 
-def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False,require_cap_visibility=True,steady_phase=False,turn_scale=1.,all_departures=False,contact=None,lateral_nudge=0,oblique_angle=0.,early_rotation=False,more_poses=False,capture_high=False,chain_arrangement=None,fold_clearance=False):
+def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False,require_cap_visibility=True,steady_phase=False,turn_scale=1.,all_departures=False,contact=None,lateral_nudge=0,oblique_angle=0.,early_rotation=False,more_poses=False,capture_high=False,chain_arrangement=None,fold_clearance=False,individual_link_evidence=False):
     if oblique_angle and (lateral_nudge or not np.isfinite(oblique_angle) or abs(oblique_angle)>=90):
         raise ValueError('oblique angle must be between -90 and 90 degrees')
     if (lateral_nudge or oblique_angle) and (lateral_nudge not in (-1,0,1) or not nudge or expansion is not None or contact is not None):
@@ -67,6 +67,9 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
         meta["empty_high"]=render_rows(b,[[]],height,output_size=256)[0]
         high_movies=[]
     movies=[];departures=[];material=[];cap_masks=[];track_masks=[];without_links=[];final_removals=[];pose_lifts=[]
+    individual_views=[]
+    if individual_link_evidence and not touching:
+        raise ValueError('Individual connector evidence expects two halves per link')
     times=np.linspace(0,4,9) if more_poses else range(5)
     num_frames=len(times)
     for bits in product((0,1),repeat=n-1):
@@ -123,6 +126,10 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
                         shapes.append((points[idx]+sign*(radius+half)*axis,np.array([half,width]),connector,link_angle));keys.append(owner[idx])
                 else:
                     shapes.append(((points[parent]+points[j+1])/2,np.array([gaps[j]/2,.28*thick]),connector,link_angle));keys.append(owner[parent])
+            if individual_link_evidence and time in (0,4):
+                assert len(shapes)==n+2*(n-1)
+                alternatives=[shapes[:n+2*j]+shapes[n+2*j+2:] for j in range(n-1)]
+                individual_views.append(render_rows(b,alternatives,height))
             if any(np.any(abs(p)+abs(rotation(a))@e>limits) for p,e,_,a in shapes):raise Reject('wall')
             material.append(sum(4*np.prod(v[1]) for v in shapes))
             stages.append(shapes);without.extend([shapes[:i]+shapes[i+1:] for i in range(n)])
@@ -157,6 +164,8 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
     if cap_evidence:meta['cap_masks']=np.stack(cap_masks)
     if end_departures:meta['end_departures']=final_removals
     if track_evidence:meta['track_masks']=np.stack(track_masks)
+    if individual_link_evidence:
+        meta['individual_link_removals']=np.asarray(individual_views).reshape(len(movies),2,n-1,128,128,3)
     if link_evidence:meta['without_links']=np.stack(without_links)
     return dict(**meta,empty=empty,movies=np.stack(movies),departures=departures,area=material[0])
 

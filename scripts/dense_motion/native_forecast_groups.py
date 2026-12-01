@@ -58,11 +58,11 @@ def rows_for(f):
     return rows
 
 
-def prepare(root):
+def prepare(root, *, source=banks, lock_name=LOCK):
     upload=root/'upload';upload.mkdir(exist_ok=True)
     blocks=[[],[]];tables=[[],[]];quality={};lock={};ok=True
     for p in (509,511):
-        folder=banks(root,p);files=sorted(folder.glob('*.pkl.gz'))
+        folder=source(root,p);files=sorted(folder.glob('*.pkl.gz'))
         assert len(files)+len(list(folder.glob('*.rejected')))==96
         verified=0
         for f in files:
@@ -98,7 +98,7 @@ def prepare(root):
         f=upload/f'{s}-training.npz'
         np.savez_compressed(f,x=x,distance=local,y=y.astype('f'),shift=shift.astype('f'),table=table,count=count)
         lock[f.name]=hashlib.sha256(f.read_bytes()).hexdigest()
-    if ok:Path(__file__).with_name(LOCK).write_text(json.dumps(lock,indent=2)+'\n')
+    if ok:Path(__file__).with_name(lock_name).write_text(json.dumps(lock,indent=2)+'\n')
     (root/'quality.json').write_text(json.dumps(dict(qualifies=bool(ok),verified=quality,systems=stats),indent=2)+'\n')
 
 

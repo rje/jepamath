@@ -30,7 +30,7 @@ def assignments(panel,c,k):
 
 
 @torch.inference_mode()
-def ordinary_rows(film,truth,home,archive=None,q=None,t=None):
+def ordinary_rows(film,truth,home,archive=None,q=None,t=None,*,include_centers=False):
     detectors,limits=setup(home);fitted=students(home/'native-repaint-student')
     keep=window(film);movies=film['movies'];tensor=torch.from_numpy(movies.reshape(-1,128,128,3))
     contrast=np.abs(movies.astype(np.int16)-film['empty']).max(-1)
@@ -53,6 +53,8 @@ def ordinary_rows(film,truth,home,archive=None,q=None,t=None):
                 weighted_x[:,1:9]=pair_features(weighted,d,pair,match_positions=base)[0][:,1:9]
                 assert np.isfinite(weighted_x).all()
                 row['native_x']=x;row['x']=weighted_x;row['y']=y
+                if include_centers:
+                    row['centers']=base[f]
                 yield s,d,w,row
 
 

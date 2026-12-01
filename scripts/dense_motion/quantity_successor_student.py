@@ -70,9 +70,10 @@ def mixed_movies(pool_file, draws, bank, e, match, labels, seed):
     return movie
 
 
-def fit(data,out,worked=False):
+def fit(data,out,worked=False,exact=False):
     path=data/'student.npz'
-    expected=json.loads(Path(__file__).with_name('quantity-student-lock.json').read_text())
+    lock='quantity-exact-lock.json' if exact else 'quantity-student-lock.json'
+    expected=json.loads(Path(__file__).with_name(lock).read_text())
     assert hashlib.sha256(path.read_bytes()).hexdigest()==expected[path.name]
     with np.load(path) as z:
         stock,match,label,events=[torch.from_numpy(z[k]).cuda() for k in ('stock','matches','labels','events')]
@@ -112,6 +113,7 @@ def fit(data,out,worked=False):
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('path',type=Path);p.add_argument('--out',type=Path)
     p.add_argument('--worked',action='store_true')
+    p.add_argument('--exact',action='store_true')
     args=p.parse_args()
-    if args.out:fit(args.path,args.out,args.worked)
+    if args.out:fit(args.path,args.out,args.worked,args.exact)
     else:prepare(args.path.resolve())

@@ -12,7 +12,7 @@ from dense_motion.quantity_density_exam import load_model
 from dense_motion.quantity_flat_tiles import PALETTES
 
 
-def materials(rng,n,cell,removal_rng=None):
+def materials(rng,n,cell,removal_rng=None,group_counts=None):
     base_color,piece_color=PALETTES[cell];empty=np.full((128,128,3),base_color,dtype='u1')
     for _ in range(60):
         ratio=rng.uniform(.8,1.5,n);weights=rng.uniform(.7,1.4,n);areas=weights/weights.sum()*rng.uniform(200,330)
@@ -26,7 +26,7 @@ def materials(rng,n,cell,removal_rng=None):
             else:break
         if len(centers)!=n:continue
         centers=np.array(centers);clips=[];labels=[];removed=[]
-        for ng in (2,n//2):
+        for ng in (group_counts or (2,n//2)):
             groups=rng.permutation(np.repeat(np.arange(ng),n//ng));labels.append(groups)
             ang=rng.uniform(0,2*np.pi)+np.arange(ng)*2*np.pi/ng
             velocity=np.column_stack([np.cos(ang),np.sin(ang)])[groups]*5

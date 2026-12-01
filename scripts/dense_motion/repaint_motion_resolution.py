@@ -57,7 +57,7 @@ def centers(masks, enlarged, genuine):
 
 
 @torch.inference_mode()
-def measure(film, truth, home, cutoffs, *, grid=None, grid_flags=None):
+def measure(film, truth, home, cutoffs, *, grid=None, grid_flags=None, records=None):
     detectors, limits = setup(home)
     fitted, (heads, _) = students(home/'native-repaint-student'), readers(home)
     flags = np.ones((2, 3), bool)
@@ -88,10 +88,18 @@ def measure(film, truth, home, cutoffs, *, grid=None, grid_flags=None):
                 base = pair_features(native, d, pair)[0]
                 two = len(set(row['tr'])) == 2
                 den[s] += two
+                if records is not None:
+                    from dense_motion.repaint_weak_regions import film_labels
+                    removals = film['end_departures' if d else 'departures'][w]
+                    row['y'] = film_labels(clip[f], removals, masks[f], pair)
+                    row['features'] = []
+                    records[s, d, w] = row
                 for arm, observed in enumerate((native, up, high)):
                     x = base.copy()
                     if arm:
                         x[:, 1:9] = pair_features(observed, d, pair, match_positions=native)[0][:, 1:9]
+                    if records is not None:
+                        row['features'].append(x)
                     logits = heads[s](torch.from_numpy(x)).numpy()
                     if grid is not None:
                         remaining = np.flatnonzero(grid_flags[s, arm])

@@ -25,7 +25,7 @@ def training_rows(path,seed):
         lookup={tuple(row):i for i,row in enumerate(meta)}
         assert len(lookup)==len(meta)
         wrong=meta.copy();wrong[:,4]=(wrong[:,4]+1)%8
-        idx=np.array([lookup[tuple(row)] for row in wrong])
+        idx=np.array([lookup[tuple(row)] for row in wrong], dtype=np.intp)
         good=np.isfinite(active)&visible&visible[idx]
         return raw[good],raw[idx[good]],active[good],data['motion'][take][good]
 

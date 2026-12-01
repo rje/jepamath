@@ -20,7 +20,7 @@ def slots(path):
         sel=keys[:,1]==s;meta=keys[sel];vis=visible[sel];lab=active[sel]
         lookup={tuple(m):i for i,m in enumerate(meta)}
         wrong=meta.copy();wrong[:,4]=(wrong[:,4]+1)%8
-        idx=np.array([lookup[tuple(m)] for m in wrong])
+        idx=np.array([lookup[tuple(m)] for m in wrong], dtype=np.intp)
         good=np.isfinite(lab)&vis&vis[idx]
         counts.append(np.bincount(lab[good].astype(int),minlength=2).tolist())
     return dict(digest=digest,labels=counts)

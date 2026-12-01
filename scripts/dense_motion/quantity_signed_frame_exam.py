@@ -27,8 +27,18 @@ def scores(points,lo,hi,ml,mh):
 def tint(im):return (im.astype('i2')+np.array([8,-5,11])).clip(0,255).astype('u1')
 
 
+def heatmap_points(net,a,b,ref,support):
+    result=[]
+    for maps,valid in zip(net(a,b,ref).numpy(),support):
+        points=[]
+        for sign,logit in zip((1,-1),maps):
+            points.extend([[sign,y,x] for y,x in peaks(np.where(valid,logit,-np.inf))])
+        result.append(points)
+    return result
+
+
 @torch.inference_mode()
-def study(data,manifest,nets):
+def study(data,manifest,nets,predict=heatmap_points):
     paths=np.array(trajectories());rows=[];histories=[]
     width=len(nets)
     for record in manifest:
@@ -43,15 +53,9 @@ def study(data,manifest,nets):
             after=np.stack([tint(rgb[end]) if sh else rgb[end] for _,end,_,sh in chunk])
             support=np.stack([maximum_filter(residual(b,a),3)[::4,::4]>=12 for a,b in zip(before,after)])
             a,b,ref=[torch.tensor(z).permute(0,3,1,2).float()/255 for z in (before,after,rgb[0][None])]
-            maps=[net(a,b,ref.expand_as(a)).numpy() for net in nets]
+            batch_points=[predict(net,a,b,ref.expand_as(a),support) for net in nets]
             for j,(k,end,old,new) in enumerate(chunk):
-                predictions=[]
-                for z in maps:
-                    pts=[]
-                    for sign,logit in zip((1,-1),z[j]):
-                        selected=peaks(np.where(support[j],logit,-np.inf))
-                        pts.extend([[sign,y,x] for y,x in selected])
-                    predictions.append(scores(pts,seen[k],seen[end],m[k],m[end]))
+                predictions=[scores(points[j],seen[k],seen[end],m[k],m[end]) for points in batch_points]
                 cache[k,end,old,new]=predictions
                 if not old:rows.append(dict(group=record['group'],k=k,end=end,d=end-k,models=predictions))
         for path in paths:

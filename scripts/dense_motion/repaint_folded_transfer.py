@@ -74,6 +74,8 @@ def evaluate(path, banks):
     rows = load_rows(path)
     flags = np.ones((2,2,2,2,5), bool)
     tally = np.zeros((*flags.shape, 4), int)
+    counterfactuals = np.zeros((*flags.shape, 4),int)
+    worlds = {}
     for s in (0,1):
         group = [(key,r) for key,r in rows.items() if key[4]==s]
         ends = np.cumsum([len(r['pair']) for _,r in group])[:-1]
@@ -82,20 +84,40 @@ def evaluate(path, banks):
             x = torch.from_numpy(np.concatenate([r['x' if name=='movement' else 'prior_x'] for _,r in group]))
             logits = np.mean([net(x).numpy() for net in trained(path.parent.parent,banks,s,name)], axis=0)
             decisions.append(np.split(logits>0, ends))
-        for ((g,a,q,_,_,_,_),r), geom, material, motion in zip(group,*decisions,strict=True):
+        for ((g,a,q,t,_,d,w),r), geom, material, motion in zip(group,*decisions,strict=True):
             old, allow = r['frozen_join'], r['frozen_prior']
             arms = (old & allow, old & material, motion & allow, motion & geom, motion & material)
             # Count errors separately from recovering the full partition at this single endpoint.
             physical_count = len(set(r['tr']))
+            # Encode the monitored intervention by the three adjacent physical relations.
+            membership = tuple(r['tr'][:-1] == r['tr'][1:])
+            conditions = worlds.setdefault((g,a,s,q,t,d),{})
+            decisions = np.zeros((len(arms),3),int)
+            assert membership not in conditions
+            conditions[membership] = decisions
             for j,v in enumerate(arms):
                 exact = correct(r,v)
                 flags[g,a,s,q,j] &= exact
                 count = components(r['n'],r['pair'][v])[0]
+                decisions[j] = (count,count==physical_count,exact)
                 event = 0 if exact else 1 if count==physical_count else 2 if count<physical_count else 3
                 tally[g,a,s,q,j,event] += 1
+    for (g,a,s,q,t,d),cases in worlds.items():
+        assert len(cases)==8
+        for bits, separate in cases.items():
+            for i, joined in enumerate(bits):
+                if joined:
+                    continue
+                key = (*bits[:i],True,*bits[i+1:])
+                together = cases[key]
+                block = counterfactuals[g,a,s,q]
+                block[:,0] += 1
+                block[:,1] += separate[:,0]-together[:,0] == 1
+                block[:,2] += separate[:,1]*together[:,1]
+                block[:,3] += separate[:,2]*together[:,2]
     with np.load(path.with_suffix('.summary.npz')) as prev:
         np.testing.assert_array_equal(flags[...,0],prev['flags'][...,0])
-    return flags, tally
+    return flags, tally, counterfactuals
 
 
 def crossbank(root):
@@ -105,16 +127,17 @@ def crossbank(root):
         paths = sorted((root/str(panel)).glob('*.pkl.gz'))
         with ProcessPoolExecutor(8) as pool:
             futures = [pool.submit(evaluate,path,(other,)) for path in paths]
-            flags, tally = map(np.stack,zip(*(f.result() for f in futures)))
-        np.savez_compressed(root/f'transfer-{panel}.npz', flags=flags, tally=tally, ids=[p.name.split('.')[0] for p in paths])
+            flags, tally, paired = map(np.stack,zip(*(f.result() for f in futures)))
+        np.savez_compressed(root/f'transfer-{panel}.npz', flags=flags, tally=tally, paired=paired, ids=[p.name.split('.')[0] for p in paths])
         scores = flags.sum(0)
         gains = scores[1,0,:,1,4,None] - scores[1,0,:,1,:4]
         ok = ((scores[...,4] >= .75*len(paths)).all() and (gains[:,1:3] >= 4).all()
               and (gains[:,3] >= 2).all() and (scores[0,...,4]-scores[0,...,0] >= -2).all())
         result[panel] = dict(attempted=64, verified=len(paths), trained_on=other, complete=scores.tolist(),
-                             folded_gains=gains.tolist(), query_outcomes=tally.sum(0).tolist(), qualifies=bool(ok))
+                             folded_gains=gains.tolist(), query_outcomes=tally.sum(0).tolist(), paired=paired.sum(0).tolist(), qualifies=bool(ok))
         verdict &= bool(ok)
     (root/'training.json').write_text(json.dumps(dict(qualifies=verdict, banks=result,
+           paired_outcomes=['comparisons','signed_count_change_correct','both_counts_correct','both_memberships_correct'],
            outcomes=['exact','count_only','undercount','overcount'],
            arms=['frozen','new_material_only','new_movement_only','new_geometry_movement','new_material_movement']),indent=2)+'\n')
 

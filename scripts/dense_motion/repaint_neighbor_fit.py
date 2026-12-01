@@ -13,12 +13,12 @@ LOCK='repaint-filmed-neighbor-lock.json'
 
 
 class NeighborPrior(nn.Module):
-    def __init__(self):
+    def __init__(self,n_features=7):
         super().__init__()
-        self.register_buffer('mask',torch.ones(7))
-        self.register_buffer('mean',torch.zeros(7))
-        self.register_buffer('scale',torch.ones(7))
-        self.layers=nn.Sequential(nn.Linear(7,16),nn.SiLU(),nn.Linear(16,1))
+        self.register_buffer('mask',torch.ones(n_features))
+        self.register_buffer('mean',torch.zeros(n_features))
+        self.register_buffer('scale',torch.ones(n_features))
+        self.layers=nn.Sequential(nn.Linear(n_features,16),nn.SiLU(),nn.Linear(16,1))
 
     def forward(self,x):
         return self.layers((x-self.mean)/self.scale*self.mask).squeeze(-1)

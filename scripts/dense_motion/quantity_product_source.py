@@ -38,9 +38,9 @@ def observe(home, clip, empty, seed, assembly=False):
     return [len(sizes), int(sizes[0]), total]
 
 
-def deliveries(rng, result, empty):
+def deliveries(rng, result, empty, arm=0, times=None):
     clips, labels, positions, _ = result
-    image = clips[0,0]
+    image = clips[arm,0]
     delta = abs(image.astype('i2')-empty).max(-1)
     foreground = delta > 0
     cc, count = label(foreground, np.ones((3,3)))
@@ -51,11 +51,12 @@ def deliveries(rng, result, empty):
     a,b = linear_sum_assignment(d)
     if d[a,b].max() > 3:
         return None
-    order = rng.permutation(np.unique(labels[0]))
-    times = np.sort(rng.choice(np.arange(1,11),len(order),replace=False))
+    order = rng.permutation(np.unique(labels[arm]))
+    if times is None:times = np.sort(rng.choice(np.arange(1,11),len(order),replace=False))
+    if len(times)!=len(order):raise ValueError("one arrival time required per group")
     timeline = np.repeat(empty[None],12,axis=0)
     for group,when in zip(order,times):
-        mask = np.isin(cc, b[labels[0]==group]+1)
+        mask = np.isin(cc, b[labels[arm]==group]+1)
         timeline[when:,mask] = image[mask]
     np.testing.assert_array_equal(timeline[-1],image)
     return timeline

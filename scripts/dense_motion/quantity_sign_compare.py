@@ -8,7 +8,6 @@ import torch
 from torch import nn
 
 from dense_motion.quantity_sign_fit import network
-from dense_motion.quantity_three_signs import frozen_operations
 
 ARMS=('shared-risk','raw-likelihood','shared-likelihood')
 
@@ -25,6 +24,7 @@ def logits(net,arm,x,candidates):
 
 @torch.inference_mode()
 def stage(home):
+    from dense_motion.quantity_three_signs import frozen_operations
     old=home/'quantity-sign-selector';root=home/'quantity-sign-compare';dest=root/'upload';dest.mkdir(parents=True,exist_ok=True)
     with np.load(old/'upload/episodes.npz') as z:data=dict(z)
     with np.load(old/'physical.npz') as z:cards=z['cards']

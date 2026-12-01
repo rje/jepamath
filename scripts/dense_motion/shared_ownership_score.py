@@ -1,0 +1,96 @@
+"""Score all three ownership readers in each registered development scene family."""
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+import argparse,json
+import numpy as np
+import torch
+from dense_motion.connector_coat_data import label_graph
+from dense_motion.repaint_folded_transfer import load_rows
+from dense_motion.shared_ownership_fit import ARMS,logits,partition
+
+
+def readout(root,family,path):
+    torch.set_num_threads(1)
+    out=root/'evaluation'/family/path.name
+    if out.exists():return
+    folded=family.startswith('folded')
+    banks=(1226-int(family[-3:]),) if folded else (612,614)
+    ref=load_rows(root.parent/'repaint-folded-teaching'/family[-3:]/(path.stem+'.pkl.gz')) if folded else {}
+    shape=(2,2,2,8) if folded else ((8,2) if family=='cylinder_dev' else (2,2))
+    correct=np.zeros((*shape,2,len(ARMS),2),bool);counts=np.full(correct.shape,-1,int)
+    truth=np.zeros(shape,int)
+    with np.load(path) as z:
+        x,key,meta,physical=(z[k] for k in ('x','key','meta','owners'))
+    by_seed=np.repeat(key[:,-2],np.diff(meta[:,0],prepend=0))
+    scores=np.empty((len(ARMS),len(x)),np.float32)
+    for s in (0,1):
+        mask=by_seed==s
+        for a,arm in enumerate(ARMS):scores[a,mask]=logits(root,banks,s,arm,x[mask])
+    lo=offset=0
+    for (g,q,t,w,s,d),(hi,end,ntrue) in zip(key,meta,strict=True):
+        ix=(g,q,t,w) if folded else (g,q)
+        target=physical[offset:end];n=end-offset
+        if folded:
+            row=ref[g,0,q,t,s,d,w]
+            assert row['n']==n and len(set(row['tr']))==ntrue
+            pairs=np.transpose(np.triu_indices(n,1))
+        truth[ix]=ntrue
+        for a,values in enumerate(scores[:,lo:hi]):
+            groups=partition(n,values);count=len(set(groups))
+            if folded:
+                pick=groups[pairs[:,0]]==groups[pairs[:,1]]
+                members=label_graph(n,pairs,pick,row['anchor'],row['ov'],row['area'],row['tr'])
+            else:
+                members=set(target)==set(range(1,ntrue+1)) and len(set(zip(target,groups,strict=True)))==ntrue
+            idx=ix+(s,a,d)
+            counts[idx]=count;correct[idx]=(count==ntrue and members)
+        offset=end;lo=hi
+    assert (counts>=0).all() and (truth>0).all()
+    tmp=out.with_suffix('.tmp.npz')
+    np.savez_compressed(tmp,exact=correct,counts=counts,truth=truth)
+    tmp.replace(out)
+
+
+def run(root):
+    families=('mixed_dev','cylinder_dev','folded612','folded614')
+    files={f:sorted((root/'packed'/f).glob('*.npz')) for f in families}
+    assert [len(files[f]) for f in families]==[16,32,55,63]
+    for f in families:(root/'evaluation'/f).mkdir(parents=True,exist_ok=True)
+    with ProcessPoolExecutor(8) as pool:
+        jobs=[pool.submit(readout,root,f,p) for f in families for p in files[f]]
+        for j in jobs:j.result()
+    report=dict(arms=ARMS);checks={}
+    for family in families:
+        exact=[];counts=[];truth=[]
+        for path in files[family]:
+            with np.load(root/'evaluation'/family/path.name) as z:
+                exact.append(z['exact']);counts.append(z['counts']);truth.append(z['truth'])
+        hits,num,actual=(np.stack(v) for v in (exact,counts,truth))
+        count_ok=num==actual[...,None,None,None]
+        if family=='mixed_dev':
+            full=hits.all((1,2,-1)).sum(0)
+            checks['mixed_absolute']=bool((full[:,0]>=12).all())
+            checks['mixed_controls']=bool((full[:,0,None]-full[:,1:]>=2).all())
+            report[family]=dict(layouts=len(hits),complete=full.tolist(),both_counts=count_ok.all((1,2,-1)).sum(0).tolist(),
+                release=((num[:,:,1]-num[:,:,0])==1).all((1,-1)).sum(0).tolist(),
+                growth=(num[:,0]==num[:,1]).all((1,-1)).sum(0).tolist(),by_release=hits.all((1,-1)).sum(0).tolist())
+        elif family=='cylinder_dev':
+            joint=hits.all((2,-1)).reshape(len(hits),2,4,2,len(ARMS));stock=joint.sum((0,2))
+            baseline=np.array(json.loads((root.parent/'mixed-whole-bodies/pilot.json').read_text())['cylinders'])[...,0]
+            checks['cylinder_absolute']=bool((stock[:,:,0]>=.80*128).all())
+            checks['cylinder_retention']=bool((stock[:,:,0]>=baseline-2).all())
+            report[family]=dict(layouts=len(hits),stocks_per_count=128,stock=stock.tolist(),baseline=baseline.tolist(),
+                                complete=joint.all((1,2)).sum(0).tolist())
+        else:
+            full=hits.all((3,4,-1)).sum(0).transpose(0,2,1,3)
+            source=json.loads((root.parent/'repaint-forecast-pixels/training.json').read_text())
+            previous=np.asarray(source['banks'][family[-3:]]['complete'])[...,3]
+            checks[family+'_absolute']=bool((full[1,:,1,0]>=.75*len(hits)).all())
+            checks[family+'_retention']=bool((full[...,0]>=previous-2).all())
+            report[family]=dict(layouts=len(hits),complete=full.tolist(),previous=previous.tolist())
+    report.update(checks=checks,qualified=all(checks.values()))
+    (root/'training.json').write_text(json.dumps(report,indent=2)+'\n')
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser();p.add_argument('root',type=Path);run(p.parse_args().root)

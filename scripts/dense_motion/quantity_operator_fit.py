@@ -79,8 +79,9 @@ class Update(nn.Module):
         return nn.Sequential(nn.Linear(96,256),nn.GELU(),nn.Linear(256,128),nn.GELU(),nn.Linear(128,32))
 
     @torch.no_grad()
-    def calibrate(self, e, targets):
-        for i,v in enumerate((e[:,:,0].flatten(0,1),e[:,:,1].flatten(0,1),targets[:,1])):
+    def calibrate(self, e, targets, queries=None):
+        queries=targets[:,1] if queries is None else queries
+        for i,v in enumerate((e[:,:,0].flatten(0,1),e[:,:,1].flatten(0,1),queries)):
             self.center[i].copy_(v.mean(0))
             self.spread[i].copy_(v.std(0,unbiased=False).clamp_min(1e-8))
         self.offset.copy_(targets.mean((0,1)))

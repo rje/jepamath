@@ -1,0 +1,90 @@
+"""Train an action-conditioned student from the visual consequences of single-object removal."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch.nn import functional as F
+
+from dense_motion.quantity_operator_fit import AffineUpdate
+
+
+def prepare(root):
+    home=root.parent;full=home/'quantity-successor-source';reduced=home/'quantity-successor-reduced'
+    assert json.loads((reduced/'source-check.json').read_text())['qualified']
+    pairs=json.loads((reduced/'admission.json').read_text())['ids']
+    inputs=[]
+    for directory in (full,reduced):
+        mem=[]
+        for ids in pairs:
+            row=[]
+            for ident in ids:
+                with np.load(directory/'features'/f'{ident}.npz') as z:
+                    row.append(z['emb'][:,0])
+            average=np.mean(row,0)
+            mem.extend([average[rank::2] for rank in range(2)])
+        inputs.append(np.array(mem))
+    orig,removed=inputs
+    cells=np.repeat([ids[0]%1000000//10000 for ids in pairs],2)
+    matches=np.argwhere(cells[:,None]!=cells)
+    q,a=matches.T
+    teachers=[]
+    for query,choices in ((removed,orig),(orig,orig),(orig,removed)):
+        dist=((query[q,1:3,None]-choices[a,None])**2).sum(-1)
+        assert np.all((dist==dist.min(2,keepdims=True)).sum(2)==1)
+        teachers.append(dist.argmin(2))
+    label=np.stack(teachers,axis=2)
+    with np.load(home/'quantity-physical-operator/upload/operator.npz') as z:events=z['events']
+    dest=root/'upload';dest.mkdir(parents=True,exist_ok=True)
+    p=dest/'student.npz'
+    np.savez_compressed(p,stock=orig.astype('f'),matches=matches,labels=label,events=events)
+    digest=hashlib.sha256(p.read_bytes()).hexdigest()
+    Path(__file__).with_name('quantity-student-lock.json').write_text(json.dumps({'student.npz':digest})+'\n')
+    (root/'preflight.json').write_text(json.dumps(dict(qualified=True,layouts=2*len(pairs),lessons=len(orig),pairs=len(matches),events=len(events),source_maximum=5,sha256=digest),indent=2)+'\n')
+
+
+def fit(data,out):
+    path=data/'student.npz'
+    expected=json.loads(Path(__file__).with_name('quantity-student-lock.json').read_text())
+    assert hashlib.sha256(path.read_bytes()).hexdigest()==expected[path.name]
+    with np.load(path) as z:
+        stock,match,label,events=[torch.from_numpy(z[k]).cuda() for k in ('stock','matches','labels','events')]
+    out.mkdir(exist_ok=True,parents=True)
+    batch=torch.arange(64,device='cuda')
+    for seed in (0,1):
+        bank=stock[:,:,seed]
+        e=events[:,:,:,seed]
+        rng=np.random.default_rng(70010+seed)
+        draws=[torch.as_tensor(rng.integers(n,size=(10000,64)),device='cuda') for n in (len(match),2,len(e),3,3)]
+        temp=(bank[:,1:]-bank[:,:-1]).square().sum(-1).median().clamp_min(1e-10)
+        for arm_no,arm in enumerate(('proper','shuffled')):
+            file=out/f'{seed}-{arm}.pt'
+            if file.exists():continue
+            torch.manual_seed(70021+seed)
+            model=AffineUpdate().cuda()
+            model.calibrate(e,bank,bank[:,1:3].flatten(0,1))
+            opt=torch.optim.AdamW(model.parameters(),lr=.0003,weight_decay=.01)
+            for step,(i,j,film,act,rotation) in enumerate(zip(*draws,strict=True),1):
+                query,candidate=match[i].T
+                target_action=act if arm=='proper' else (act+rotation)%3
+                index=label[i,j,target_action,seed]
+                options=bank[candidate]
+                movie=e[film,act]
+                pred=model(movie[:,0],movie[:,1],bank[query,j+1])
+                squared=(pred[:,None]-options).square().sum(-1)/temp
+                loss=F.cross_entropy(-squared,index)+squared[batch,index].mean()
+                opt.zero_grad(set_to_none=True);loss.backward();opt.step()
+                if step%500==0:
+                    assert torch.isfinite(loss)
+                    print('operator_step',(2*seed+arm_no)*10000+step,float(loss.detach()),flush=True)
+            tmp=file.with_suffix('.tmp')
+            torch.save(model.cpu().state_dict(),tmp);tmp.replace(file)
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser();p.add_argument('path',type=Path);p.add_argument('--out',type=Path)
+    args=p.parse_args()
+    if args.out:fit(args.path,args.out)
+    else:prepare(args.path.resolve())

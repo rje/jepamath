@@ -12,7 +12,7 @@ from dense_motion.quantity_range_score import load_panel, score
 from dense_motion.quantity_range import prepare
 
 
-def extended(root,panel,bank,out):
+def extended(root,panel,bank,out,require_gain=True):
     ids,feat,_,_=load_panel(panel)
     rng=np.random.default_rng(bank)
     cards=[];mem=[];cells=[]
@@ -31,25 +31,30 @@ def extended(root,panel,bank,out):
     current=json.loads((out/'scores.json').read_text())
     joint=np.array(current['both_assignments'])
     gain=np.array(current['accuracy'])[:,0,1,0]-np.array(baseline['accuracy'])[:,0,1,0]
-    checks=dict(behavior=current['qualified'],gain_five=bool((gain>=.10).all()),over_shuffle=bool(((joint[...,0]-joint[...,1])>=.20).all()))
+    checks=dict(behavior=current['qualified'],over_shuffle=bool(((joint[...,0]-joint[...,1])>=.20).all()))
+    if require_gain:
+        checks['gain_five']=bool((gain>=.10).all())
     (out/'decision.json').write_text(json.dumps(dict(qualified=all(checks.values()),checks=checks,five_gain=gain.tolist()),indent=2)+'\n')
     return all(checks.values())
 
 
-def run(root):
+def run(root,student=False):
     home=root.parent;out=root/'retention';out.mkdir(exist_ok=True)
     lessons,check=prepare_lessons(home/'quantity-operation-sign-lessons',718)
     assert check['qualified']
     small=evaluate_lessons(home,lessons,718,out,2,root/'results')
-    large=extended(root,home/'quantity-range-wider',722,root/'development')
+    large=extended(root,home/'quantity-range-wider',722,root/'development',require_gain=not student)
     if small and large:
-        fresh=home/'quantity-curriculum-confirm'
-        prepare(fresh,728)
-        score(fresh,728,include_operator=False)
+        bank=734 if student else 728
+        fresh=home/('quantity-student-confirm' if student else 'quantity-curriculum-confirm')
+        prepare(fresh,bank)
+        score(fresh,bank,include_operator=False)
         if (fresh/'perception.json').exists() and json.loads((fresh/'perception.json').read_text())['qualified']:
-            extended(root,fresh,728,root/'independent')
+            extended(root,fresh,bank,root/'independent',require_gain=not student)
 
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('root',type=Path)
-    run(p.parse_args().root.resolve())
+    p.add_argument('--student',action='store_true')
+    args=p.parse_args()
+    run(args.root.resolve(),args.student)

@@ -28,13 +28,13 @@ def paths(rng,n,inner):
 
 
 def render(args):
-    root,bank,c,k=args
+    root,bank,c,k,first=args
     ident=bank*1000000+10000*c+k
     p=root/'films'/f'{ident}.npz'
     if p.exists() or p.with_suffix('.rejected').exists():
         return
     try:
-        data,meta,movies=build(ident,c,True,paths=paths,stock_counts=(4,4,5,5,6,6,7,7))
+        data,meta,movies=build(ident,c,True,paths=paths,stock_counts=np.repeat(np.arange(first,first+4),2))
     except Reject as exc:
         p.with_suffix('.rejected').write_text(str(exc))
         return
@@ -79,17 +79,17 @@ def extract(args):
     tmp.replace(out)
 
 
-def prepare(root,bank):
+def prepare(root,bank,first=4,draws=12,per_cell=6):
     (root/'films').mkdir(parents=True,exist_ok=True)
     (root/'features').mkdir(exist_ok=True)
     with ProcessPoolExecutor(8) as pool:
-        list(pool.map(render,[(root,bank,c,k) for c,k in np.ndindex(4,12)]))
+        list(pool.map(render,[(root,bank,c,k,first) for c,k in np.ndindex(4,draws)]))
     selected=[];counts=[]
     for c in range(4):
-        ids=[bank*1000000+10000*c+k for k in range(12)]
+        ids=[bank*1000000+10000*c+k for k in range(draws)]
         valid=[i for i in ids if (root/'films'/f'{i}.npz').exists()]
-        selected.extend(valid[:6]);counts.append(len(valid))
-    check=dict(qualified=min(counts)>=6,usable=counts,selected=selected)
+        selected.extend(valid[:per_cell]);counts.append(len(valid))
+    check=dict(qualified=min(counts)>=per_cell,usable=counts,selected=selected)
     (root/'admission.json').write_text(json.dumps(check,indent=2)+'\n')
     if not check['qualified']:
         return

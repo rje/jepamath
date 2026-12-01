@@ -103,13 +103,18 @@ def calibration(task):
     return transit,settled
 
 
-def run(study,source,workers):
+def run(study,source,workers,weights=None,calibration_file=None):
     m=json.loads((source/'manifest.json').read_text())
     dev=[row for row in m if row['file'].startswith('development/')]
     cal=[r for c in range(4) for r in [v for v in m if v['cell']==c and v['file'].startswith('train/')][:8]]
-    with ProcessPoolExecutor(max_workers=workers,initializer=init,initargs=(study/'results',)) as p:
-        samples=list(p.map(calibration,[(source,r) for r in cal]))
-        scales=np.array([np.median(np.concatenate(items)) for items in zip(*samples)])
+    with ProcessPoolExecutor(max_workers=workers,initializer=init,initargs=(weights or study/'results',)) as p:
+        if calibration_file is None:
+            assert len(cal)==32
+            samples=list(p.map(calibration,[(source,r) for r in cal]))
+            scales=np.array([np.median(np.concatenate(items)) for items in zip(*samples)])
+        else:
+            with np.load(calibration_file) as original:
+                scales=original['scales']
         assert np.all(scales>0)
         out=[]
         for i,values in enumerate(p.map(layout,[(source,r) for r in dev])):
@@ -121,4 +126,5 @@ def run(study,source,workers):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('study',type=Path);p.add_argument('source',type=Path);p.add_argument('--workers',type=int,default=6)
-    a=p.parse_args();run(a.study,a.source,a.workers)
+    p.add_argument('--weights',type=Path);p.add_argument('--calibration-file',type=Path)
+    a=p.parse_args();run(a.study,a.source,a.workers,a.weights,a.calibration_file)

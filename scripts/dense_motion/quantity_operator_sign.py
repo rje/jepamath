@@ -19,6 +19,13 @@ def evaluate(home,stocks,bank,out):
     (out/'lesson-check.json').write_text(json.dumps(check,indent=2)+'\n')
     if not check['qualified']:
         return False
+    return evaluate_lessons(home, lessons, bank, out, lowest=2)
+
+
+@torch.inference_mode()
+def evaluate_lessons(home, lessons, bank, out, lowest, weights=None):
+    torch.set_num_threads(1)
+    weights=weights or home/'quantity-affine-operator/results'
     mem,cards,_,cells=lessons
     methods=('proper','shuffled','ignore_glyph','copy_query')
     hit=np.zeros((2,2,2,len(methods)))
@@ -29,17 +36,17 @@ def evaluate(home,stocks,bank,out):
         nets=[]
         for arm in methods[:2]:
             net=AffineUpdate().eval()
-            net.load_state_dict(torch.load(home/'quantity-affine-operator/results'/f'{seed}-{arm}.pt',weights_only=True,map_location='cpu'))
+            net.load_state_dict(torch.load(weights/f'{seed}-{arm}.pt',weights_only=True,map_location='cpu'))
             nets.append(net)
         for lesson,lesson_cards in enumerate(cards):
             signs=torch.tensor(mem[lesson,:,seed],dtype=torch.float32)
             other=cells!=cells[lesson]
             candidates=mem[other,:,seed]
-            for j,start in enumerate((3,4)):
-                demo=7-start
-                q=signs[lesson_cards[start-2]]
-                a=signs[lesson_cards[demo-2]]
-                taught=[signs[lesson_cards[demo+direction-2]] for direction in (-1,1)]
+            for j,start in enumerate((lowest+1,lowest+2)):
+                demo=2*lowest+3-start
+                q=signs[lesson_cards[start-lowest]]
+                a=signs[lesson_cards[demo-lowest]]
+                taught=[signs[lesson_cards[demo+direction-lowest]] for direction in (-1,1)]
                 for glyph in (0,1):
                     paired=[]
                     for swap in (0,1):
@@ -47,7 +54,7 @@ def evaluate(home,stocks,bank,out):
                         example_by_glyph=taught[::(-1 if assignment else 1)]
                         b=example_by_glyph[glyph]
                         correct_index=glyph^assignment
-                        answer=cards[other,start+2*correct_index-3]
+                        answer=cards[other,start+2*correct_index-1-lowest]
                         pred=torch.stack([net(a,b,q) for net in nets]+[nets[0](a,example_by_glyph[0],q),q]).numpy()
                         d=((pred[:,None,None]-candidates[None])**2).sum(-1)
                         wins=d==d.min(-1,keepdims=True)
@@ -56,7 +63,7 @@ def evaluate(home,stocks,bank,out):
                         paired.append(credit)
                     joint[seed,j]+=(paired[0]*paired[1]).mean(1)/(len(cells)*2)
     qualified=bool(hit[...,0].min()>=.75 and joint[...,0].min()>=.65)
-    result=dict(qualified=qualified,methods=methods,axes='seed, query starting quantity (3 or 4), direction (departure or arrival), method',accuracy=hit.tolist(),both_assignments=joint.tolist(),lessons=len(cells),base_assignment=assignments.tolist())
+    result=dict(qualified=qualified,methods=methods,starting_quantities=[lowest+1,lowest+2],axes='seed, query starting quantity, direction (departure or arrival), method',accuracy=hit.tolist(),both_assignments=joint.tolist(),lessons=len(cells),base_assignment=assignments.tolist())
     (out/'scores.json').write_text(json.dumps(result,indent=2)+'\n')
     return qualified
 

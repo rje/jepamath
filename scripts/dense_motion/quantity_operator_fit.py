@@ -105,9 +105,10 @@ class AffineUpdate(Update):
         return result*self.scale+self.offset
 
 
-def fit(folder, out, affine=False):
+def fit(folder, out, affine=False, curriculum=False):
     path=folder/'operator.npz'
-    lock=json.loads(Path(__file__).with_name('quantity-operator-lock.json').read_text())
+    lockfile='quantity-curriculum-lock.json' if curriculum else 'quantity-operator-lock.json'
+    lock=json.loads(Path(__file__).with_name(lockfile).read_text())
     assert hashlib.sha256(path.read_bytes()).hexdigest()==lock[path.name]
     with np.load(path) as z:
         events=torch.from_numpy(z['events']).cuda()
@@ -140,6 +141,6 @@ def fit(folder, out, affine=False):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('folder',type=Path);p.add_argument('--out',type=Path)
-    p.add_argument('--affine',action='store_true');a=p.parse_args()
-    if a.out:fit(a.folder,a.out,a.affine)
+    p.add_argument('--affine',action='store_true');p.add_argument('--curriculum',action='store_true');a=p.parse_args()
+    if a.out:fit(a.folder,a.out,a.affine,a.curriculum)
     else:prepare(a.folder.resolve())

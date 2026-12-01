@@ -55,6 +55,18 @@ def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None
     repeated = training_arrays(arrivals,seed,arm,True) if arrivals is not None else None
     higher = training_arrays(higher_starts,seed,arm) if higher_starts is not None else None
     empty = training_arrays(empty_starts,seed,arm) if empty_starts is not None else None
+    replays = {}
+    rate_rng = np.random.default_rng(62039+seed)
+    for examples, group in ((arrays,single),(higher_starts,higher),(empty_starts,empty)):
+        if examples is not None and 'rates' in examples:
+            variants = []
+            for movie in examples['rates']:
+                v = torch.as_tensor(movie[:,seed],device='cuda',dtype=torch.float32)
+                if arm=='blind':
+                    v = v.clone()
+                    v[:,:,:,1:] = 0
+                variants.append(v)
+            replays[id(group[0])] = variants
     size_practice = training_arrays(size_examples,seed,arm) if size_examples is not None else None
     if continuations is not None:
         clips, starts, ends = (torch.cat([a,b]) for a,b in zip(single,higher))
@@ -78,6 +90,9 @@ def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None
             x,start,target = size_practice
         layout = torch.randint(len(x),(64,),device='cuda',generator=batch_rng)
         case = torch.randint(x.shape[1],(64,),device='cuda',generator=batch_rng)
+        if id(x) in replays:
+            variants = replays[id(x)]
+            x = variants[int(rate_rng.integers(len(variants)))]
         sequence = x[layout,case]
         if vary_delay and not use_reversal:
             total = int(delay_rng.integers(33))

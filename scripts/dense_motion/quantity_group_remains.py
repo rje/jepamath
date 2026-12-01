@@ -33,7 +33,8 @@ METHODS=['inferred groups','shuffled groups','repeat still','remove one','suppli
 
 
 @torch.inference_mode()
-def run(home,refine=False,reliability=False):
+def run(home,refine=False,reliability=False,expanded=False):
+    if expanded and not reliability:raise ValueError("retention uses the larger reliability bank")
     if reliability and not refine:raise ValueError("reliability requires frozen refined centers")
     bank=814 if reliability else (812 if refine else 808)
     quota,draw_count=(24,36) if reliability else (6,12)
@@ -42,10 +43,15 @@ def run(home,refine=False,reliability=False):
     root=home/('quantity-group-remains-refined' if refine else 'quantity-group-remains');
     if reliability:root=home/'quantity-group-reliability'
     root.mkdir(exist_ok=True)
-    with ProcessPoolExecutor(4) as pool:draws=list(pool.map(generate,[(root,c,k,bank) for c in range(4) for k in range(draw_count)]))
-    ids=[i for c in range(4) for i in [v for v in draws[c*draw_count:(c+1)*draw_count] if v is not None][:quota]]
+    dest=home/'quantity-high-stock/retention' if expanded else root
+    dest.mkdir(parents=True,exist_ok=True)
+    if expanded:
+        ids=json.loads((root/'decision.json').read_text())['layouts']
+    else:
+        with ProcessPoolExecutor(4) as pool:draws=list(pool.map(generate,[(root,c,k,bank) for c in range(4) for k in range(draw_count)]))
+        ids=[i for c in range(4) for i in [v for v in draws[c*draw_count:(c+1)*draw_count] if v is not None][:quota]]
     if len(ids)!=4*quota:
-        (root/'decision.json').write_text(json.dumps(dict(qualified=False,reason='physical admission',layouts=ids))+'\n');return
+        (dest/'decision.json').write_text(json.dumps(dict(qualified=False,reason='physical admission',layouts=ids))+'\n');return
     torch.set_num_threads(1)
     with np.load(home/'quantity-movie-votes/independent/tile-frames.npz') as z:
         v=np.repeat(np.median(z['localization'][:,0,...,1],axis=3,keepdims=True),2,axis=3)
@@ -61,7 +67,7 @@ def run(home,refine=False,reliability=False):
                 clips=z[f'full{n}'];reduced=z[f'reduced{n}'];empty=z['empty']
                 signal=abs(clips.astype('i2')-empty).max(-1).clip(0,48).astype('f')/48
                 for seed in (0,1):
-                    heat=load_model(home/'quantity-context-density','context',seed)(torch.tensor(signal.reshape(-1,1,128,128))).square()[:,0].numpy().reshape(2,5,128,128)
+                    heat=load_model(home/('quantity-high-stock' if expanded else 'quantity-context-density'),'context',seed)(torch.tensor(signal.reshape(-1,1,128,128))).square()[:,0].numpy().reshape(2,5,128,128)
                     model_state=torch.load(home/'quantity-worked-operation/results'/f'{seed}-0.pt',weights_only=True,map_location='cpu')
                     net=network().eval();net.load_state_dict(model_state['net']);mu,sd=model_state['mean'],model_state['std']
                     for arm,frames in enumerate(heat):
@@ -105,10 +111,10 @@ def run(home,refine=False,reliability=False):
             interval='percentile bootstrap, independent layouts'
         passed=passed and bool((low>=.75).all())
         d.update(qualified=passed,interval=interval,low=low.tolist(),high=high.tolist())
-        np.savez_compressed(root/'layout-scores.npz',ids=ids,joint=joint)
-    (root/'decision.json').write_text(json.dumps(d,indent=2)+'\n')
+        np.savez_compressed(dest/'layout-scores.npz',ids=ids,joint=joint)
+    (dest/'decision.json').write_text(json.dumps(d,indent=2)+'\n')
     print('group removal',passed,avg[...,0],flush=True)
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('home',type=Path);p.add_argument('--refine',action='store_true');p.add_argument('--reliability',action='store_true');a=p.parse_args();run(a.home.resolve(),a.refine,a.reliability)
+    p=argparse.ArgumentParser();p.add_argument('home',type=Path);p.add_argument('--refine',action='store_true');p.add_argument('--reliability',action='store_true');p.add_argument('--expanded',action='store_true');a=p.parse_args();run(a.home.resolve(),a.refine,a.reliability,a.expanded)

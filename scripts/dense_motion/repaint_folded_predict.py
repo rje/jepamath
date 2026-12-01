@@ -77,7 +77,7 @@ def final_to_initial(centers):
 
 
 @torch.inference_mode()
-def predict_tracked(home,clip,empty,keep,seed,banks):
+def predict_tracked(home,clip,empty,keep,seed,banks,pixel_arm=None):
     """Single ordinary movie with the material-ranked forest and frozen movement reader."""
     centers,weighted,contrast=observe(home,clip,empty,keep,seed)
     tracks=final_to_initial(centers)
@@ -95,7 +95,14 @@ def predict_tracked(home,clip,empty,keep,seed,banks):
             x=torch.from_numpy(row['prior_x'])
             logits=np.mean([net(x).numpy() for net in material],axis=0)
             possible=forest(n,row['pair'],np.argsort(-logits,kind='stable'))
-            moves_together=movement(torch.from_numpy(row['x'])).numpy()>0
+            movement_logits=movement(torch.from_numpy(row['x'])).numpy()
+            if pixel_arm and d==0:
+                from dense_motion.repaint_forecast_pixels import encoded
+                from dense_motion.repaint_pixel_fit import fitted,predictions
+                raw,visible=encoded(clip,empty,centers,row['pair'])
+                movement_logits=np.mean([predictions(fitted(home/'repaint-forecast-pixels',p,seed,pixel_arm),
+                    raw,movement_logits,visible) for p in banks],axis=0)
+            moves_together=movement_logits>0
             edges=row['pair'][possible & moves_together]
             _,group=components(n,edges)
             origin='initial_groups' if d==0 else 'endpoint_fallback'
@@ -131,8 +138,11 @@ if __name__=='__main__':
     p.add_argument('--seed',type=int,choices=(0,1),required=True)
     p.add_argument('--trained-on',type=int,choices=(612,614),nargs='+',required=True)
     p.add_argument('--rule',choices=('paired-heads','tracked-forest'),default='paired-heads')
+    p.add_argument('--pixel-arm',choices=('movie','static','wrong','calibration'),help='Optional trained movement correction for the tracked forest')
     a=p.parse_args()
+    if a.pixel_arm and a.rule!='tracked-forest':p.error('--pixel-arm requires --rule tracked-forest')
     torch.set_num_threads(1)
     with np.load(a.movie) as z:
-        read=predict_tracked if a.rule=='tracked-forest' else predict
-        print(json.dumps(read(a.home,z['clip'],z['empty'],z['keep'],a.seed,tuple(a.trained_on))))
+        args=(a.home,z['clip'],z['empty'],z['keep'],a.seed,tuple(a.trained_on))
+        answer=predict_tracked(*args,pixel_arm=a.pixel_arm) if a.rule=='tracked-forest' else predict(*args)
+        print(json.dumps(answer))

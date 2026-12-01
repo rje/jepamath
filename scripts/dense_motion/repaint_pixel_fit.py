@@ -1,6 +1,7 @@
 """Learn cross-bank corrections to ordinary movement using local movie pixels."""
 import argparse
 import hashlib
+from functools import lru_cache
 import json
 from pathlib import Path
 
@@ -63,6 +64,13 @@ class Correction(nn.Module):
         if self.arm=='static':delta=torch.zeros_like(delta)
         features=self.encoder(torch.cat((ref,delta.flatten(1,2)),dim=1))
         return calibrated+self.readout(torch.cat((features,native[:,None]/5),dim=1)).flatten()
+
+
+@lru_cache(maxsize=16)
+def fitted(root,panel,seed,arm):
+    net=Correction(arm)
+    net.load_state_dict(torch.load(root/'results'/f'{panel}-{seed}-{arm}.pt',map_location='cpu',weights_only=True))
+    return net.eval()
 
 
 def fit(data,out):

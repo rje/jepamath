@@ -1,7 +1,6 @@
 """Evaluate learned single-movie movement corrections on the opposite layout bank."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor
-from functools import lru_cache
 import json
 from pathlib import Path
 
@@ -13,15 +12,8 @@ from dense_motion.repaint_extra_links import forest
 from dense_motion.repaint_folded_predict import observe,final_to_initial
 from dense_motion.repaint_folded_transfer import load_rows,trained
 from dense_motion.repaint_onset_ceiling import result
-from dense_motion.repaint_pixel_fit import ARMS,Correction,predictions
+from dense_motion.repaint_pixel_fit import ARMS,fitted,predictions
 from dense_motion.sideways_contact_transfer import render,settings,coatings
-
-
-@lru_cache(maxsize=16)
-def model(root,p,s,arm):
-    net=Correction(arm)
-    net.load_state_dict(torch.load(root/'results'/f'{p}-{s}-{arm}.pt',map_location='cpu',weights_only=True))
-    return net.eval()
 
 
 @torch.inference_mode()
@@ -37,7 +29,7 @@ def one(root,p,path):
     for s in (0,1):
         pick=keys[:,1]==s
         for a,arm in enumerate(ARMS):
-            probs[a+1,pick]=predictions(model(root,1226-p,s,arm),raw[pick],native[pick],visible[pick])
+            probs[a+1,pick]=predictions(fitted(root,1226-p,s,arm),raw[pick],native[pick],visible[pick])
     flags=np.ones((2,2,2,5,2),bool);queries=np.zeros((*flags.shape,3),int)
     labels=np.zeros((2,2,2,5,4),int)
     for g,q,t in np.ndindex(2,2,2):

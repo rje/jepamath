@@ -129,7 +129,8 @@ if __name__ == '__main__':
         assert all(json.loads((args.root/f'{n}.json').read_text())['qualifies'] for n in (509, 511))
     if args.mode == 'gather':
         # Two supervisors can request the same panel while neighboring panels render.
-        with (args.root/f'gather-{args.panel}.lock').open('a') as lock, ProcessPoolExecutor(8) as pool:
+        workers = 16 if args.panel == 558 else 8
+        with (args.root/f'gather-{args.panel}.lock').open('a') as lock, ProcessPoolExecutor(workers) as pool:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
             jobs = [pool.submit(gather, args.root.parent, args.panel, c, f, strong)
                     for strong in ((False, True) if args.panel == 558 else (True,))

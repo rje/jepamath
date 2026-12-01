@@ -86,17 +86,23 @@ def run(root):
         with ProcessPoolExecutor(8) as pool:
             jobs=[pool.submit(layout,root,p,c,k) for c,k in layouts]
             physical,pairs,values=map(np.stack,zip(*(j.result() for j in jobs)))
-        assert (pairs[...,1]>0).all()
-        unit=values/pairs[...,1,None,None]
+        np.savez_compressed(root/f'connector-ablation-{p}.npz',physical=physical,pairs=pairs,effects=values)
+        known=pairs[...,1]>0
+        unit=np.divide(values,pairs[...,1,None,None],out=np.full_like(values,np.nan),where=known[...,None,None])
         change=unit[:,:,:,:,1]-unit[:,:,:,:,0]
-        ids=np.random.default_rng(p+637).integers(16,size=(10000,16))
-        bounds=np.quantile(change[ids].mean(1),[.025,.975],axis=0)
+        rng=np.random.default_rng(p+637)
+        bounds=np.full((2,*change.shape[1:]),np.nan)
+        for s,q,a in np.ndindex(2,2,2):
+            available=change[known[:,s,q,a],s,q,a]
+            if len(available):
+                ids=rng.integers(len(available),size=(10000,len(available)))
+                bounds[:,s,q,a]=np.quantile(available[ids].mean(1),[.025,.975],axis=0)
         visible=physical[...,1]/physical[...,0]
         priority&=bool(visible[:,0,0,1].mean()>=.90 and
-                       (change.mean(0)[:,0,0,0]<=-2).all() and (bounds[1,:,0,0,0]<0).all())
+                       (np.nanmean(change,axis=0)[:,0,0,0]<=-2).all() and (bounds[1,:,0,0,0]<0).all())
         results[p]=dict(layouts=len(layouts),visible_fraction=visible.mean(0).tolist(),
-                        physical_totals=physical.sum(0).tolist(),matched=pairs.sum(0).tolist(),
-                        effects=unit.mean(0).tolist(),later_minus_first=change.mean(0).tolist(),
+                        physical_totals=physical.sum(0).tolist(),matched=pairs.sum(0).tolist(),contributing_layouts=known.sum(0).tolist(),
+                        effects=np.nanmean(unit,axis=0).tolist(),later_minus_first=np.nanmean(change,axis=0).tolist(),
                         lower=bounds[0].tolist(),upper=bounds[1].tolist())
     (root/'connector-ablation.json').write_text(json.dumps(dict(banks=results,
         qualifies_displaced_material=priority,metrics=['center_minus_flanks_rgb','center_rgb','material_logit'],

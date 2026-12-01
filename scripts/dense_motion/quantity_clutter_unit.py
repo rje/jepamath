@@ -22,10 +22,26 @@ def tile_mask(n,thin):
     return y.ravel()[select],x.ravel()[select]
 
 
-def schedule(rng):
-    return dict(sites=np.array([(y,x) for y in (18,48,78,108) for x in (32,64,96)])[rng.permutation(12)],
+def schedule(rng, ensure_clearance=False):
+    plan=dict(sites=np.array([(y,x) for y in (18,48,78,108) for x in (32,64,96)])[rng.permutation(12)],
                 offset=rng.integers(-2,3,(12,2)),phase=rng.uniform(0,6.28,(12,2)),rate=rng.uniform(.23,.61,(12,2)),
                 count=int(rng.integers(3,7)),area=int(rng.integers(195,256)),reverse=bool(rng.integers(2)))
+    if not ensure_clearance:return plan
+    # Both endpoint strips must be clear even for the widest object at the smallest stock.
+    # Apply a shared inward offset only when an actual registered endpoint would be hidden.
+    for t in OBS:
+        sites=plan['sites']+plan['offset']+np.rint(3*np.sin(plan['phase']+t*plan['rate'])).astype(int)
+        for delta in ((0,) if t==OBS[0] else (-1,0,1)):
+            count=plan['count']+delta
+            for j in range(count):
+                n=plan['area']//count+int(j<plan['area']%count)
+                _,xx=tile_mask(n,True)
+                a,b=sites[j,1]+np.array([xx.min(),xx.max()])
+                if a<17 or b>=111:
+                    plan['sites'][:,1]=np.where(plan['sites'][:,1]<64,plan['sites'][:,1]+3,
+                        np.where(plan['sites'][:,1]>64,plan['sites'][:,1]-3,64))
+                    return plan
+    return plan
 
 
 def make_scene(rng,c):
@@ -62,7 +78,7 @@ def movie(source,plan,thin,moving,delta):
 @torch.inference_mode()
 def board(args, models=None):
     home,bank,i=args;torch.set_num_threads(1);c=i//6
-    rng=np.random.default_rng([bank,i,994]);plan=schedule(rng);source=make_scene(rng,c)
+    rng=np.random.default_rng([bank,i,994]);plan=schedule(rng,ensure_clearance=bank>=1000);source=make_scene(rng,c)
     if models is None:
         models=[load_model(home/'quantity-high-stock','context',s) for s in (0,1)]
     rows=[];example={}

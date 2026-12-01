@@ -1,0 +1,366 @@
+{
+  "commit": "f38276e26d4641e4b1a22ff7b04523cbbe6c5b1c",
+  "families": 155,
+  "photos": [
+    {
+      "i": 0,
+      "file": "00.jpg",
+      "path": "test-multiple_fruits/kachi.jpg",
+      "sha": "40fdd592aa37c2372155d09ed6291f6060479a32",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 1,
+      "file": "01.jpg",
+      "path": "test-multiple_fruits/cauliflower_2.jpg",
+      "sha": "a6ffaf6f7b0827c465977c72c93f2879b286e9b0",
+      "count": null,
+      "touching": null,
+      "decision": "Partial leafy heads along left border"
+    },
+    {
+      "i": 2,
+      "file": "02.jpg",
+      "path": "test-multiple_fruits/cherry(wax)_hazelnut_kiwi.jpg",
+      "sha": "7777a28fe821bab00709cb0d6a0958ef8e69c7d8",
+      "count": 5,
+      "touching": false,
+      "decision": "admitted"
+    },
+    {
+      "i": 3,
+      "file": "03.jpg",
+      "path": "test-multiple_fruits/apple_nut_1.jpg",
+      "sha": "78a88d7caa25f010690b1df2bc60bca67e45c80c",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 4,
+      "file": "04.jpg",
+      "path": "test-multiple_fruits/eggplant_lemon.jpg",
+      "sha": "d5ca1fb8c13d6884cd4b241e3e2cc5175eed986e",
+      "count": null,
+      "touching": null,
+      "decision": "Items obscured behind crate and upper layer"
+    },
+    {
+      "i": 5,
+      "file": "05.jpg",
+      "path": "test-multiple_fruits/cocos_dates_kiwi_maracuja_orange_plum_salak_tamarilo_3.jpg",
+      "sha": "95d3bfe24e17390e81d7bbc3585740edc5cbf306",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 6,
+      "file": "06.jpg",
+      "path": "test-multiple_fruits/dates.jpg",
+      "sha": "2c46d8b70ba7c78c9d31f4886d32fe058ce5c5a7",
+      "count": 7,
+      "touching": true,
+      "decision": "admitted"
+    },
+    {
+      "i": 7,
+      "file": "07.jpg",
+      "path": "test-multiple_fruits/chia.jpg",
+      "sha": "2e5b5d6c5ae8bdb51d0c2cde06e0c6603fe2d7eb",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 8,
+      "file": "08.jpg",
+      "path": "test-multiple_fruits/nectarine_24.jpg",
+      "sha": "f9c2fd299216fd77db384a344cce4028add05991",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 9,
+      "file": "09.jpg",
+      "path": "test-multiple_fruits/pepper_zucchini.jpg",
+      "sha": "741c203ae4049e0cfc2d5ee919ae6c96ccecaf1d",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 10,
+      "file": "10.jpg",
+      "path": "test-multiple_fruits/apple_cherry.jpg",
+      "sha": "2fdc6ec1e504dd4500589ee3e37bd0836c268bc8",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 11,
+      "file": "11.jpg",
+      "path": "test-multiple_fruits/cherry_strawberry_2.jpg",
+      "sha": "c1616bc9f8ef83067720c23a47875e4ceeb4da5a",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 12,
+      "file": "12.jpg",
+      "path": "test-multiple_fruits/currant_9.jpg",
+      "sha": "74ae08ba2e10f9af9d27e077797ce8ea6bd93339",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 13,
+      "file": "13.jpg",
+      "path": "test-multiple_fruits/carrot_cucumber.jpg",
+      "sha": "90e68df47f5bafbbc9f4fcce5f31da6e484d043e",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 14,
+      "file": "14.jpg",
+      "path": "test-multiple_fruits/apple_pear_pepper.jpg",
+      "sha": "90649c428f98cda48cb1c6d9e60d221371f5fdde",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 15,
+      "file": "15.jpg",
+      "path": "test-multiple_fruits/limes.jpg",
+      "sha": "8780c11b9802de0a3a61cb71097da3232a7a2e7b",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 16,
+      "file": "16.jpg",
+      "path": "test-multiple_fruits/apple_nut_2.jpg.JPG",
+      "sha": "f8c4f542b450e31e3040df69975888d68a67709f",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 17,
+      "file": "17.jpg",
+      "path": "test-multiple_fruits/pepper_54.JPG",
+      "sha": "c53989faf4bf33ff2ec8c3b315318fb18aa09842",
+      "count": 2,
+      "touching": true,
+      "decision": "admitted"
+    },
+    {
+      "i": 18,
+      "file": "18.jpg",
+      "path": "test-multiple_fruits/cauliflower_pumpkin_1.jpg",
+      "sha": "71f08374e9debac84fbdc97e83dddb3b556bc0f5",
+      "count": null,
+      "touching": null,
+      "decision": "Partly visible squash behind front layer"
+    },
+    {
+      "i": 19,
+      "file": "19.jpg",
+      "path": "test-multiple_fruits/banana_orange.jpg",
+      "sha": "1ae00c163a675b894c608bf1e09aad5170caff1c",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 20,
+      "file": "20.jpg",
+      "path": "test-multiple_fruits/physalis_1.jpg",
+      "sha": "f5f9de7d954d4363e1dc873238e1150726aec1ff",
+      "count": null,
+      "touching": null,
+      "decision": "Overlapping husks with unseen fruit"
+    },
+    {
+      "i": 21,
+      "file": "21.jpg",
+      "path": "test-multiple_fruits/apple_grape_2.jpg",
+      "sha": "355d9ee8602a986961ee3a622ea276c5af3ba74c",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 22,
+      "file": "22.jpg",
+      "path": "test-multiple_fruits/lemon_tomato.jpg",
+      "sha": "8cbc7edac745c270c1cbca2a56293f8f4b854664",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 23,
+      "file": "23.jpg",
+      "path": "test-multiple_fruits/lemon_10.jpg",
+      "sha": "b81b869ade2e62a27650497517b2a75462a147c3",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 24,
+      "file": "24.jpg",
+      "path": "test-multiple_fruits/lemon_orange.jpg",
+      "sha": "4b879bd7f759516781e6a013f7551ed452ebbcdb",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 25,
+      "file": "25.jpg",
+      "path": "test-multiple_fruits/Banana(lady_finger)_2.jpg",
+      "sha": "5ac38fc0e78f9be8c789d3530e4b324dd0654a1b",
+      "count": null,
+      "touching": null,
+      "decision": "Several banana tips merge under the bunch"
+    },
+    {
+      "i": 26,
+      "file": "26.jpg",
+      "path": "test-multiple_fruits/cabbage_zucchini.jpg",
+      "sha": "9fb6182de488f4c57b589c2d28f3fdb96ea532fe",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 27,
+      "file": "27.jpg",
+      "path": "test-multiple_fruits/pear_plum.jpg",
+      "sha": "b38141773240902b26d248ca1f5dacb1692474ed",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 28,
+      "file": "28.jpg",
+      "path": "test-multiple_fruits/banana_tomato_2.jpg",
+      "sha": "afb44192ba709e6a4a601a4a300a592f7243ac79",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 29,
+      "file": "29.jpg",
+      "path": "test-multiple_fruits/orange_watermelon.jpg",
+      "sha": "b71fb2241d4e908f0ce2091aeb1f59f4ceac47f7",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 30,
+      "file": "30.jpg",
+      "path": "test-multiple_fruits/cherry(wax)_hazelnut_kiwi_nut.jpg",
+      "sha": "1256b745fe1cbad19932c7a38dafa1d55b6ef244",
+      "count": 6,
+      "touching": true,
+      "decision": "admitted"
+    },
+    {
+      "i": 31,
+      "file": "31.jpg",
+      "path": "test-multiple_fruits/potato_zucchini.jpg",
+      "sha": "a5789147393eab12e1953e4f69c67cb42b8baf3c",
+      "count": null,
+      "touching": null,
+      "decision": "Produce obscured by bag and front layer"
+    },
+    {
+      "i": 32,
+      "file": "32.jpg",
+      "path": "test-multiple_fruits/blackberry_potato_pepper.jpg",
+      "sha": "31bf48c8b252076f34f2fc241028982a77ebe3b2",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 33,
+      "file": "33.jpg",
+      "path": "test-multiple_fruits/banana(lady_finger)_mango.jpg",
+      "sha": "18f3c7e065628619d6924a8fc450713cc4772481",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 34,
+      "file": "34.jpg",
+      "path": "test-multiple_fruits/cherry_cucumber.jpg",
+      "sha": "4d55c829fdad1c1be8bc346db7326c5c014830ca",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 35,
+      "file": "35.jpg",
+      "path": "test-multiple_fruits/redcurrant_2.jpg",
+      "sha": "d305cd56821280126c6be95390a81ca59a756dae",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 36,
+      "file": "36.jpg",
+      "path": "test-multiple_fruits/cabbage_3.jpg",
+      "sha": "6518d84a7d247d2428212f302173e549c4c7dfd1",
+      "count": 4,
+      "touching": true,
+      "decision": "admitted"
+    },
+    {
+      "i": 37,
+      "file": "37.jpg",
+      "path": "test-multiple_fruits/apple_grape_kiwi.JPG",
+      "sha": "45499c9593ef88548fde364f12470e7486a243e0",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 38,
+      "file": "38.jpg",
+      "path": "test-multiple_fruits/grape_strawberry_1.jpg",
+      "sha": "6ffbd9d581ebf6708daf9440006c0f87148d99b8",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    },
+    {
+      "i": 39,
+      "file": "39.jpg",
+      "path": "test-multiple_fruits/coconut_1.jpg",
+      "sha": "0d4810c1dba094e1acd93fc83c4deb81035602ed",
+      "count": null,
+      "touching": null,
+      "decision": "More than ten visible items"
+    }
+  ]
+}

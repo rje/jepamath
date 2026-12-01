@@ -99,7 +99,7 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
             if contact is not None:
                 points=points-time/4*movement
                 if target>=0:
-                    excursion=(0.,.5,1.,.5,0.)[time]*side*.010*scale
+                    excursion=.5*min(time,4-time)*side*.010*scale
                     points=points+(np.asarray(owner)==owner[target])[:,None]*excursion*rotation(theta)[:,1]
             shapes=[(pos,np.array([radius,thick]),tuple(coat),ang) for pos,coat in zip(points,coats,strict=True)];keys=list(owner)
             for j,is_open in enumerate(bits):

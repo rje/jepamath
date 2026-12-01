@@ -46,7 +46,7 @@ def training_arrays(arrays, seed, arm, two_transfers=False):
     return x,start,target
 
 
-def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None, higher_starts=None, carry_start=False, step_offset=0, state_lesson=None, empty_starts=None, continuations=None, carry_across=False, reader_factory=None):
+def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None, higher_starts=None, carry_start=False, step_offset=0, state_lesson=None, empty_starts=None, continuations=None, carry_across=False, reader_factory=None, size_examples=None):
     torch.manual_seed(40981+seed)
     batch_rng = torch.Generator(device='cuda').manual_seed(90176+seed)
     delay_rng = np.random.default_rng(98211+seed)
@@ -55,6 +55,7 @@ def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None
     repeated = training_arrays(arrivals,seed,arm,True) if arrivals is not None else None
     higher = training_arrays(higher_starts,seed,arm) if higher_starts is not None else None
     empty = training_arrays(empty_starts,seed,arm) if empty_starts is not None else None
+    size_practice = training_arrays(size_examples,seed,arm) if size_examples is not None else None
     if continuations is not None:
         clips, starts, ends = (torch.cat([a,b]) for a,b in zip(single,higher))
         records = continuations[continuations[:,0] == seed,1:]
@@ -73,6 +74,8 @@ def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None
             x,start,target = higher
         if empty is not None and step%16==3:
             x,start,target = empty
+        if size_practice is not None and step%8==5:
+            x,start,target = size_practice
         layout = torch.randint(len(x),(64,),device='cuda',generator=batch_rng)
         case = torch.randint(x.shape[1],(64,),device='cuda',generator=batch_rng)
         sequence = x[layout,case]

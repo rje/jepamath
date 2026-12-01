@@ -16,17 +16,20 @@ def load(path,shape):
 if __name__=='__main__':
     p=ArgumentParser()
     for name in ('single','reversals','arrivals','higher','dest'):p.add_argument(name,type=Path)
+    p.add_argument('--reusable',action='store_true')
     a=p.parse_args()
     single=load(a.single,(1024,2,4,27,3))
     reversals=load(a.reversals,(128,2,4,51,3))
     arrivals=load(a.arrivals,(128,2,4,51,3))
     higher=load(a.higher,(128,2,4,27,3))
     conditions=[('direct-with-four',higher,False),('carry-without-four',None,True),('carry-with-four',higher,True)]
+    if a.reusable:
+        conditions=[('decoder-only',higher,False),('aligned',higher,False)]
     for n,(name,exposure,carry) in enumerate(conditions):
         output=a.dest/name
         output.mkdir(parents=True,exist_ok=True)
         for seed in range(2):
             for arm in ('paired','shuffled','blind'):
                 fit(single,seed,arm,output,vary_delay=True,reversals=reversals,arrivals=arrivals,
-                    higher_starts=exposure,carry_start=carry,step_offset=n*18000)
+                    higher_starts=exposure,carry_start=carry,step_offset=n*18000,state_lesson=name if a.reusable else None)
     (a.dest/'fit.json').write_text(json.dumps(dict(steps_per_arm=3000,conditions=[c[0] for c in conditions],seeds=2,arms=3))+'\n')

@@ -16,11 +16,17 @@ class InventoryReader(nn.Module):
         self.recurrent = nn.GRU(3,32,batch_first=True)
         self.quantity = nn.Linear(32,1)
 
-    def forward(self, start, sequence):
+    def start_state(self, count):
+        return self.initial(count[:,None]).tanh()
+
+    def end_state(self, start, sequence):
         recurrent_start = torch.zeros_like(start) if self.carry_start else start
-        initial = self.initial(recurrent_start[:,None]).tanh()[None].contiguous()
+        initial = self.start_state(recurrent_start)[None].contiguous()
         _, hidden = self.recurrent(sequence,initial)
-        change = self.quantity(hidden[0])[:,0]
+        return hidden[0]
+
+    def forward(self, start, sequence):
+        change = self.quantity(self.end_state(start,sequence))[:,0]
         return start+change if self.carry_start else change
 
 
@@ -40,7 +46,7 @@ def training_arrays(arrays, seed, arm, two_transfers=False):
     return x,start,target
 
 
-def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None, higher_starts=None, carry_start=False, step_offset=0):
+def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None, higher_starts=None, carry_start=False, step_offset=0, state_lesson=None):
     torch.manual_seed(40981+seed)
     batch_rng = torch.Generator(device='cuda').manual_seed(90176+seed)
     delay_rng = np.random.default_rng(98211+seed)
@@ -67,8 +73,19 @@ def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None
             lead = sequence[:,:3].repeat(1,(before+2)//3,1)[:,:before]
             tail = sequence[:,-3:].repeat(1,(after+2)//3,1)[:,:after]
             sequence = torch.cat([lead,sequence,tail],dim=1)
-        pred = reader(start[layout,case],sequence)
-        loss = F.smooth_l1_loss(pred,target[layout,case])
+        observed_start = start[layout,case]
+        observed_end = target[layout,case]
+        if state_lesson and not use_reversal:
+            final_state = reader.end_state(observed_start,sequence)
+            loss = F.smooth_l1_loss(reader.quantity(final_state)[:,0],observed_end)
+            quantities = torch.cat([observed_start,observed_end])
+            canonical = reader.start_state(quantities)
+            loss = loss + F.smooth_l1_loss(reader.quantity(canonical)[:,0],quantities)
+            if state_lesson == 'aligned':
+                loss = loss + F.mse_loss(final_state,canonical[len(observed_start):].detach())
+        else:
+            pred = reader(observed_start,sequence)
+            loss = F.smooth_l1_loss(pred,observed_end)
         optim.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(reader.parameters(),1.)

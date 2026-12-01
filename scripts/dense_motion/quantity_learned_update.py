@@ -9,16 +9,19 @@ from torch.nn import functional as F
 
 
 class InventoryReader(nn.Module):
-    def __init__(self):
+    def __init__(self, carry_start=False):
         super().__init__()
+        self.carry_start = carry_start
         self.initial = nn.Linear(1,32)
         self.recurrent = nn.GRU(3,32,batch_first=True)
         self.quantity = nn.Linear(32,1)
 
     def forward(self, start, sequence):
-        initial = self.initial(start[:,None]).tanh()[None].contiguous()
+        recurrent_start = torch.zeros_like(start) if self.carry_start else start
+        initial = self.initial(recurrent_start[:,None]).tanh()[None].contiguous()
         _, hidden = self.recurrent(sequence,initial)
-        return self.quantity(hidden[0])[:,0]
+        change = self.quantity(hidden[0])[:,0]
+        return start+change if self.carry_start else change
 
 
 def training_arrays(arrays, seed, arm, two_transfers=False):
@@ -37,20 +40,23 @@ def training_arrays(arrays, seed, arm, two_transfers=False):
     return x,start,target
 
 
-def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None):
+def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None, higher_starts=None, carry_start=False, step_offset=0):
     torch.manual_seed(40981+seed)
     batch_rng = torch.Generator(device='cuda').manual_seed(90176+seed)
     delay_rng = np.random.default_rng(98211+seed)
     single = training_arrays(arrays,seed,arm)
     double = training_arrays(reversals,seed,arm,True) if reversals is not None else None
     repeated = training_arrays(arrivals,seed,arm,True) if arrivals is not None else None
-    reader = InventoryReader().cuda()
+    higher = training_arrays(higher_starts,seed,arm) if higher_starts is not None else None
+    reader = InventoryReader(carry_start=carry_start).cuda()
     optim = torch.optim.AdamW(reader.parameters(),lr=.001,weight_decay=.001)
     for step in range(1,3001):
         use_reversal = double is not None and step%2==0
         x,start,target = double if use_reversal else single
         if repeated is not None and step%4==0:
             x,start,target = repeated
+        if higher is not None and step%8==1:
+            x,start,target = higher
         layout = torch.randint(len(x),(64,),device='cuda',generator=batch_rng)
         case = torch.randint(4,(64,),device='cuda',generator=batch_rng)
         sequence = x[layout,case]
@@ -68,7 +74,7 @@ def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None
         torch.nn.utils.clip_grad_norm_(reader.parameters(),1.)
         optim.step()
         if step%500==0:
-            print('update_step', (seed*3+('paired','shuffled','blind').index(arm))*3000+step, seed,arm,float(loss.detach()),flush=True)
+            print('update_step', step_offset+(seed*3+('paired','shuffled','blind').index(arm))*3000+step, seed,arm,float(loss.detach()),flush=True)
     torch.save(reader.cpu().state_dict(),dest/f'{arm}{seed}.pt')
 
 

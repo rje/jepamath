@@ -5,8 +5,6 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 import torch
-from dense_motion.quantity_real_insert_source import read
-from dense_motion.quantity_scene_stock_exam import networks
 
 
 def small(frame):
@@ -29,6 +27,8 @@ def canvases(piece,empty,site):
 
 @torch.inference_mode()
 def audit(data,out):
+    from dense_motion.quantity_real_insert_source import read
+    from dense_motion.quantity_scene_stock_exam import networks
     torch.set_num_threads(1);nets=networks(out/'results')
     manifest=json.loads((out/'verified-table-files.json').read_text())
     rows=[]

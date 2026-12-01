@@ -32,9 +32,12 @@ def one(root,p,path):
             probs[a+1,pick]=predictions(fitted(root,1226-p,s,arm),raw[pick],native[pick],visible[pick])
     flags=np.ones((2,2,2,5,2),bool);queries=np.zeros((*flags.shape,3),int)
     labels=np.zeros((2,2,2,5,4),int)
+    counting=np.zeros((2,2,2,5,2,4),int)
     for g,q,t in np.ndindex(2,2,2):
         f=render(ident,c,k,4,settings(101+c,k,4,False),coatings(ident,c,k,False)[q],sign=t,
                  strength=.48,early_rotation=True,chain_arrangement=('open','folded')[g],fold_clearance=True)
+        counts=np.full((2,8,5,2),-1,int)
+        exact=np.zeros_like(counts,bool)
         for s,w in np.ndindex(2,8):
             r=rows[g,0,q,t,s,0,w];end=rows[g,0,q,t,s,1,w]
             select=(keys[:,:5]==[g,s,q,t,w]).all(1)
@@ -48,23 +51,36 @@ def one(root,p,path):
             possible=graph(r);active=r['active_y']
             centers,_,_=observe(home,f['movies'][w],f['empty'],window(f),s)
             tracks=final_to_initial(centers)
-            fallback=result(end,graph(end)&end['frozen_join'])[0] if tracks is None else None
+            fallback=result(end,graph(end)&end['frozen_join']) if tracks is None else None
             for a,pick in enumerate(scores>0):
                 labels[g,s,q,a]+=[(active==0).sum(),((active==0)&~pick).sum(),(active==1).sum(),((active==1)&pick).sum()]
                 initial,group=result(r,possible&pick)
                 if tracks is None:
-                    last=fallback
+                    last,terminal=fallback
                 else:
                     terminal=group[tracks];pairs=np.transpose(np.triu_indices(end['n'],1))
                     last=result(dict(end,pair=pairs),terminal[pairs[:,0]]==terminal[pairs[:,1]])[0]
                 for d,m in enumerate((initial,last)):
                     flags[g,s,q,a,d]&=bool(m[0])
                     queries[g,s,q,a,d]+=m
+                    counts[s,w,a,d]=len(set(group if d==0 else terminal))
+                    exact[s,w,a,d]=bool(m[0])
+        physical=[rows[g,0,q,t,0,0,w]['tr'] for w in range(8)]
+        state=[np.diff(v)!=0 for v in physical]
+        pairs=[(a,b) for a in range(8) for b in range(8) if
+               np.sum(state[a]!=state[b])==1 and state[b].sum()==state[a].sum()+1]
+        assert len(pairs)==12 and (counts>=0).all()
+        for joined,split in pairs:
+            left=counts[:,joined];right=counts[:,split]
+            counting[g,:,q,:,:,0]+=(right-left)==1
+            counting[g,:,q,:,:,1]+=(left==len(set(physical[joined])))&(right==len(set(physical[split])))
+            counting[g,:,q,:,:,2]+=exact[:,joined]&exact[:,split]
+            counting[g,:,q,:,:,3]+=1
     with np.load(home/'repaint-onset-ceiling'/str(p)/path.name) as z:
         np.testing.assert_array_equal(flags[...,0,:],z['flags'][...,0,:])
         np.testing.assert_array_equal(queries[...,0,:,:],z['queries'][...,0,:,:])
     tmp=out.with_suffix('.tmp.npz')
-    np.savez_compressed(tmp,flags=flags,queries=queries,labels=labels)
+    np.savez_compressed(tmp,flags=flags,queries=queries,labels=labels,counting=counting)
     tmp.replace(out)
 
 
@@ -76,11 +92,11 @@ def run(root):
         with ProcessPoolExecutor(8) as pool:
             jobs=[pool.submit(one,root,p,path) for path in paths]
             for j in jobs:j.result()
-        groups={k:[] for k in ('flags','queries','labels')}
+        groups={k:[] for k in ('flags','queries','labels','counting')}
         for path in paths:
             with np.load(dst/path.name) as z:
                 for k in groups:groups[k].append(z[k])
-        f,q,labels=(np.stack(v) for v in groups.values())
+        f,q,labels,counting=(np.stack(v) for v in groups.values())
         n=len(paths);complete=f.all(-1).astype(int);totals=complete.sum(0);queries=q.sum((0,-2))
         gain=complete[...,movie,None]-complete
         frac=queries[...,0]/queries[...,2]
@@ -94,9 +110,10 @@ def run(root):
             retention=bool((gain.sum(0)[0,...,0]>=-2).all() and (gain.sum(0)[:,:,0,0]>=-2).all()))
         passed &= all(checks.values())
         banks[p]=dict(attempted=64,verified=n,complete=totals.tolist(),complete_of_attempted=(totals/64).tolist(),
-            queries=queries.tolist(),exact_by_pose=q.sum(0).tolist(),labels=labels.sum(0).tolist(),
+            queries=queries.tolist(),exact_by_pose=q.sum(0).tolist(),labels=labels.sum(0).tolist(),counting=counting.sum(0).tolist(),
             gain=diff.tolist(),interval=ci.tolist(),checks=checks)
-    (root/'training.json').write_text(json.dumps(dict(qualified=passed,arms=['original',*ARMS],banks=banks),indent=2)+'\n')
+    (root/'training.json').write_text(json.dumps(dict(qualified=passed,arms=['original',*ARMS],banks=banks,
+        counting=['increase_by_one','both_counts','both_partitions','comparisons']),indent=2)+'\n')
 
 
 if __name__=='__main__':

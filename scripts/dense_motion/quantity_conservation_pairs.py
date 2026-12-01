@@ -24,7 +24,7 @@ def mask_at(sprite, center):
 
 def build(bank,base,out):
     rng=np.random.default_rng(18409)
-    images=[];meta=[]
+    images=[];meta=[];destinations=[]
     for index,(scene,views) in enumerate(sorted(bank.items())):
         for view,paths in sorted(views.items()):
             background=read(base/paths[0])
@@ -56,11 +56,12 @@ def build(bank,base,out):
                 assert np.all(frames[0][mask_at(small,b)]==frames[1][mask_at(small,b)])
                 changed=[int(np.any(frame!=frames[2],axis=-1).sum()) for frame in frames[:2]]
                 assert changed[0]==changed[1]
+                destinations.append(b)
                 images.append(frames)
                 meta.append(dict(scene=scene,view=view,variant=rep,area=int(final.sum()),changed_pixels=changed[0],
                                  split='source_check' if index%4==0 else 'teach'))
     out.mkdir(parents=True,exist_ok=True)
-    np.savez_compressed(out/'matched.npz',rgb=np.array(images))
+    np.savez_compressed(out/'matched.npz',rgb=np.array(images),destination_yx=np.asarray(destinations))
     (out/'pairs.json').write_text(json.dumps(meta,indent=2))
     return meta
 

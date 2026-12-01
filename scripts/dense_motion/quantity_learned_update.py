@@ -40,13 +40,13 @@ def training_arrays(arrays, seed, arm, two_transfers=False):
         if two_transfers:
             perm = np.argsort(perm_rng.random((len(x),4)),axis=1)
         else:
-            flip = perm_rng.integers(0,2,size=(len(x),2)).repeat(2,axis=1)
-            perm = np.arange(4)[None,:]^flip
+            flip = perm_rng.integers(0,2,size=(len(x),x.shape[1]//2)).repeat(2,axis=1)
+            perm = np.arange(x.shape[1])[None,:]^flip
         target = target.gather(1,torch.as_tensor(perm,device='cuda'))
     return x,start,target
 
 
-def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None, higher_starts=None, carry_start=False, step_offset=0, state_lesson=None):
+def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None, higher_starts=None, carry_start=False, step_offset=0, state_lesson=None, empty_starts=None):
     torch.manual_seed(40981+seed)
     batch_rng = torch.Generator(device='cuda').manual_seed(90176+seed)
     delay_rng = np.random.default_rng(98211+seed)
@@ -54,6 +54,7 @@ def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None
     double = training_arrays(reversals,seed,arm,True) if reversals is not None else None
     repeated = training_arrays(arrivals,seed,arm,True) if arrivals is not None else None
     higher = training_arrays(higher_starts,seed,arm) if higher_starts is not None else None
+    empty = training_arrays(empty_starts,seed,arm) if empty_starts is not None else None
     reader = InventoryReader(carry_start=carry_start).cuda()
     optim = torch.optim.AdamW(reader.parameters(),lr=.001,weight_decay=.001)
     for step in range(1,3001):
@@ -63,8 +64,10 @@ def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None
             x,start,target = repeated
         if higher is not None and step%8==1:
             x,start,target = higher
+        if empty is not None and step%16==3:
+            x,start,target = empty
         layout = torch.randint(len(x),(64,),device='cuda',generator=batch_rng)
-        case = torch.randint(4,(64,),device='cuda',generator=batch_rng)
+        case = torch.randint(x.shape[1],(64,),device='cuda',generator=batch_rng)
         sequence = x[layout,case]
         if vary_delay and not use_reversal:
             total = int(delay_rng.integers(33))

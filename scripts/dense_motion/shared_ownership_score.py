@@ -9,7 +9,7 @@ from dense_motion.repaint_folded_transfer import load_rows
 from dense_motion.shared_ownership_fit import ARMS,logits,partition
 
 
-def readout(root,family,path):
+def readout(root,family,path,integrated=False):
     torch.set_num_threads(1)
     out=root/'evaluation'/family/path.name
     if out.exists():return
@@ -22,10 +22,18 @@ def readout(root,family,path):
     with np.load(path) as z:
         x,key,meta,physical=(z[k] for k in ('x','key','meta','owners'))
     by_seed=np.repeat(key[:,-2],np.diff(meta[:,0],prepend=0))
-    scores=np.empty((len(ARMS),len(x)),np.float32)
+    if integrated:
+        from dense_motion.integrated_ownership_fit import ARMS as arms,predict_logits
+        with np.load(path) as z:
+            assert tuple(z['banks'])==banks
+            legacy,shared=z['legacy'],z['shared']
+    else:arms=ARMS
+    scores=np.empty((len(arms),len(x)),np.float32)
     for s in (0,1):
         mask=by_seed==s
-        for a,arm in enumerate(ARMS):scores[a,mask]=logits(root,banks,s,arm,x[mask])
+        for a,arm in enumerate(arms):
+            if integrated:scores[a,mask]=predict_logits(root,banks,s,arm,x[mask],legacy[mask],shared[mask])
+            else:scores[a,mask]=logits(root,banks,s,arm,x[mask])
     lo=offset=0
     for (g,q,t,w,s,d),(hi,end,ntrue) in zip(key,meta,strict=True):
         ix=(g,q,t,w) if folded else (g,q)
@@ -51,15 +59,18 @@ def readout(root,family,path):
     tmp.replace(out)
 
 
-def run(root):
+def run(root,integrated=False):
+    if integrated:
+        from dense_motion.integrated_ownership_fit import ARMS as arms
+    else:arms=ARMS
     families=('mixed_dev','cylinder_dev','folded612','folded614')
-    files={f:sorted((root/'packed'/f).glob('*.npz')) for f in families}
+    files={f:sorted((root/('evidence' if integrated else 'packed')/f).glob('*.npz')) for f in families}
     assert [len(files[f]) for f in families]==[16,32,55,63]
     for f in families:(root/'evaluation'/f).mkdir(parents=True,exist_ok=True)
     with ProcessPoolExecutor(8) as pool:
-        jobs=[pool.submit(readout,root,f,p) for f in families for p in files[f]]
+        jobs=[pool.submit(readout,root,f,p,integrated) for f in families for p in files[f]]
         for j in jobs:j.result()
-    report=dict(arms=ARMS);checks={}
+    report=dict(arms=arms);checks={}
     for family in families:
         exact=[];counts=[];truth=[]
         for path in files[family]:
@@ -89,8 +100,24 @@ def run(root):
             checks[family+'_retention']=bool((full[...,0]>=previous-2).all())
             report[family]=dict(layouts=len(hits),complete=full.tolist(),previous=previous.tolist())
     report.update(checks=checks,qualified=all(checks.values()))
+    if integrated:
+        mix=np.array(report['mixed_dev']['complete']);cyl=np.array(report['cylinder_dev']['stock'])
+        base=np.array(report['cylinder_dev']['baseline'])
+        per_arm={}
+        for a,arm in enumerate(arms):
+            criteria=dict(mixed=bool((mix[:,a]>=12).all()),
+                cylinders=bool((cyl[...,a]>=.8*128).all() and (cyl[...,a]>=base-2).all()))
+            for f in ('folded612','folded614'):
+                b=report[f];z=np.array(b['complete'])[...,a]
+                criteria[f]=bool((z>=np.array(b['previous'])-2).all() and (z[1,:,1]>=.75*b['layouts']).all())
+            per_arm[arm]=criteria
+        incremental=dict(mixed_over_earlier=bool((mix[:,0]>=mix[:,1]+2).all()),
+            folds_over_newer=all((np.array(report[f]['complete'])[1,:,1,0]>=np.array(report[f]['complete'])[1,:,1,2]+2).all()
+                                 for f in ('folded612','folded614')))
+        eligible=[arm for arm in arms if all(per_arm[arm].values()) and (arm!='integrated' or all(incremental.values()))]
+        report.update(checks=per_arm,incremental=incremental,eligible=eligible,qualified=bool(eligible))
     (root/'training.json').write_text(json.dumps(report,indent=2)+'\n')
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('root',type=Path);run(p.parse_args().root)
+    p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--integrated',action='store_true');a=p.parse_args();run(a.root,a.integrated)

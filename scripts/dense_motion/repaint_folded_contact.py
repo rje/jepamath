@@ -34,27 +34,54 @@ def one(root,p,c,k):
     torch.set_num_threads(1)
     home=root.parent
     ident=p*1000000+c*200000+k*1000
-    archive=load_rows(home/'repaint-folded-teaching'/str(p)/f'{ident}.pkl.gz')
+    fresh=p==620
+    archive=None if fresh else load_rows(home/'repaint-folded-teaching'/str(p)/f'{ident}.pkl.gz')
+    entry=root/str(p)/f'{ident}.npz'
+    if fresh and entry.exists():
+        with np.load(entry) as z:
+            return ident,str(z['rejection']) or None,z['flags'],z['stats'],z['hits']
     detectors,limits=setup(home);fitted=students(home/'native-repaint-student')
     cuts=json.loads((home/'contact-unscreened-507/first-cuts.json').read_text())['all']
     flags=np.ones((2,2,2,4),bool)
     stats=np.zeros((*flags.shape,3),int)
     hits=np.zeros((2,2,2,4),int)
-    paint=settings(101+c,k,4,False)
+    paint=settings(101+c,k,4,fresh)
+    material=membership=None
     try:
         for g,shape in enumerate(('open','folded')):
-            for q,coat in enumerate(coatings(ident,c,k,False)):
+            for q,coat in enumerate(coatings(ident,c,k,fresh)):
                 args=(ident,c,k,4,paint,coat)
                 renderer=partial(trial,shape=shape)
                 f=renderer(*args);im=f['movies'][0,0]
                 assert (im==f['movies']).all()
-                passive=render(*args,sign=0,strength=.48,early_rotation=True,chain_arrangement=shape,fold_clearance=True)
+                passive_renderer=partial(render,sign=0,strength=.48,early_rotation=True,chain_arrangement=shape,fold_clearance=True)
+                passive=passive_renderer(*args)
+                if material is None:
+                    material=f['area']
+                np.testing.assert_allclose([f['area'],passive['area']],material,rtol=1e-12)
+                if fresh:
+                    caps=f['track_masks'][:,[0,4]]
+                    if (caps.sum((-1,-2))<12).any() or (caps.sum(2)>1).any():
+                        raise Reject('Initial or return cap footprint missing or overlapping')
                 np.testing.assert_array_equal(passive['movies'][:,0],f['movies'][:,0])
                 tr=owners(f)
                 if tr is None:
                     tr=painted_owners(f,*args[:3],paint,coat,renderer)
                 if (tr<0).any():
                     raise Reject('Unverified filmed ownership')
+                if fresh:
+                    passive_tr=owners(passive)
+                    if passive_tr is None:
+                        passive_tr=painted_owners(passive,ident,c,k,paint,coat,passive_renderer)
+                    if (passive_tr[0]<0).any():
+                        raise Reject('Missing passive initial membership')
+                    rel=tr[...,None]==tr[...,None,:]
+                    if membership is None:
+                        membership=rel[0].copy()
+                    if (not np.array_equal(membership,rel[0]) or not np.array_equal(rel[0],rel[1]) or
+                        not np.array_equal(rel[0],passive_tr[0,:,:,None]==passive_tr[0,:,None,:]) or
+                        len({world.tobytes() for world in rel[0]})!=8):
+                        raise Reject('Filmed memberships disagree')
                 returned={}
                 for cap in range(4):
                     for sign in (-1,1):
@@ -72,10 +99,13 @@ def one(root,p,c,k):
                     pixels=requested_pixels(masks,marks)
                     centers=np.asarray([np.argwhere(m).mean(0) for m in masks]).reshape(-1,2)
                     for w,caps in enumerate(f['cap_masks']):
-                        row=geometry(masks,centers,caps,tr[0,w]);old=archive[g,0,q,0,s,0,w]
-                        for key in ('pair','anchor','ov','area'):np.testing.assert_array_equal(row[key],old[key])
-                        for endpoint in (0,1):
-                            np.testing.assert_array_equal(tr[endpoint,w,:,None]==tr[endpoint,w],old['tr'][:,None]==old['tr'])
+                        row=geometry(masks,centers,caps,tr[0,w])
+                        if archive is not None:
+                            old=archive[g,0,q,0,s,0,w]
+                            for key in ('pair','anchor','ov','area'):
+                                np.testing.assert_array_equal(row[key],old[key])
+                            for endpoint in (0,1):
+                                np.testing.assert_array_equal(tr[endpoint,w,:,None]==tr[endpoint,w],old['tr'][:,None]==old['tr'])
                         contact=caps[:,pixels[:,0],pixels[:,1]].T
                         hit=np.where(contact.sum(1)==1,contact.argmax(1),-1)
                         for sign in (-1,1):
@@ -95,8 +125,14 @@ def one(root,p,c,k):
                                 flags[g,s,q,j]&=exact
                                 stats[g,s,q,j]+=[exact,count==len(set(tr[0,w])),1]
     except Reject as exc:
-        return ident,str(exc),np.zeros_like(flags),np.zeros_like(stats),np.zeros_like(hits)
-    return ident,None,flags,stats,hits
+        reason=str(exc);flags[:]=False;stats.fill(0);hits.fill(0)
+    else:
+        reason=''
+    if fresh:
+        tmp=entry.with_suffix('.tmp.npz')
+        np.savez_compressed(tmp,rejection=reason,flags=flags,stats=stats,hits=hits)
+        tmp.replace(entry)
+    return ident,reason or None,flags,stats,hits
 
 
 def run(root):
@@ -119,7 +155,32 @@ def run(root):
          contact_counts=['distinct_caps_hit','physical_caps','requested_contacts','trials']),indent=2)+'\n')
 
 
+def confirm(root):
+    assert json.loads((root/'pilot.json').read_text())['qualifies']
+    (root/'620').mkdir(exist_ok=True)
+    with ProcessPoolExecutor(10) as pool:
+        jobs=[pool.submit(one,root,620,c,k) for c,k in np.ndindex(4,16)]
+        ids,reasons,flags,stats,hits=zip(*(job.result() for job in jobs))
+    failed={i:v for i,v in zip(ids,reasons) if v}
+    f=np.stack(flags);score=f.sum(0);h=np.sum(hits,axis=0)
+    coverage=h[...,0]/h[...,1].clip(1)
+    delta=f[:,1,...,:1].astype(int)-f[:,1,...,1:]
+    geometry=f[:,1,...,0].astype(int)-f[:,0,...,0]
+    draws=np.random.default_rng(620).integers(64,size=(10000,64))
+    def compare(change):
+        lo,hi=np.quantile(change[draws].sum(1),[.025,.975],axis=0)
+        return dict(gain=change.sum(0).tolist(),lower=lo.tolist(),upper=hi.tolist())
+    ok=(len(failed)<=3 and (score[...,0]>=48).all() and (coverage>=.85).all()
+        and (geometry.sum(0)>=-5).all() and (delta.sum(0)>=16).all())
+    (root/'620.json').write_text(json.dumps(dict(attempted=64,verified=64-len(failed),rejected=failed,
+          qualifies=bool(ok),complete=score.tolist(),queries=np.sum(stats,axis=0).tolist(),
+          contact=h.tolist(),distinct_coverage=coverage.tolist(),
+          folded_vs_controls=compare(delta),folded_vs_open=compare(geometry)),indent=2)+'\n')
+
+
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     p.add_argument('root',type=Path)
-    run(p.parse_args().root)
+    p.add_argument('--confirm',action='store_true')
+    a=p.parse_args()
+    (confirm if a.confirm else run)(a.root)

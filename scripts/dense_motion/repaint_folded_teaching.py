@@ -23,15 +23,15 @@ from dense_motion.three_cap_assembly import Reject
 
 
 @torch.inference_mode()
-def stage(root, panel, camera, rank):
+def stage(root, panel, camera, rank, held_paint=False):
     torch.set_num_threads(1)
     ident = panel * 1000000 + camera * 200000 + rank * 1000
     dest = root / str(panel) / f'{ident}.pkl.gz'
     reject = dest.with_suffix('.rejected')
     if (dest.exists() and dest.with_suffix('.summary.npz').exists()) or reject.exists():
         return
-    paint = settings(101 + camera, rank, 4, False)
-    coats = coatings(ident, camera, rank, False)
+    paint = settings(101 + camera, rank, 4, held_paint)
+    coats = coatings(ident, camera, rank, held_paint)
     home = root.parent
     frozen = home / 'repaint-filmed-neighbors'
     arm = json.loads((frozen / 'training.json').read_text())['selected']

@@ -48,7 +48,7 @@ def run(root):
         jobs=[]
         for bank,folder in [(612,home/'repaint-forecast-pixels'),(614,home/'repaint-forecast-pixels'),
                             (630,home/'repaint-pixel-scale'),(632,home/'repaint-pixel-scale')]:
-            jobs.extend(pool.submit(film_hash,int(p.stem),bank) for p in (folder/str(bank)).glob('[0-9]*.npz'))
+            jobs.extend(pool.submit(film_hash,int(p.stem),bank) for p in (folder/str(bank)).glob('[0-9]*.npz') if p.stem.isdigit())
         for job in jobs:
             k,h=job.result();assert k not in hashes;hashes[k]=h
         jobs=[pool.submit(film_hash,int(p.stem),658) for p in paths['folded658']]

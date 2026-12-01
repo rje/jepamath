@@ -16,12 +16,12 @@ def owners(clip,departures):
     return np.where(gone.sum(0)==1,1+gone.argmax(0),0)
 
 
-def clips(home, family, p):
+def clips(home, family, p, *, held_paint=False):
     if family.startswith('folded'):
         bank=int(family[-3:]);ident=int(p.stem)
         c,k=divmod((ident-bank*1000000)//1000,200)
         for g,q,t in np.ndindex(2,2,2):
-            film=render(ident,c,k,4,settings(101+c,k,4,False),coatings(ident,c,k,False)[q],sign=t,
+            film=render(ident,c,k,4,settings(101+c,k,4,held_paint),coatings(ident,c,k,held_paint)[q],sign=t,
                         strength=.48,early_rotation=True,chain_arrangement=('open','folded')[g],fold_clearance=True)
             for w,clip in enumerate(film['movies']):
                 removals=(film['departures'][w],film['end_departures'][w])

@@ -12,10 +12,10 @@ from dense_motion.quantity_scene_stock import StockReader
 ORDER=['aligned0','shuffled0','aligned1','shuffled1','area step fit','area level fit']
 
 
-def networks(folder):
+def networks(folder,arms=('aligned','shuffled')):
     nets=[]
     for seed in (0,1):
-        for arm in ('aligned','shuffled'):
+        for arm in arms:
             net=StockReader().eval()
             net.load_state_dict(torch.load(folder/f'{seed}-{arm}.pt',weights_only=True,map_location='cpu'))
             nets.append(net)

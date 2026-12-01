@@ -40,10 +40,11 @@ def layout(data,row,nets):
     return np.array(readings),examples
 
 
-def run(data,out):
+def run(data,out,nets=None,order=None):
     torch.set_num_threads(1)
     manifest=json.loads((out/'verified-table-files.json').read_text())
-    nets=networks(out/'results');rows=[];views={}
+    if nets is None:nets=networks(out/'results')
+    rows=[];views={}
     for r in manifest:
         if r['split']!='validation':continue
         values,example=layout(data,r,nets)
@@ -65,7 +66,7 @@ def run(data,out):
                       objects_mae=abs(values[:,:,:,2]-truth).mean((0,1)).tolist(),
                       scenery_abs=abs(background).mean((0,1)).tolist(),
                       scenery_nonzero=(np.rint(background)!=0).mean((0,1)).tolist(),scenery_mean_layout_correlation=corr)
-    report=dict(order=['aligned0','shuffled0','aligned1','shuffled1'],conditions=['empty','original','objects','scenery'],views=views,rows=rows)
+    report=dict(order=order or ['aligned0','shuffled0','aligned1','shuffled1'],conditions=['empty','original','objects','scenery'],views=views,rows=rows)
     (out/'foreground.json').write_text(json.dumps(report,indent=2))
     print(views)
 

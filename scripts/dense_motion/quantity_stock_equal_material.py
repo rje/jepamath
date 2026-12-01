@@ -55,8 +55,10 @@ def render(bg,tex,ink,rng,j,common):
 
 
 @torch.inference_mode()
-def audit(data,out):
-    torch.set_num_threads(1);nets=networks(out/'results');rows=[]
+def audit(data,out,nets=None,order=None):
+    torch.set_num_threads(1)
+    if nets is None:nets=networks(out/'results')
+    rows=[]
     manifest=json.loads((out/'verified-table-files.json').read_text())
     for idx,r in enumerate(v for v in manifest if v['split']=='validation'):
         bg,tex,ink=donor(data,r)
@@ -78,7 +80,7 @@ def audit(data,out):
         views[v]=dict(n=len(x),order=(x[:,:,2]>x[:,:,1]).mean(0).tolist(),delta=(x[:,:,2]-x[:,:,1]).mean(0).tolist(),
                       conservation=(pred[:,:,0]==pred[:,:,1]).mean(0).tolist(),both=((pred[:,:,1]==stock+1)&(pred[:,:,2]==stock+4)).mean(0).tolist())
     passed=all(r['order'][i]>=.9 and r['conservation'][i]>=.9 and r['both'][i]>=.8 for r in views.values() for i in (0,2))
-    return dict(order=['aligned0','shuffled0','aligned1','shuffled1'],views=views,qualified=passed,rows=rows)
+    return dict(order=order or ['aligned0','shuffled0','aligned1','shuffled1'],views=views,qualified=passed,rows=rows)
 
 
 if __name__=='__main__':

@@ -26,14 +26,15 @@ def canvases(piece,empty,site):
 
 
 @torch.inference_mode()
-def audit(data,out):
+def audit(data,out,nets=None,split='train'):
     from dense_motion.quantity_real_insert_source import read
     from dense_motion.quantity_scene_stock_exam import networks
-    torch.set_num_threads(1);nets=networks(out/'results')
+    torch.set_num_threads(1)
+    if nets is None:nets=networks(out/'results')
     manifest=json.loads((out/'verified-table-files.json').read_text())
     rows=[]
     for row in manifest:
-        if row['split']!='train':continue
+        if row['split']!=split:continue
         empty=small(read(data/row['frames'][0]))
         for n in (0,1,2):
             piece=small(read(data/row['frames'][n]))
@@ -47,8 +48,9 @@ def audit(data,out):
     vals=np.array([r['pred'] for r in rows]);stock=np.array([r['stock'] for r in rows]);used=stock>0
     pred=np.rint(vals)
     zero_ok=bool((abs(vals[~used])<1e-5).all())
-    assert len(rows)==168 and zero_ok
-    summary=dict(n_layout_camera=14,unique_stock_views=42,empty_zero=zero_ok,
+    n_views=sum(r['split']==split for r in manifest)
+    assert len(rows)==12*n_views and zero_ok
+    summary=dict(n_layout_camera=n_views,unique_stock_views=3*n_views,empty_zero=zero_ok,
                  large_exact=(pred[used,:,0]==stock[used,None]).mean(0).tolist(),
                  four_exact=(pred[used,:,1]==4*stock[used,None]).mean(0).tolist(),
                  one_small_exact=(pred[used,:,2]==stock[used,None]).mean(0).tolist(),

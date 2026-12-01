@@ -26,7 +26,7 @@ def objective(logits,positive):
     return pos+F.softplus(neg).mean()
 
 
-def fit(folder,out,device='cuda',updates=2000):
+def fit(folder,out,device='cuda',updates=2000,model=SignedReader,criterion=objective):
     path=folder/'signed-frames.npz'
     assert hashlib.sha256(path.read_bytes()).hexdigest()=='b0ddd8dd142b9db042c61d453615c257ff0cdbd59d9556b90deffec7f303529d'
     with np.load(path) as f:
@@ -37,7 +37,7 @@ def fit(folder,out,device='cuda',updates=2000):
     for seed in (0,1):
         for arm,name in enumerate(('aligned','shuffled')):
             torch.manual_seed(7101+seed);rng=np.random.default_rng(7831+seed)
-            net=SignedReader().to(device);opt=torch.optim.AdamW(net.parameters(),lr=.0005,weight_decay=.0001);log=[]
+            net=model().to(device);opt=torch.optim.AdamW(net.parameters(),lr=.0005,weight_decay=.0001);log=[]
             for step in range(1,updates+1):
                 sign=rng.integers(-2,3,16);view=rng.integers(2,size=16)
                 idx=np.array([rng.choice(groups[v,max(1,abs(d))]) for v,d in zip(view,sign)])
@@ -51,7 +51,7 @@ def fit(folder,out,device='cuda',updates=2000):
                 b=observe(scenes[g,view,prev]);a=observe(scenes[g,view,next_]);bg=(scenes[g,view,0]*gain).clamp(0,1)
                 mark=target[other[idx] if arm else idx]
                 positive=torch.stack([mark&torch.tensor(rule,device=device)[:,None,None] for rule in (sign>0,sign<0)],1)
-                loss=objective(net(b,a,bg),positive)
+                loss=criterion(net(b,a,bg),positive)
                 opt.zero_grad(set_to_none=True);loss.backward();torch.nn.utils.clip_grad_norm_(net.parameters(),10);opt.step()
                 if step%250==0 or step==updates:
                     val=float(loss.detach());assert np.isfinite(val);log.append([step,val])

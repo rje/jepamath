@@ -26,7 +26,7 @@ def networks(folder,arms=('aligned','shuffled')):
 def evaluate(source,manifest,split,nets,slopes):
     rows=[r for r in manifest if r['split']==split]
     order=np.random.default_rng(1050).permutation(len(rows)*11)
-    result=np.zeros((len(rows),len(ORDER),11))
+    result=np.zeros((len(rows),len(nets)+2,11))
     areas=np.zeros((len(rows),11))
     refs=[read(source/r['frames'][0]) for r in rows]
     for i in order:

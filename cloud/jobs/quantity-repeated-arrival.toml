@@ -1,0 +1,43 @@
+[job]
+name = "quantity-repeated-arrival"
+command = 'PYTHONPATH=scripts python -m dense_motion.quantity_learned_update "$DATA/fit/train.npz" "$RUN_DIR" --vary-delay --reversals "$DATA/reversals/two.npz" --arrivals "$DATA/arrivals/two.npz"'
+setup = []
+progress_regex = 'update_step (\d+)'
+
+[[data]]
+remote = "data/quantity-learned-update-v1"
+local = "fit"
+
+[[data]]
+remote = "data/quantity-reversal-lesson-v1"
+local = "reversals"
+
+[[data]]
+remote = "data/quantity-repeated-arrival-v1"
+local = "arrivals"
+
+[machine]
+gpus = ["RTX 3090", "RTX 4090"]
+max_price_per_gpu = 0.35
+interruptible = false
+bid_multiplier = 1.25
+min_reliability = 0.98
+min_disk_gb = 32
+min_gpu_ram_gb = 20
+min_ram_gb = 16
+min_cpu_cores = 4
+min_inet_down_mbps = 300
+min_cuda = 12.6
+episode_hours = 0.30
+upload_gb = 0.002
+
+[budget]
+max_spend = 0.35
+max_hours = 0.9
+
+[watch]
+poll_s = 15
+boot_min = 10
+setup_grace_min = 12
+stall_min = 6
+max_failures = 0

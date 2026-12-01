@@ -37,17 +37,20 @@ def training_arrays(arrays, seed, arm, two_transfers=False):
     return x,start,target
 
 
-def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None):
+def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None):
     torch.manual_seed(40981+seed)
     batch_rng = torch.Generator(device='cuda').manual_seed(90176+seed)
     delay_rng = np.random.default_rng(98211+seed)
     single = training_arrays(arrays,seed,arm)
     double = training_arrays(reversals,seed,arm,True) if reversals is not None else None
+    repeated = training_arrays(arrivals,seed,arm,True) if arrivals is not None else None
     reader = InventoryReader().cuda()
     optim = torch.optim.AdamW(reader.parameters(),lr=.001,weight_decay=.001)
     for step in range(1,3001):
         use_reversal = double is not None and step%2==0
         x,start,target = double if use_reversal else single
+        if repeated is not None and step%4==0:
+            x,start,target = repeated
         layout = torch.randint(len(x),(64,),device='cuda',generator=batch_rng)
         case = torch.randint(4,(64,),device='cuda',generator=batch_rng)
         sequence = x[layout,case]
@@ -75,19 +78,26 @@ if __name__=='__main__':
     p.add_argument('destination',type=Path)
     p.add_argument('--vary-delay',action='store_true')
     p.add_argument('--reversals',type=Path)
+    p.add_argument('--arrivals',type=Path)
     a=p.parse_args()
     a.destination.mkdir(parents=True,exist_ok=True)
     with np.load(a.source) as source:
         arrays={key:source[key] for key in source.files}
     assert set(arrays)=={'x','start','target'} and arrays['x'].shape==(1024,2,4,27,3)
     assert all(np.isfinite(arr).all() for arr in arrays.values())
-    reversals=None
-    if a.reversals:
-        with np.load(a.reversals) as source:
-            reversals={key:source[key] for key in source.files}
-        assert set(reversals)=={'x','start','target'} and reversals['x'].shape==(128,2,4,51,3)
-        assert all(np.isfinite(arr).all() for arr in reversals.values())
+    def load_pairs(path):
+        if path is None:
+            return None
+        with np.load(path) as source:
+            pairs={key:source[key] for key in source.files}
+        assert set(pairs)=={'x','start','target'} and pairs['x'].shape==(128,2,4,51,3)
+        assert all(np.isfinite(arr).all() for arr in pairs.values())
+        return pairs
+    reversals=load_pairs(a.reversals)
+    arrivals=load_pairs(a.arrivals)
+    if arrivals is not None and reversals is None:
+        p.error('--arrivals requires the one-order reversal lesson')
     for seed in (0,1):
         for arm in ('paired','shuffled','blind'):
-            fit(arrays,seed,arm,a.destination,a.vary_delay,reversals)
+            fit(arrays,seed,arm,a.destination,a.vary_delay,reversals,arrivals)
     (a.destination/'fit.json').write_text(json.dumps(dict(layouts=len(arrays['x']),steps=3000,seeds=2,arms=3))+'\n')

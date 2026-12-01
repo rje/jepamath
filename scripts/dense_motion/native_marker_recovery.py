@@ -68,10 +68,15 @@ def movie_markers(heat,keep,cut):
     return (base,new),tally
 
 
+def nearby_pairs(centers):
+    pairs = [(a,b) for a,b in combinations(range(len(centers)),2)
+             if np.linalg.norm(centers[a]-centers[b])<=16.]
+    return np.asarray(pairs, dtype=int).reshape(-1,2)
+
+
 def geometry(masks,centers,caps,truth):
     n=len(masks)
-    pairs=np.array([(a,b) for a,b in combinations(range(n),2)
-                    if np.linalg.norm(centers[a]-centers[b])<=16.]).reshape(-1,2).astype(int)
+    pairs=nearby_pairs(centers)
     y,x=np.array([center(cap) for cap in caps]).T
     anchors=np.where(masks[:,y,x],np.arange(n)[:,None],-1).max(0,initial=-1)
     return dict(n=n,pair=pairs,anchor=anchors,ov=(masks[:,None]&caps).sum((2,3)),area=caps.sum((1,2)),tr=truth)

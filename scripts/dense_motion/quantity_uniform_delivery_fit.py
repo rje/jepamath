@@ -45,7 +45,10 @@ def fit(data,out,seed,arm):
         if (step+1)%500==0:
             losses.append(float(loss))
             print('operator_step',seed*9000+('structured','direct','shuffled').index(arm)*3000+step+1,flush=True)
-    torch.save(dict(weights=model.state_dict(),losses=losses),out/f'{arm}{seed}.pt')
+    path=out/f'{arm}{seed}.pt'
+    temp=path.with_suffix('.tmp')
+    torch.save(dict(weights=model.state_dict(),losses=losses),temp)
+    temp.replace(path)
 
 
 if __name__=='__main__':
@@ -56,4 +59,13 @@ if __name__=='__main__':
     assert x.shape==(128,3,4,51,128) and target.shape==(128,3,4,64) and initial.shape==(128,64)
     args.out.mkdir(parents=True,exist_ok=True)
     for seed in (0,1):
-        for arm in ('structured','direct','shuffled'):fit((x,target/32,initial),args.out,seed,arm)
+        for arm in ('structured','direct','shuffled'):
+            path=args.out/f'{arm}{seed}.pt'
+            if path.exists():
+                saved=torch.load(path,weights_only=True,map_location='cpu')
+                DeliveryForecast().load_state_dict(saved['weights'])
+                if len(saved['losses'])!=6 or not np.isfinite(saved['losses']).all():
+                    raise ValueError(f'Incomplete recovered fit: {path}')
+                print('Restored completed fit',path.name,flush=True)
+                continue
+            fit((x,target/32,initial),args.out,seed,arm)

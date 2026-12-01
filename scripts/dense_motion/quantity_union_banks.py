@@ -19,6 +19,8 @@ def collect(home, bank):
         prerequisite = home/'quantity-two-step-binary/development/decision.json'
     elif bank == 792:
         prerequisite = home/'quantity-context-density/independent/operation/decision.json'
+    elif bank == 798:
+        prerequisite = home/'quantity-movie-votes/independent/operation/decision.json'
     if not prerequisite.exists() or not json.loads(prerequisite.read_text())['qualified']:
         return
     root = home/f'quantity-binary-{bank}'
@@ -49,7 +51,7 @@ def collect(home, bank):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('home', type=Path)
-    parser.add_argument('bank',type=int,choices=[758,760,762,766,768,770,792],nargs='+')
+    parser.add_argument('bank',type=int,choices=[758,760,762,766,768,770,792,798],nargs='+')
     args = parser.parse_args()
     for bank in args.bank:
         collect(args.home.resolve(), bank)

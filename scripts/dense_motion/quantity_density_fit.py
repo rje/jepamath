@@ -16,10 +16,11 @@ def network():
     return nn.Sequential(*layers)
 
 
-def fit(data,out,context=False):
+def fit(data,out,context=False,high_stock=False):
     path=data/('contexts.npz' if context else 'patches.npz')
     digest=hashlib.sha256(path.read_bytes()).hexdigest()
-    assert digest==Path(__file__).with_name('context-inputs.sha256' if context else 'density-inputs.sha256').read_text().strip()
+    checksum='high-stock-inputs.sha256' if high_stock else ('context-inputs.sha256' if context else 'density-inputs.sha256')
+    assert digest==Path(__file__).with_name(checksum).read_text().strip()
     torch.set_num_threads(1)
     dev=torch.device('cuda')
     with np.load(path) as z:
@@ -63,4 +64,4 @@ def fit(data,out,context=False):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('data',type=Path);p.add_argument('--out',type=Path,required=True)
-    p.add_argument('--context',action='store_true');a=p.parse_args();fit(a.data,a.out,a.context)
+    p.add_argument('--context',action='store_true');p.add_argument('--high-stock',action='store_true');a=p.parse_args();fit(a.data,a.out,a.context or a.high_stock,a.high_stock)

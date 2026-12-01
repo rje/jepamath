@@ -65,7 +65,7 @@ def run(home,bank):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('home',type=Path)
-    parser.add_argument('banks',type=int,nargs='+',choices=[758,760,762,766,768])
+    parser.add_argument('banks',type=int,nargs='+',choices=[758,760,762,766,768,770])
     args=parser.parse_args()
     for bank in args.banks:
         run(args.home.resolve(),bank)

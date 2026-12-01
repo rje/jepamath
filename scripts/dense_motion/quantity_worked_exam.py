@@ -36,10 +36,10 @@ def setup(home,bank):
 
 
 @torch.inference_mode()
-def examine(home,bank):
+def examine(home,bank,data=None,dest=None):
     torch.set_num_threads(1)
     target=home/'quantity-worked-operation'
-    triplets,(demo,left,right,answers)=setup(home,bank)
+    triplets,(demo,left,right,answers)=data if data is not None else setup(home,bank)
     rng=np.random.default_rng(bank+3)
     swapped=rng.integers(0,2,len(triplets))
     hits=np.empty((len(triplets),2,3,2,2,len(METHODS)))
@@ -74,7 +74,8 @@ def examine(home,bank):
     accuracy=hits.mean(0);joint=hits.prod(axis=4).mean(0)
     avg=joint.mean(axis=(1,2));gain=avg[:,0]-avg[:,[1,4,5]].max(axis=1)
     good=bool((accuracy[...,0]>=.75).all() and (joint[...,0]>=.65).all() and (gain>=.20).all())
-    dest=target/('development' if bank==766 else 'independent');dest.mkdir(exist_ok=True)
+    if dest is None:dest=target/('development' if bank==766 else 'independent')
+    dest.mkdir(exist_ok=True)
     d=dict(qualified=good,bank=bank,layouts=24,quadruples=len(triplets),methods=METHODS,queries=QUERIES,worked=EXAMPLES,
            axes='seed, query, worked-example pair, meaning (plus or minus), method',accuracy=accuracy.tolist(),
            joint_axes='seed, query, worked-example pair, method',joint=joint.tolist(),gain=gain.tolist())

@@ -68,11 +68,15 @@ def prepare(root):
 class Update(nn.Module):
     def __init__(self):
         super().__init__()
-        self.net=nn.Sequential(nn.Linear(96,256),nn.GELU(),nn.Linear(256,128),nn.GELU(),nn.Linear(128,32))
+        self.net=self.network()
         self.register_buffer('center', torch.zeros(3,32))
         self.register_buffer('spread', torch.ones(3,32))
         self.register_buffer('offset', torch.zeros(32))
         self.register_buffer('scale',torch.ones(()))
+
+    @staticmethod
+    def network():
+        return nn.Sequential(nn.Linear(96,256),nn.GELU(),nn.Linear(256,128),nn.GELU(),nn.Linear(128,32))
 
     @torch.no_grad()
     def calibrate(self, e, targets):
@@ -87,7 +91,21 @@ class Update(nn.Module):
         return self.net(((inputs-self.center)/self.spread).flatten(-2))*self.scale+self.offset
 
 
-def fit(folder, out):
+class AffineUpdate(Update):
+    @staticmethod
+    def network():
+        return nn.Sequential(nn.Linear(64,128),nn.GELU(),nn.Linear(128,64),nn.GELU(),nn.Linear(64,32*33))
+
+    def forward(self,before,after,query):
+        events=(torch.stack((before,after),-2)-self.center[:2])/self.spread[:2]
+        coefficients=self.net(events.flatten(-2)).unflatten(-1,(32,33))
+        matrix=coefficients[...,:32]/(32**.5)
+        stock=(query-self.center[2])/self.spread[2]
+        result=(matrix@stock.unsqueeze(-1)).squeeze(-1)+coefficients[...,32]
+        return result*self.scale+self.offset
+
+
+def fit(folder, out, affine=False):
     path=folder/'operator.npz'
     lock=json.loads(Path(__file__).with_name('quantity-operator-lock.json').read_text())
     assert hashlib.sha256(path.read_bytes()).hexdigest()==lock[path.name]
@@ -105,7 +123,7 @@ def fit(folder, out):
             path=out/f'{seed}-{arm}.pt'
             if path.exists():continue
             torch.manual_seed(70021+seed)
-            net=Update().cuda();net.calibrate(e,y)
+            net=(AffineUpdate() if affine else Update()).cuda();net.calibrate(e,y)
             opt=torch.optim.AdamW(net.parameters(),lr=.0003,weight_decay=.01)
             for step,(st,ev,action,shift) in enumerate(zip(*draws,strict=True),1):
                 correct=action if arm=='proper' else (action+shift)%3
@@ -122,6 +140,6 @@ def fit(folder, out):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('folder',type=Path);p.add_argument('--out',type=Path)
-    a=p.parse_args()
-    if a.out:fit(a.folder,a.out)
+    p.add_argument('--affine',action='store_true');a=p.parse_args()
+    if a.out:fit(a.folder,a.out,a.affine)
     else:prepare(a.folder.resolve())

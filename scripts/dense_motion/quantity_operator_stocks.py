@@ -5,39 +5,44 @@ import numpy as np
 from scipy.ndimage import label
 from resize_lesson.render import build,scene,episode,RustBackend,jepamath_engine,downsample,Reject
 
+def render_states(base,row,order_seed,removals,keep,empty,source):
+    center=np.array(base.scene.box.center)
+    rr=row['r0'];order=np.random.default_rng(order_seed).permutation(len(rr))
+    sims=[]
+    sampled=(0,4,8,12,16)
+    radii=np.linspace(row['r0'],row['r1'],17)
+    for removed in removals:
+        for t in sampled:
+            items=[(center+x,r,'box') for j,(x,r) in enumerate(zip(np.array(row['xy'])[t],radii[t],strict=True)) if j not in order[:removed]]
+            sim=RustBackend(episode(base,'moving target',items),None);sim.step_to(.75);sims.append(sim.eng)
+    rgb,seg=jepamath_engine.render_batch(sims);frames=downsample(rgb,128).reshape(len(removals),5,128,128,3)
+    if 0 in removals:np.testing.assert_array_equal(frames[removals.index(0)],source)
+    reason=''
+    for j,(im,ids) in enumerate(zip(frames.reshape(-1,128,128,3),seg,strict=True)):
+        n=len(rr)-removals[j//5];small=ids[::ids.shape[0]//128,::ids.shape[1]//128]
+        mask=(abs(im.astype('i2')-empty).max(-1)>10)&keep
+        cc,_=label(mask,np.ones((3,3)));components=set(np.flatnonzero(np.bincount(cc.ravel())[1:]>=3)+1)
+        if len(components)!=n:reason='foreground separation';break
+        assigned=[]
+        for body in range(1,n+1):
+            core=(small==body)&keep
+            if core.sum()<8:reason='insufficient visible core';break
+            owners=set(np.unique(cc[core]))&components
+            if len(owners)!=1:reason='ambiguous separation';break
+            assigned.extend(owners)
+        if reason:break
+        if set(assigned)!=components:reason='shared visible component';break
+    return frames,reason
+
 def stage(args):
     root,bank,c,k=args;ident=bank*1000000+10000*c+k;p=root/'films'/f'{ident}.npz';bad=p.with_suffix('.rejected')
     if p.exists() or bad.exists():return
     try:data,meta,movies=build(ident,c,True,stock_counts=(2,2,3,3,4,4,5,5))
     except Reject as exc:bad.write_text(str(exc));return
-    base=scene(ident,c);center=np.array(base.scene.box.center);keep=data['box'].repeat(8,0).repeat(8,1)&~data['hopper']
+    base=scene(ident,c);keep=data['box'].repeat(8,0).repeat(8,1)&~data['hopper']
     films=[];reasons=[]
     for stock in range(2,8):
-        row=meta['meta'][stock];xy=np.array(row['xy'])[0];rr=row['r0'];order=np.random.default_rng([bank,ident,stock]).permutation(len(rr))
-        sims=[]
-        sampled=(0,4,8,12,16)
-        radii=np.linspace(row['r0'],row['r1'],17)
-        for removed in (2,1,0):
-            for t in sampled:
-                items=[(center+x,r,'box') for j,(x,r) in enumerate(zip(np.array(row['xy'])[t],radii[t],strict=True)) if j not in order[:removed]]
-                sim=RustBackend(episode(base,'moving target',items),None);sim.step_to(.75);sims.append(sim.eng)
-        rgb,seg=jepamath_engine.render_batch(sims);frames=downsample(rgb,128).reshape(3,5,128,128,3)
-        np.testing.assert_array_equal(frames[-1],movies[stock][1][::4])
-        reason=''
-        for j,(im,ids) in enumerate(zip(frames.reshape(-1,128,128,3),seg,strict=True)):
-            n=len(rr)-2+j//5;small=ids[::ids.shape[0]//128,::ids.shape[1]//128]
-            mask=(abs(im.astype('i2')-data['empty']).max(-1)>10)&keep
-            cc,_=label(mask,np.ones((3,3)));components=set(np.flatnonzero(np.bincount(cc.ravel())[1:]>=3)+1)
-            if len(components)!=n:reason='foreground separation';break
-            assigned=[]
-            for body in range(1,n+1):
-                core=(small==body)&keep
-                if core.sum()<8:reason='insufficient visible core';break
-                owners=set(np.unique(cc[core]))&components
-                if len(owners)!=1:reason='ambiguous separation';break
-                assigned.extend(owners)
-            if reason:break
-            if set(assigned)!=components:reason='shared visible component';break
+        frames,reason=render_states(base,meta['meta'][stock],[bank,ident,stock],(2,1,0),keep,data['empty'],movies[stock][1][::4])
         films.append(frames);reasons.append(reason)
     tmp=p.with_suffix('.tmp.npz')
     np.savez_compressed(tmp,frames=films,reason=reasons,empty=data['empty'],box=data['box'],hopper=data['hopper'],ring=data['ring']);tmp.replace(p)

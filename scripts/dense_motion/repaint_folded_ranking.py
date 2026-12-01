@@ -13,12 +13,14 @@ from dense_motion.repaint_folded_transfer import load_rows, trained
 
 
 @torch.inference_mode()
-def one(path, other):
+def one(path, other, *, include_subthreshold=False):
     torch.set_num_threads(1)
     rows=load_rows(path)
     ident=int(path.name.split('.')[0])
-    flags=np.ones((2,2,2,2,2,4),bool)
-    removed=np.zeros((2,2,2,2,4,3),int)
+    n_orders=5 if include_subthreshold else 4
+    flags=np.ones((2,2,2,2,2,n_orders),bool)
+    removed=np.zeros((2,2,2,2,n_orders,3),int)
+    relations=np.zeros((2,2,2,2,2,n_orders,6),int) if include_subthreshold else None
     for s in (0,1):
         group=[(key,r) for key,r in rows.items() if key[4]==s]
         counts=np.array([len(r['pair']) for _,r in group])
@@ -28,9 +30,9 @@ def one(path, other):
             x=torch.from_numpy(np.concatenate([r[key] for _,r in group]))
             net,=trained(path.parent.parent,(other,),s,head)
             logits.append(np.split(net(x).numpy(),cuts))
-        for ((g,a,q,_,_,_,_),r),prior,motion in zip(group,*logits,strict=True):
+        for ((g,a,q,_,_,d,_),r),prior,motion in zip(group,*logits,strict=True):
             possible=prior>0
-            indices=np.flatnonzero(possible)
+            indices=np.arange(len(possible)) if include_subthreshold else np.flatnonzero(possible)
             pairs=r['pair'][indices]
             # Assign fixed independent priorities to region-index pairs within a layout.
             # Restricting to its positive subset preserves the same priorities across worlds.
@@ -39,18 +41,26 @@ def one(path, other):
             spatial=r['x'][indices,0]
             orderings=(-prior[indices],spatial,priorities[tuple(pairs.T)])
             masks=[possible]
+            if include_subthreshold:
+                orderings=(-prior,-r['prior_x'][:,7],-r['prior_x'][:,8],spatial,priorities[tuple(pairs.T)])
+                masks=[]
             for scores in orderings:
                 retain=forest(r['n'],pairs,np.argsort(scores,kind='stable'))
                 allowed=np.zeros_like(possible)
                 allowed[indices[retain]]=True
                 masks.append(allowed)
-            assert len({m.sum() for m in masks[1:]}) == 1
+            assert len({m.sum() for m in (masks if include_subthreshold else masks[1:])}) == 1
             for i,mask in enumerate(masks):
+                if relations is not None:
+                    neg=r['prior_y']==0
+                    pos=r['prior_y']==1
+                    relations[g,a,s,q,d,i]+=[neg.sum(),pos.sum(),(mask&neg).sum(),(mask&pos).sum(),
+                                              (mask&pos&~possible).sum(),(mask&neg&~possible).sum()]
                 drop=possible&~mask
                 removed[g,a,s,q,i]+=[(drop&(r['prior_y']==v)).sum() for v in (0,1)]+[(drop&~np.isfinite(r['prior_y'])).sum()]
                 for j,joins in enumerate((r['frozen_join'],motion>0)):
                     flags[g,a,s,q,j,i]&=correct(r,joins&mask)
-    return flags,removed
+    return (flags,relations) if include_subthreshold else (flags,removed)
 
 
 def run(root):
@@ -87,7 +97,37 @@ def run(root):
                  removed_labels=['impossible','possible','unknown']),indent=2)+'\n')
 
 
+def all_candidates(root):
+    previous=json.loads((root/'ranking.json').read_text())
+    assert previous['selected'] is None
+    training=json.loads((root/'training.json').read_text())
+    qualifies=np.ones(3,bool)
+    summary={}
+    for p,other in ((612,614),(614,612)):
+        paths=sorted((root/str(p)).glob('*.pkl.gz'))
+        with ProcessPoolExecutor(8) as pool:
+            jobs=[pool.submit(one,path,other,include_subthreshold=True) for path in paths]
+            flags,relations=map(np.stack,zip(*(job.result() for job in jobs)))
+        score=flags.sum(0)
+        pos=np.array(previous['banks'][str(p)]['complete'])[...,0,1]
+        old=np.array(training['banks'][str(p)]['complete'])[...,0]
+        for j in range(3):
+            selected=score[...,0,j]
+            controls=score[1,0,:,:,0,3:]
+            qualifies[j]&=((selected>=.75*len(paths)).all() and (selected[0]>=old[0]-2).all()
+                          and (selected[1,0,:,0]>=pos[1,0,:,0]+6).all()
+                          and (selected[1,0,:,1]>=pos[1,0,:,1]-2).all()
+                          and (selected[1,0,:,:,None]>=controls+4).all())
+        summary[p]=dict(verified=len(paths),attempted=64,complete=score.tolist(),relations=relations.sum(0).tolist())
+    (root/'all-candidate-ranking.json').write_text(json.dumps(dict(qualified=qualifies.tolist(),banks=summary,
+          primary_movement='frozen',ordering=['material','center_minus_flanks','center','distance','random'],
+          relation_counts=['known_false','known_true','retained_false','retained_true','promoted_true','promoted_false']),
+          indent=2)+'\n')
+
+
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     p.add_argument('root',type=Path)
-    run(p.parse_args().root)
+    p.add_argument('--all-candidates',action='store_true')
+    a=p.parse_args()
+    (all_candidates if a.all_candidates else run)(a.root)

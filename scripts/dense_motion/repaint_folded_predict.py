@@ -20,7 +20,7 @@ from dense_motion.two_weak_probes import components
 
 
 @torch.inference_mode()
-def measure(home, clip, empty, keep, seed):
+def observe(home, clip, empty, keep, seed):
     if clip.dtype != np.uint8 or clip.shape != (5,128,128,3):
         raise ValueError('Expected five 128 by 128 RGB uint8 frames')
     if empty.dtype != np.uint8 or empty.shape != clip.shape[1:]:
@@ -36,6 +36,12 @@ def measure(home, clip, empty, keep, seed):
     masks=[changed_masks(im,empty,keep,locations(h,keep,'centroid',cut)) for im,h in zip(clip,heat,strict=True)]
     contrast=np.abs(clip.astype(np.int16)-empty).max(-1)
     centers,weighted=zip(*(weighted_points(m,delta) for m,delta in zip(masks,contrast,strict=True)))
+    return centers,weighted,contrast
+
+
+@torch.inference_mode()
+def measure(home, clip, empty, keep, seed):
+    centers,weighted,contrast=observe(home,clip,empty,keep,seed)
     out=[]
     for d,f in enumerate((0,4)):
         pos=centers[f]

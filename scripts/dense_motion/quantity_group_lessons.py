@@ -11,11 +11,17 @@ from dense_motion.quantity_density_exam import load_model
 from dense_motion.quantity_equal_groups import materials
 
 
-def tracks_from_maps(maps):
+def tracks_from_maps(maps,refine=False):
     points=[]
     for heat in maps:
         peak=(heat>=.4)&(maximum_filter(heat,5)==heat);cc,n=label(peak,np.ones((3,3)))
         positions=np.array(center_of_mass(peak,cc,range(1,n+1))).reshape(-1,2)
+        if refine:
+            for j,(cy,cx) in enumerate(positions):
+                y,x=int(round(cy)),int(round(cx))
+                y0,x0=max(0,y-3),max(0,x-3)
+                patch=heat[y0:y+4,x0:x+4]
+                positions[j]=np.array(center_of_mass(patch))+[y0,x0]
         if not len(positions) or len(points) and len(positions)!=len(points[0]):return None
         if points:
             _,order=linear_sum_assignment(cdist(points[-1],positions));positions=positions[order]

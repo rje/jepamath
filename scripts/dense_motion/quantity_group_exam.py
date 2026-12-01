@@ -54,7 +54,7 @@ METHODS=('observed','shuffled','still','displacement','copy total')
 
 @torch.inference_mode()
 def assess(args):
-    root,dest,ident=args;torch.set_num_threads(1);hits=np.zeros((2,2,2,len(METHODS)),bool);picked=[]
+    root,dest,ident,refine=args;torch.set_num_threads(1);hits=np.zeros((2,2,2,len(METHODS)),bool);picked=[]
     with np.load(dest/f'{ident}.npz') as data:
         for t,n in enumerate((6,8)):
             clips,truth,pos=[data[f'{k}{n}'] for k in ('movie','truth','positions')]
@@ -63,7 +63,7 @@ def assess(args):
                 heat=load_model(root.parent/'quantity-context-density','context',seed)(torch.tensor(x.reshape(-1,1,128,128))).square()[:,0].numpy().reshape(2,5,128,128)
                 for arm,frames in enumerate(heat):
                     for m,method in enumerate(METHODS):
-                        paths=tracks_from_maps(np.repeat(frames[:1],5,axis=0) if method=='still' else frames)
+                        paths=tracks_from_maps(np.repeat(frames[:1],5,axis=0) if method=='still' else frames,refine=refine)
                         pred=partition(root,paths,seed,method)
                         if method=='observed':
                             picked.append(dict(total=n,seed=seed,arrangement=arm,predicted=[] if pred is None else np.bincount(pred).tolist()))
@@ -73,19 +73,32 @@ def assess(args):
     return hits,picked
 
 
-def exam(home,bank):
-    root=home/'quantity-group-lessons';dest=root/('development' if bank==804 else 'independent')
+def exam(home,bank,refine=False):
+    root=home/'quantity-group-lessons';study=home/'quantity-group-refined' if refine else root
+    dest=study/('development' if bank==804 else 'independent')
     scenes=dest/'movies';scenes.mkdir(parents=True,exist_ok=True);selected=[]
     with ProcessPoolExecutor(4) as pool:
         all_ids=list(pool.map(make_one,[(scenes,bank,c,k) for c in range(4) for k in range(12)]))
         for c in range(4):selected.extend([i for i in all_ids[12*c:12*c+12] if i is not None][:6])
         if len(selected)!=24:
             (dest/'decision.json').write_text(json.dumps(dict(qualified=False,reason='insufficient physical layouts'))+'\n');return False
-        results=list(pool.map(assess,[(root,scenes,i) for i in selected]))
+        results=list(pool.map(assess,[(root,scenes,i,refine) for i in selected]))
     hits=np.stack([v for v,_ in results]);both=hits.all(axis=3);joint=both.mean(0)
     cells=both.reshape(4,6,2,2,len(METHODS)).mean(1)
     good=bool((joint[...,0]>=.75).all() and (cells[[1,3],...,0]>=.75).all() and (joint[...,0]-joint[...,1]>=.25).all())
-    d=dict(qualified=good,layouts=selected,methods=METHODS,axes='total six/eight, seed, method',joint=joint.tolist(),
+    comparisons=None
+    if refine:
+        if bank==804:
+            original=json.loads((root/'development/decision.json').read_text())
+            assert original['layouts']==selected
+            old=np.array(original['joint'])[...,0]
+        else:
+            with ProcessPoolExecutor(4) as pool:
+                prior=list(pool.map(assess,[(root,scenes,i,False) for i in selected]))
+            old=np.stack([v for v,_ in prior]).all(axis=3).mean(0)[...,0]
+        comparisons=np.rint((joint[...,0]-old)*len(selected)).astype(int)
+        if bank==804:good=good and bool((comparisons[0]>=0).all() and (comparisons[1]>=[2,1]).all())
+    d=dict(qualified=good,additional_correct=None if comparisons is None else comparisons.tolist(),layouts=selected,methods=METHODS,axes='total six/eight, seed, method',joint=joint.tolist(),
            by_palette=cells.tolist(),by_arrangement=hits.mean(0).tolist(),predictions=[p for _,p in results])
     (dest/'decision.json').write_text(json.dumps(d,indent=2)+'\n')
     np.savez_compressed(dest/'layout-scores.npz',hits=hits,ids=selected)
@@ -94,5 +107,5 @@ def exam(home,bank):
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('home',type=Path);a=p.parse_args()
-    if exam(a.home.resolve(),804):exam(a.home.resolve(),806)
+    p=argparse.ArgumentParser();p.add_argument('home',type=Path);p.add_argument('--refine',action='store_true');a=p.parse_args()
+    if exam(a.home.resolve(),804,a.refine):exam(a.home.resolve(),810 if a.refine else 806,a.refine)

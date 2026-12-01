@@ -18,25 +18,29 @@ SETS=[[0,1,2],[0,3,4]]
 QUERY=[(5,2),(4,1)]
 
 
-def physical_triple(home,rng,cell,op,a,b):
+def physical_clip(rng,cell,op,a,b):
     total=a+b if op=='plus' else a if op=='minus' else a*b
-    # The grouping renderer needs equal groups; union/removal only need the underlying tiles.
     ng=a if op=='times' else 1
     result=materials(rng,total,cell,group_counts=(ng,ng),require_distinct_motion=False)
-    if result is None:return np.full((2,3),-1),None
+    if result is None:return None,None
     full=result[0][0,0];empty=result[-1]
     if op=='times':
-        clip=deliveries(rng,result,empty)
-        if clip is None:return np.full((2,3),-1),None
-        return np.array([arrival_read(home,clip,empty,s) for s in (0,1)]),clip
+        return deliveries(rng,result,empty),empty
     regions,n=label(np.any(full!=empty,axis=-1),np.ones((3,3)))
-    if n!=total:return np.full((2,3),-1),None
+    if n!=total:return None,empty
     chosen=rng.choice(np.arange(1,n+1),b,replace=False)
     bundle=np.isin(regions,chosen)[...,None]
     right=np.where(bundle,full,empty);rest=np.where(bundle,empty,full)
-    roles=np.stack((rest,right,full) if op=='plus' else (full,right,rest))
-    counts=[[observe(home,im[None],empty,s) for im in roles] for s in (0,1)]
-    return np.array(counts),roles
+    return np.stack((rest,right,full) if op=='plus' else (full,right,rest)),empty
+
+
+def physical_triple(home,rng,cell,op,a,b):
+    clip,empty=physical_clip(rng,cell,op,a,b)
+    if clip is None:return np.full((2,3),-1),None
+    if op=='times':
+        return np.array([arrival_read(home,clip,empty,s) for s in (0,1)]),clip
+    counts=[[observe(home,im[None],empty,s) for im in clip] for s in (0,1)]
+    return np.array(counts),clip
 
 
 def one(args):

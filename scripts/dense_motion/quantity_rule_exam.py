@@ -25,6 +25,12 @@ def material(home, bank):
 
 @torch.inference_mode()
 def exam(home,bank):
+    exposure = bank in (898,900)
+    prior = None
+    if bank==900:
+        prior = json.loads((home/'quantity-sign-898/decision.json').read_text())['arm_pass']
+        if not any(prior.values()):
+            return
     if bank==894 and not json.loads((home/'quantity-sign-892/decision.json').read_text())['qualified']:
         return
     dest,ids,decks = material(home,bank)
@@ -34,6 +40,8 @@ def exam(home,bank):
     indices = np.array([[i,*[rng.choice(np.flatnonzero(cset==z)) for z in rng.permutation([c for c in range(4) if c!=cell])]]
                        for i,cell in enumerate(cset)])
     joint,selected,individual,responses = [],[],[],[]
+    arms = ('neither','left','right','both') if exposure else ('worked','shuffled')
+    root = home/('quantity-rule-exposure' if exposure else 'quantity-rule-small')
     for s in (0,1):
         cal,left,right,out = [decks[ix,s] for ix in indices.T]
         calc = frozen_operations(home,s)
@@ -47,9 +55,9 @@ def exam(home,bank):
         pair = np.stack(worked,2)
         weights = []
         arm_choices = []
-        for arm in ('worked','shuffled'):
+        for arm in arms:
             m=Controller().eval()
-            m.load_state_dict(torch.load(home/'quantity-rule-small/results'/f'{s}-{arm}.pt',map_location='cpu',weights_only=True))
+            m.load_state_dict(torch.load(root/'results'/f'{s}-{arm}.pt',map_location='cpu',weights_only=True))
             picked=choices(m(torch.tensor(pair.reshape(-1,2,3),dtype=torch.float32))).reshape(-1,2).numpy()
             arm_choices.append(picked)
             weights.append(np.eye(18)[picked])
@@ -74,10 +82,18 @@ def exam(home,bank):
     h=np.array(joint);v=h.mean(1);pal=np.stack([h[:,cset==c].mean(1) for c in range(4)],1)
     # The first two slots in the generic factorization are ++ with left or right reuse.
     decisions=np.array(selected)
-    d=dict(qualified=bool(v[...,[0,2]].min()>=.75 and pal[:,[1,3]][...,[0,2]].min()>=.75 and (v[...,0]-v[...,1]).min()>=.25),
-           queries=queries,layout_ids=ids.tolist(),methods=['learned','shuffled','supplied search','given program'],
+    if exposure:
+        passed = {arm: bool(v[...,[i,-2,-1]].min()>=.75 and pal[:,[1,3]][...,[i,-2,-1]].min()>=.75
+                            and (v[...,i]-v[...,0]).min()>=.25 and (prior is None or prior[arm]))
+                  for i,arm in enumerate(arms) if i}
+        qualified = passed['left'] and passed['right']
+    else:
+        passed = {}
+        qualified = bool(v[...,[0,2]].min()>=.75 and pal[:,[1,3]][...,[0,2]].min()>=.75 and (v[...,0]-v[...,1]).min()>=.25)
+    d=dict(qualified=qualified,arm_pass=passed,
+           queries=queries,layout_ids=ids.tolist(),methods=[*(arms if exposure else ('learned','shuffled')),'supplied search','given program'],
            axes='seed, query, method',joint=v.tolist(),by_camera=pal.tolist(),by_rule=np.array(individual).mean(1).tolist(),
-           programs=PROGRAMS,choice_counts=[[[np.bincount(decisions[s,arm,:,r],minlength=18).tolist() for r in range(2)] for arm in (0,1)] for s in (0,1)],
+           programs=PROGRAMS,choice_counts=[[[np.bincount(decisions[s,arm,:,r],minlength=18).tolist() for r in range(2)] for arm in range(len(arms))] for s in (0,1)],
            first_layout_outputs=np.where(np.isfinite(np.array(responses)[:,:,0]),np.array(responses)[:,:,0],-1).tolist())
     np.savez_compressed(dest/'scores.npz',joint=h,individual=individual,selected=selected,responses=responses)
     (dest/'decision.json').write_text(json.dumps(d,indent=2))

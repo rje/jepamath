@@ -11,11 +11,14 @@ from dense_motion.covered_assemblies import model,BindingModel,patches,patch_sco
 ARMS=('start','reference','mixed')
 
 
-def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False,require_cap_visibility=True,steady_phase=False,turn_scale=1.,all_departures=False,contact=None,lateral_nudge=0,oblique_angle=0.,early_rotation=False,more_poses=False,capture_high=False,chain_arrangement=None,fold_clearance=False,individual_link_evidence=False,record_positions=False,reverse_last_release=False):
+def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False,require_cap_visibility=True,steady_phase=False,turn_scale=1.,all_departures=False,contact=None,lateral_nudge=0,oblique_angle=0.,early_rotation=False,more_poses=False,capture_high=False,chain_arrangement=None,fold_clearance=False,individual_link_evidence=False,record_positions=False,reverse_last_release=False,release_bend=None,isolated_cap_masks=False):
     if oblique_angle and (lateral_nudge or not np.isfinite(oblique_angle) or abs(oblique_angle)>=90):
         raise ValueError('oblique angle must be between -90 and 90 degrees')
     if (lateral_nudge or oblique_angle) and (lateral_nudge not in (-1,0,1) or not nudge or expansion is not None or contact is not None):
         raise ValueError('lateral nudge requires an independently moving ordinary assembly')
+    if release_bend is not None and (release_bend not in ('common','opposed') or reverse_last_release
+                                     or chain_arrangement is None or not lateral_nudge or steady_phase):
+        raise ValueError('Release bends require lateral paired-chain movies on the ordinary phase schedule')
     if reverse_last_release and (chain_arrangement is None or not lateral_nudge):
         raise ValueError('Reversing the final release requires a lateral paired-chain movie')
     if contact is not None:
@@ -68,6 +71,7 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
     if capture_high:
         meta["empty_high"]=render_rows(b,[[]],height,output_size=256)[0]
         high_movies=[]
+    isolated_masks=[]
     movies=[];departures=[];material=[];cap_masks=[];track_masks=[];without_links=[];final_removals=[];pose_lifts=[]
     individual_views=[]
     recorded_positions=[]
@@ -109,13 +113,23 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
                     sideways=lateral_nudge*perpendicular
                     if reverse_last_release:
                         sideways[-1]*=-1
+                if release_bend is not None and phase>.5:
+                    # Integrate two equal increments in the assembly frame, each
+                    # following the current common rotation in world coordinates.
+                    right_angle=sideways[:,[1,0]]*[-1,1]
+                    if release_bend=='opposed':
+                        right_angle[-1]*=-1
+                    sideways=(.5*sideways+(phase-.5)*right_angle)/phase
                 offset=np.zeros_like(points)
                 for j,parent in enumerate(parents):
                     offset[j+1]=offset[parent]+sideways[j]-radial[j]
                 points+=offset-offset.mean(0)
                 relative=points[1:]-points[parents]-(2*radius+gaps)[:,None]*axes
                 np.testing.assert_allclose(relative,sideways,atol=1e-12)
-                np.testing.assert_allclose(np.linalg.norm(relative,axis=1),np.linalg.norm(radial,axis=1),atol=1e-12)
+                expected_length=np.linalg.norm(radial,axis=1)
+                if release_bend is not None and phase>.5:
+                    expected_length*=np.hypot(.5,phase-.5)/phase
+                np.testing.assert_allclose(np.linalg.norm(relative,axis=1),expected_length,atol=1e-12)
             if contact is not None:
                 points=points-time/4*movement
                 if target>=0:
@@ -147,6 +161,9 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
                 lifted=[[v for k,v in zip(keys,shapes,strict=True) if k!=removed] for removed in range(groups)]
                 final_removals.append(render_rows(b,lifted,height))
         raw=render_rows(b,stages+without+after,height);frames=raw[:num_frames]
+        if isolated_cap_masks:
+            single=render_rows(b,[[cap] for stage in stages for cap in stage[:n]],height)
+            isolated_masks.append((np.abs(single.astype(np.int16)-empty).max(-1)>10).reshape(num_frames,n,128,128))
         if capture_high:
             high_movies.append(render_rows(b,stages,height,output_size=256))
         visible=abs(frames[:,None].astype(np.int16)-raw[num_frames:num_frames*(n+1)].reshape(num_frames,n,128,128,3)).max(-1)>10
@@ -166,6 +183,7 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
     if expansion=='matched':
         if np.max(abs(np.asarray(edge_paths)[1:]-edge_paths[1]))>1e-12:raise AssertionError('physical endpoints differ')
         if np.any(np.asarray(edge_masks)[1:]!=edge_masks[1]):raise Reject('endpoint masks differ')
+    if isolated_cap_masks:meta['isolated_cap_masks']=np.stack(isolated_masks)
     if capture_high:meta['movies_high']=np.stack(high_movies)
     if all_departures:meta['pose_lifts']=pose_lifts
     if cap_evidence:meta['cap_masks']=np.stack(cap_masks)

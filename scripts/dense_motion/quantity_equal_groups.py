@@ -12,7 +12,7 @@ from dense_motion.quantity_density_exam import load_model
 from dense_motion.quantity_flat_tiles import PALETTES
 
 
-def materials(rng,n,cell,removal_rng=None,group_counts=None):
+def materials(rng,n,cell,removal_rng=None,group_counts=None,require_distinct_motion=True):
     base_color,piece_color=PALETTES[cell];empty=np.full((128,128,3),base_color,dtype='u1')
     for _ in range(60):
         ratio=rng.uniform(.8,1.5,n);weights=rng.uniform(.7,1.4,n);areas=weights/weights.sum()*rng.uniform(200,330)
@@ -59,7 +59,7 @@ def materials(rng,n,cell,removal_rng=None,group_counts=None):
             clips=np.array(clips)
             np.testing.assert_array_equal(clips[0,[0,4]],clips[1,[0,4]])
             np.testing.assert_array_equal(clips[:,0],clips[:,4])
-            assert np.any(clips[0,2]!=clips[1,2])
+            if require_distinct_motion and not np.any(clips[0,2]!=clips[1,2]):continue
             if removal_rng is not None:return clips,np.array(removed),empty
             return clips,np.array(labels),centers[:,::-1],empty
     return None

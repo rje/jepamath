@@ -21,10 +21,11 @@ class InventoryReader(nn.Module):
         return self.quantity(hidden[0])[:,0]
 
 
-def fit(arrays, seed, arm, dest):
+def fit(arrays, seed, arm, dest, vary_delay=False):
     torch.manual_seed(40981+seed)
     batch_rng = torch.Generator(device='cuda').manual_seed(90176+seed)
     x, start, target = [torch.as_tensor(arrays[key][:,seed],device='cuda',dtype=torch.float32) for key in ('x','start','target')]
+    delay_rng = np.random.default_rng(98211+seed)
     n = len(x)
     if arm=='blind':
         x = x.clone()
@@ -39,7 +40,15 @@ def fit(arrays, seed, arm, dest):
     for step in range(1,3001):
         layout = torch.randint(n,(64,),device='cuda',generator=batch_rng)
         case = torch.randint(4,(64,),device='cuda',generator=batch_rng)
-        pred = reader(start[layout,case],x[layout,case])
+        sequence = x[layout,case]
+        if vary_delay:
+            total = int(delay_rng.integers(33))
+            before = int(delay_rng.integers(total+1))
+            after = total-before
+            lead = sequence[:,:3].repeat(1,(before+2)//3,1)[:,:before]
+            tail = sequence[:,-3:].repeat(1,(after+2)//3,1)[:,:after]
+            sequence = torch.cat([lead,sequence,tail],dim=1)
+        pred = reader(start[layout,case],sequence)
         loss = F.smooth_l1_loss(pred,target[layout,case])
         optim.zero_grad(set_to_none=True)
         loss.backward()
@@ -54,6 +63,7 @@ if __name__=='__main__':
     p=ArgumentParser()
     p.add_argument('source',type=Path)
     p.add_argument('destination',type=Path)
+    p.add_argument('--vary-delay',action='store_true')
     a=p.parse_args()
     a.destination.mkdir(parents=True,exist_ok=True)
     with np.load(a.source) as source:
@@ -62,5 +72,5 @@ if __name__=='__main__':
     assert all(np.isfinite(arr).all() for arr in arrays.values())
     for seed in (0,1):
         for arm in ('paired','shuffled','blind'):
-            fit(arrays,seed,arm,a.destination)
+            fit(arrays,seed,arm,a.destination,a.vary_delay)
     (a.destination/'fit.json').write_text(json.dumps(dict(layouts=len(arrays['x']),steps=3000,seeds=2,arms=3))+'\n')

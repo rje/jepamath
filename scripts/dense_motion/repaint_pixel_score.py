@@ -80,7 +80,7 @@ def one(root,p,path):
         np.testing.assert_array_equal(flags[...,0,:],z['flags'][...,0,:])
         np.testing.assert_array_equal(queries[...,0,:,:],z['queries'][...,0,:,:])
     tmp=out.with_suffix('.tmp.npz')
-    np.savez_compressed(tmp,flags=flags,queries=queries,labels=labels,counting=counting)
+    np.savez_compressed(tmp,flags=flags,queries=queries,labels=labels,counting=counting,logits=probs)
     tmp.replace(out)
 
 

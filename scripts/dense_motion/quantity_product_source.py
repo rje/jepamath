@@ -116,17 +116,18 @@ def run(home,bank):
     study=home/'quantity-product-head'
     if bank in (824,832) and not json.loads((home/f'quantity-product-{bank-2}/decision.json').read_text())['qualified']:return
     if bank in (826,834) and not (study/'results/fit.json').exists():return
+    if bank==838 and not json.loads((home/'quantity-product-836/exam.json').read_text())['qualified']:return
     if bank in (828,836) and not json.loads((home/f'quantity-product-{bank-2}/exam.json').read_text())['qualified']:return
     dest=home/f'quantity-product-{bank}';dest.mkdir(exist_ok=True)
     cells=(0,2) if bank in (824,832) else range(4)
-    count={822:4,824:16,826:6,828:6,830:4,832:16,834:6,836:6}[bank]
+    count={822:4,824:16,826:6,828:6,830:4,832:16,834:6,836:6,838:6}[bank]
     with ProcessPoolExecutor(4) as pool:
         rows=list(pool.map(layout,[(home,bank,c,k) for c in cells for k in range(count)]))
     ids,decks,triples=map(np.array,zip(*rows))
     expected=np.array([[a,b,a*b] for a,b in PAIRS])
     card_ok=(decks==np.arange(1,11)).mean(0)
     source_ok=(triples==expected).all(-1).mean(0)
-    d=dict(qualified=bool(card_ok.min()>=.75 and (bank in (826,828,834,836) or source_ok.min()>=.75)),
+    d=dict(qualified=bool(card_ok.min()>=.75 and (bank in (826,828,834,836,838) or source_ok.min()>=.75)),
            pairs=PAIRS,seed_card_accuracy=card_ok.tolist(),seed_triple_accuracy=source_ok.tolist(),layouts=ids.tolist())
     np.savez_compressed(dest/'source.npz',ids=ids,decks=decks,triples=triples)
     (dest/'decision.json').write_text(json.dumps(d,indent=2)+'\n')

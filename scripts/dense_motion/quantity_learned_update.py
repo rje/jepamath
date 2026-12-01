@@ -1,0 +1,66 @@
+"""Learn an inventory forecast from a visible start, continuous cargo evidence, and a reveal."""
+from argparse import ArgumentParser
+from pathlib import Path
+import json
+import numpy as np
+import torch
+from torch import nn
+from torch.nn import functional as F
+
+
+class InventoryReader(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.initial = nn.Linear(1,32)
+        self.recurrent = nn.GRU(3,32,batch_first=True)
+        self.quantity = nn.Linear(32,1)
+
+    def forward(self, start, sequence):
+        initial = self.initial(start[:,None]).tanh()[None].contiguous()
+        _, hidden = self.recurrent(sequence,initial)
+        return self.quantity(hidden[0])[:,0]
+
+
+def fit(arrays, seed, arm, dest):
+    torch.manual_seed(40981+seed)
+    batch_rng = torch.Generator(device='cuda').manual_seed(90176+seed)
+    x, start, target = [torch.as_tensor(arrays[key][:,seed],device='cuda',dtype=torch.float32) for key in ('x','start','target')]
+    n = len(x)
+    if arm=='blind':
+        x = x.clone()
+        x[:,:,:,1:] = 0
+    if arm=='shuffled':
+        perm_rng = np.random.default_rng(77011+seed)
+        flip = perm_rng.integers(0,2,size=(n,2)).repeat(2,axis=1)
+        indices = torch.as_tensor(np.arange(4)[None,:]^flip,device='cuda')
+        target = target.gather(1,indices)
+    reader = InventoryReader().cuda()
+    optim = torch.optim.AdamW(reader.parameters(),lr=.001,weight_decay=.001)
+    for step in range(1,3001):
+        layout = torch.randint(n,(64,),device='cuda',generator=batch_rng)
+        case = torch.randint(4,(64,),device='cuda',generator=batch_rng)
+        pred = reader(start[layout,case],x[layout,case])
+        loss = F.smooth_l1_loss(pred,target[layout,case])
+        optim.zero_grad(set_to_none=True)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(reader.parameters(),1.)
+        optim.step()
+        if step%500==0:
+            print('update_step', (seed*3+('paired','shuffled','blind').index(arm))*3000+step, seed,arm,float(loss.detach()),flush=True)
+    torch.save(reader.cpu().state_dict(),dest/f'{arm}{seed}.pt')
+
+
+if __name__=='__main__':
+    p=ArgumentParser()
+    p.add_argument('source',type=Path)
+    p.add_argument('destination',type=Path)
+    a=p.parse_args()
+    a.destination.mkdir(parents=True,exist_ok=True)
+    with np.load(a.source) as source:
+        arrays={key:source[key] for key in source.files}
+    assert set(arrays)=={'x','start','target'} and arrays['x'].shape==(1024,2,4,27,3)
+    assert all(np.isfinite(arr).all() for arr in arrays.values())
+    for seed in (0,1):
+        for arm in ('paired','shuffled','blind'):
+            fit(arrays,seed,arm,a.destination)
+    (a.destination/'fit.json').write_text(json.dumps(dict(layouts=len(arrays['x']),steps=3000,seeds=2,arms=3))+'\n')

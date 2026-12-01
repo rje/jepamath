@@ -62,13 +62,17 @@ def deliveries(rng, result, empty):
 
 
 @torch.inference_mode()
-def arrival_read(home, clip, empty, seed):
+def arrival_counts(home, clip, empty, seed):
     # Encode each distinct image once. Frame equality gives no stock or group labels.
     frames, inverse = np.unique(clip, axis=0, return_inverse=True)
     signal = abs(frames.astype('i2')-empty).max(-1).clip(0,48).astype('f') / 48
     net = load_model(home/'quantity-high-stock','context',seed)
     heat = net(torch.tensor(signal[:,None])).square()[:,0].numpy()
-    counts = np.array([peaks(f) for f in heat])[inverse.reshape(-1)]
+    return np.array([peaks(f) for f in heat])[inverse.reshape(-1)]
+
+
+def arrival_read(home, clip, empty, seed):
+    counts = arrival_counts(home,clip,empty,seed)
     changes = np.diff(counts)
     inc = changes[changes>0]
     if counts[0]!=0 or np.any(changes<0) or not len(inc) or len(set(inc))!=1:

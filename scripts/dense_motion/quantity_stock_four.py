@@ -18,6 +18,7 @@ if __name__=='__main__':
     for name in ('single','reversals','arrivals','higher','dest'):p.add_argument(name,type=Path)
     p.add_argument('--reusable',action='store_true')
     p.add_argument('--empty',type=Path)
+    p.add_argument('--continuations',type=Path)
     a=p.parse_args()
     single=load(a.single,(1024,2,4,27,3))
     reversals=load(a.reversals,(128,2,4,51,3))
@@ -29,11 +30,16 @@ if __name__=='__main__':
     empty=load(a.empty,(128,2,2,27,3)) if a.empty else None
     if empty is not None:
         conditions=[('direct-with-zero',higher,False)]
+    pairs = np.load(a.continuations) if a.continuations else None
+    if pairs is not None:
+        assert empty is not None and pairs.shape[1] == 5 and not a.reusable
+        conditions = [('reset',higher,False),('continue',higher,False)]
     for n,(name,exposure,carry) in enumerate(conditions):
         output=a.dest/name
         output.mkdir(parents=True,exist_ok=True)
         for seed in range(2):
             for arm in ('paired','shuffled','blind'):
                 fit(single,seed,arm,output,vary_delay=True,reversals=reversals,arrivals=arrivals,
-                    higher_starts=exposure,carry_start=carry,step_offset=n*18000,state_lesson=name if a.reusable else None,empty_starts=empty)
+                    higher_starts=exposure,carry_start=carry,step_offset=n*18000,state_lesson=name if a.reusable else None,empty_starts=empty,
+                    continuations=pairs,carry_across=name=='continue')
     (a.dest/'fit.json').write_text(json.dumps(dict(steps_per_arm=3000,conditions=[c[0] for c in conditions],seeds=2,arms=3))+'\n')

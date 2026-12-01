@@ -46,7 +46,7 @@ def training_arrays(arrays, seed, arm, two_transfers=False):
     return x,start,target
 
 
-def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None, higher_starts=None, carry_start=False, step_offset=0, state_lesson=None, empty_starts=None):
+def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None, higher_starts=None, carry_start=False, step_offset=0, state_lesson=None, empty_starts=None, continuations=None, carry_across=False):
     torch.manual_seed(40981+seed)
     batch_rng = torch.Generator(device='cuda').manual_seed(90176+seed)
     delay_rng = np.random.default_rng(98211+seed)
@@ -55,6 +55,13 @@ def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None
     repeated = training_arrays(arrivals,seed,arm,True) if arrivals is not None else None
     higher = training_arrays(higher_starts,seed,arm) if higher_starts is not None else None
     empty = training_arrays(empty_starts,seed,arm) if empty_starts is not None else None
+    if continuations is not None:
+        clips, starts, ends = (torch.cat([a,b]) for a,b in zip(single,higher))
+        records = continuations[continuations[:,0] == seed,1:]
+        # Each batch contains eight examples for each route/load combination.
+        pools = [torch.as_tensor(records[(records[:,1]==a) & (records[:,3]==b)],
+                                 device='cuda') for a in (0,1) for b in range(4)]
+        pair_rng = torch.Generator(device='cuda').manual_seed(70131+seed)
     reader = InventoryReader(carry_start=carry_start).cuda()
     optim = torch.optim.AdamW(reader.parameters(),lr=.001,weight_decay=.001)
     for step in range(1,3001):
@@ -78,7 +85,18 @@ def fit(arrays, seed, arm, dest, vary_delay=False, reversals=None, arrivals=None
             sequence = torch.cat([lead,sequence,tail],dim=1)
         observed_start = start[layout,case]
         observed_end = target[layout,case]
-        if state_lesson and not use_reversal:
+        if continuations is not None and step % 8 == 5:
+            selected = torch.cat([pool[torch.randint(len(pool),(8,),generator=pair_rng,device='cuda')]
+                                  for pool in pools])
+            a, first_case, b, second_case = selected.T
+            hidden = reader.end_state(starts[a,first_case], clips[a,first_case])
+            first = reader.quantity(hidden)[:,0]
+            second_start = hidden if carry_across else reader.start_state(starts[b,second_case])
+            _, second_hidden = reader.recurrent(clips[b,second_case], second_start[None].contiguous())
+            second = reader.quantity(second_hidden[0])[:,0]
+            loss = (F.smooth_l1_loss(first, ends[a,first_case]) +
+                    F.smooth_l1_loss(second, ends[b,second_case])) * .5
+        elif state_lesson and not use_reversal:
             final_state = reader.end_state(observed_start,sequence)
             loss = F.smooth_l1_loss(reader.quantity(final_state)[:,0],observed_end)
             quantities = torch.cat([observed_start,observed_end])

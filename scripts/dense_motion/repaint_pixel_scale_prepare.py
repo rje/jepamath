@@ -50,9 +50,21 @@ def prepare(root):
             np.savez_compressed(dest,raw=x,other=other,y=y,logit=logit,count=counts,replay=replay,
                                 ids=np.array(orig+fresh),replayed_ids=np.asarray(orig)[replay])
             digests[dest.name]=hashlib.sha256(dest.read_bytes()).hexdigest()
+            # The fit consumes the same random draws for within-slot sampling and reflections.
+            rng=np.random.default_rng(62610+s)
+            visits=np.zeros(len(counts),int)
+            schedule=hashlib.sha256()
+            for _ in range(3000):
+                chosen=rng.integers(len(counts),size=96)
+                visits+=np.bincount(chosen,minlength=len(counts))
+                schedule.update(chosen.astype('<i4').tobytes())
+                rng.random(96);rng.integers(2);rng.integers(2)
+            assert visits.min()>0 and visits.sum()==288000
             summary[f'{panel}-{s}']=dict(slots=len(counts),repeated_distinct=len(orig),expanded_distinct=len(counts),
                 repeated_distinct_labels=sum(counts[:len(orig)]),replay_slot_labels=int(np.asarray(counts)[replay].sum()),
-                expanded_distinct_labels=len(y),sampled_labels_per_arm=3000*96)
+                expanded_distinct_labels=len(y),sampled_labels_per_arm=int(visits.sum()),
+                sampled_from_matched_extra_slots=int(visits[len(orig):].sum()),visits_per_slot_range=[int(visits.min()),int(visits.max())],
+                layout_draw_sha256=schedule.hexdigest())
     (root/'exposure.json').write_text(json.dumps(summary,indent=2)+'\n')
     Path(__file__).with_name(SCALE_LOCK).write_text(json.dumps(digests,indent=2)+'\n')
 

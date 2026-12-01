@@ -31,12 +31,13 @@ def film_labels(image,removals,masks,pairs):
 
 
 @torch.inference_mode()
-def collect(root,panel,c,k):
+def collect(root,panel,c,k,*,strong=False):
     home=root.parent;ident=panel*1000000+c*200000+k*1000
     folder=root/str(panel);folder.mkdir(exist_ok=True)
     dest=folder/f'{ident}.pkl.gz'
     if dest.exists() or dest.with_suffix('.rejected').exists():return
-    raw=banks(root,panel)/f'{ident}.pkl.gz'
+    source=home/f'native-strong-rotation-{panel}' if strong else banks(root,panel)
+    raw=source/f'{ident}.pkl.gz'
     if not raw.exists():
         assert raw.with_name(f'{ident}.rejected').exists()
         dest.with_suffix('.rejected').write_text('Original film rejected');return
@@ -49,7 +50,7 @@ def collect(root,panel,c,k):
     original,_=setup(home);fitted=students(home/'native-repaint-student');rows={}
     for q,coat in enumerate(coatings(ident,c,k,reserved)):
         for t in (0,1):
-            film=render(ident,c,k,n,paints,coat,sign=t,strength=.48,early_rotation=True)
+            film=render(ident,c,k,n,paints,coat,sign=t,strength=.96 if strong else .48,early_rotation=True)
             keep=window(film);frames=film['movies'].reshape(-1,128,128,3)
             assert hashlib.sha256(frames[0].tobytes()).hexdigest()==blob['starts'][q]
             tensor=torch.from_numpy(frames)
@@ -128,10 +129,10 @@ def assess(root,panel):
     np.savez_compressed(root/f'{panel}-layouts.npz',flags=flags,changes=splits)
 
 
-def render_bank(root,panel):
+def render_bank(root,panel,*,strong=False):
     ranks=24 if panel in (509,511) else 16
     with ProcessPoolExecutor(10) as pool:
-        jobs=[pool.submit(collect,root,panel,c,k) for c in range(4) for k in range(ranks)]
+        jobs=[pool.submit(collect,root,panel,c,k,strong=strong) for c in range(4) for k in range(ranks)]
         for job in jobs:job.result()
 
 

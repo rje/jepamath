@@ -10,9 +10,9 @@ from dense_motion.original_count_transfer import stage as cylinders
 from dense_motion.repaint_folded_predict import observe
 
 
-def mixed(root, cell, rank):
+def mixed(root, cell, rank, panel=644):
     torch.set_num_threads(1)
-    ident = 644000000 + 10000*cell + rank
+    ident = panel*1000000 + 10000*cell + rank
     p = root/'mixed'/f'{ident}.npz'; rejected = p.with_suffix('.rejected')
     if rejected.exists() or p.exists():
         return

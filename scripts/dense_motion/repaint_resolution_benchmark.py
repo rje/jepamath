@@ -16,22 +16,27 @@ from dense_motion.sideways_contact_transfer import coatings, render, settings
 from dense_motion.three_cap_assembly import Reject
 
 
-def scene(root, panel, c, k):
+def scene(root, panel, c, k, *, grid=None):
     torch.set_num_threads(1)
     ident = panel * 1000000 + c * 200000 + k * 1000
     dest = root / str(panel) / f'{ident}.npz'
     if dest.exists() or dest.with_suffix('.rejected').exists():
         return
     home = root.parent
-    ref = paired_rows(home, panel, ident) if panel == 572 else None
+    teaching = panel in (509, 511)
+    ref = paired_rows(home, panel, ident) if teaching or panel == 572 else None
+    if teaching and ref is None:
+        dest.with_suffix('.rejected').write_text('Original filmed benchmark unverified')
+        return
     if panel == 572:
         assert ref is not None
     n = 3 + (k // 4 + c) % 2
-    paint, coats = settings(101+c, k, n, True), coatings(ident, c, k, True)
+    paint, coats = settings(101+c, k, n, not teaching), coatings(ident, c, k, not teaching)
     strong = readers(home)[1]
     flags = np.ones((2, 2, 2, 3), bool)
     totals = np.zeros((*flags.shape, 3))
     den = np.zeros(flags.shape[:-1], int)
+    thresholds = np.ones((*flags.shape, len(grid)), bool) if grid is not None else None
     relations = None
     try:
         for a, q, t in np.ndindex(2, 2, 2):
@@ -51,7 +56,8 @@ def scene(root, panel, c, k):
                 for d, w in np.ndindex(*truth.shape[:2]):
                     physical = ref[a][0, q, t, d, w]['tr']
                     np.testing.assert_array_equal(physical[:, None] == physical, observed[d, w])
-            hits, stats, count, _, _ = measure(film, truth, home, strong if a else (0., 0.))
+            hits, stats, count, _, _ = measure(film, truth, home, strong if a else (0., 0.),
+                                               grid=grid, grid_flags=thresholds[a, :, q] if grid is not None else None)
             flags[a, :, q] &= hits
             totals[a, :, q] += stats
             den[a, :, q] += count
@@ -60,10 +66,11 @@ def scene(root, panel, c, k):
             raise
         dest.with_suffix('.rejected').write_text(str(ex))
         return
-    if panel == 572:
-        with np.load(home/'native-repaint-student'/'572-layouts.npz') as old:
-            np.testing.assert_array_equal(flags[..., 0], old['flags'][c*16+k, :, :, :, 1, 0])
-    np.savez_compressed(dest, flags=flags, rates=totals/den[..., None, None])
+    if teaching or panel == 572:
+        with np.load(home/'native-repaint-student'/f'{panel}-layouts.npz') as old:
+            np.testing.assert_array_equal(flags[..., 0], old['flags'][c*(24 if teaching else 16)+k, :, :, :, 1, 0])
+    fields = {'thresholds': thresholds} if grid is not None else {}
+    np.savez_compressed(dest, flags=flags, rates=totals/den[..., None, None], **fields)
 
 
 def study(root, panel):

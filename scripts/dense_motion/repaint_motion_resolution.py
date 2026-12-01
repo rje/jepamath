@@ -57,7 +57,7 @@ def centers(masks, enlarged, genuine):
 
 
 @torch.inference_mode()
-def measure(film, truth, home, cutoffs):
+def measure(film, truth, home, cutoffs, *, grid=None, grid_flags=None):
     detectors, limits = setup(home)
     fitted, (heads, _) = students(home/'native-repaint-student'), readers(home)
     flags = np.ones((2, 3), bool)
@@ -92,7 +92,14 @@ def measure(film, truth, home, cutoffs):
                     x = base.copy()
                     if arm:
                         x[:, 1:9] = pair_features(observed, d, pair, match_positions=native)[0][:, 1:9]
-                    edge = heads[s](torch.from_numpy(x)).numpy() > cutoffs[s]
+                    logits = heads[s](torch.from_numpy(x)).numpy()
+                    if grid is not None:
+                        remaining = np.flatnonzero(grid_flags[s, arm])
+                        if len(remaining):
+                            decisions = logits > grid[remaining, None]
+                            patterns, index = np.unique(decisions, axis=0, return_inverse=True)
+                            grid_flags[s, arm, remaining] = np.array([correct(row, pat) for pat in patterns])[index]
+                    edge = logits > cutoffs[s]
                     hit = correct(row, edge)
                     flags[s, arm] &= hit
                     if two:

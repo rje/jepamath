@@ -14,8 +14,8 @@ from dense_motion.quantity_product_transfer import addition, product
 
 
 def layout(args):
-    home,cell,k=args
-    rng=np.random.default_rng([840,cell,k]);ident=840000000+10000*cell+k
+    home,cell,k,bank=args
+    rng=np.random.default_rng([bank,cell,k]);ident=bank*1000000+10000*cell+k
     empty=np.full((128,128,3),PALETTES[cell][0],dtype='u1')
     library=np.full((2,4,10),-1);images={}
     for panel,n0 in np.ndindex(4,10):
@@ -30,7 +30,7 @@ def layout(args):
     labels=rng.permutation(np.arange(8,27));splits=np.array(splits)[labels-8]
     if k==0:
         samples={f'answer{v}':np.stack([images[i+1,n] for i,n in enumerate(split)]) for v,split in zip(labels,splits) if all((i+1,n) in images for i,n in enumerate(split))}
-        np.savez_compressed(home/'quantity-product-840'/f'{ident}-samples.npz',**samples)
+        np.savez_compressed(home/f'quantity-product-{bank}'/f'{ident}-samples.npz',**samples)
     return ident,library,labels,splits
 
 
@@ -38,7 +38,7 @@ def layout(args):
 def run(home):
     if not json.loads((home/'quantity-product-836/exam.json').read_text())['qualified']:return
     out=home/'quantity-product-840';out.mkdir(exist_ok=True)
-    with ProcessPoolExecutor(4) as pool:rows=list(pool.map(layout,[(home,c,k) for c in range(4) for k in range(6)]))
+    with ProcessPoolExecutor(4) as pool:rows=list(pool.map(layout,[(home,c,k,840) for c in range(4) for k in range(6)]))
     ids,lib,labels,splits=map(np.array,zip(*rows));cells=ids%1000000//10000
     questions=np.array(list(cartesian((3,4,5),repeat=2)));targets=questions.prod(1)
     with np.load(home/'quantity-binary-addition/results/binary.npz') as z:weights=z['weights']

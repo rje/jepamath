@@ -70,7 +70,7 @@ def mixed_movies(pool_file, draws, bank, e, match, labels, seed):
     return movie
 
 
-def fit(data,out,worked=False,exact=False,visual_code=False):
+def fit(data,out,worked=False,exact=False,visual_code=False,ending_only=False):
     path=data/'student.npz'
     lock='quantity-exact-lock.json' if exact else 'quantity-student-lock.json'
     if visual_code:lock='quantity-visual-code-lock.json'
@@ -102,7 +102,8 @@ def fit(data,out,worked=False,exact=False,visual_code=False):
                 movie=e[film,act] if mixture is None else mixture[step-1]
                 pred=model(movie[:,0],movie[:,1],bank[query,j+1])
                 squared=(pred[:,None]-options).square().sum(-1)/temp
-                loss=F.cross_entropy(-squared,index)+squared[batch,index].mean()
+                ending_loss=squared[batch,index].mean()
+                loss=ending_loss if ending_only else F.cross_entropy(-squared,index)+ending_loss
                 opt.zero_grad(set_to_none=True);loss.backward();opt.step()
                 if step%500==0:
                     assert torch.isfinite(loss)
@@ -117,6 +118,7 @@ if __name__=='__main__':
     mode=p.add_mutually_exclusive_group()
     mode.add_argument('--exact',action='store_true')
     mode.add_argument('--visual-code',action='store_true')
+    p.add_argument('--ending-only',action='store_true')
     args=p.parse_args()
-    if args.out:fit(args.path,args.out,args.worked,args.exact,args.visual_code)
+    if args.out:fit(args.path,args.out,args.worked,args.exact,args.visual_code,args.ending_only)
     else:prepare(args.path.resolve())

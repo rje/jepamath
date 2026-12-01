@@ -13,7 +13,7 @@ from dense_motion.quantity_range import extract,prepare
 from dense_motion.quantity_range_score import score
 
 
-def panel(root,source,bank,small,tag):
+def panel(root,source,bank,small,tag,calibrated=False):
     admission=json.loads((source/'admission.json').read_text())
     out=root/tag;out.mkdir(exist_ok=True)
     if not admission['qualified']:
@@ -39,28 +39,37 @@ def panel(root,source,bank,small,tag):
         if not (p['sign'] and p['area_coverage'] and p['area_disagreement']):
             (out/'decision.json').write_text(json.dumps(dict(qualified=False,reason='Number-code perception coverage missed',checks=p),indent=2)+'\n')
             return False
-    for name,weights in [('visual',root/'results'),('exact_reference',home/'quantity-exact-code/results')]:
+    systems=[('visual',root/'results'),('exact_reference',home/'quantity-exact-code/results')]
+    if calibrated:systems.append(('previous',home/'quantity-inferred-code/results'))
+    for name,weights in systems:
         sub=out/name;sub.mkdir(exist_ok=True)
         evaluate_lessons(home,data,bank,sub,2 if small else 4,weights)
     z=json.loads((out/'visual/scores.json').read_text());joint=np.array(z['both_assignments'])
     gain=joint[...,0]-joint[...,1]
     good=z['qualified'] and (small or bool((gain>=.20).all()))
-    (out/'decision.json').write_text(json.dumps(dict(qualified=good,behavior=z['qualified'],joint_gain=gain.tolist(),layouts=len(ids)),indent=2)+'\n')
+    changes=None
+    if calibrated:
+        ref=json.loads((out/'previous/scores.json').read_text())
+        changes=np.array(z['accuracy'])[...,0]-np.array(ref['accuracy'])[...,0]
+        if not small:good=good and bool((changes[[0,1],[0,1],[1,0]]>=.10).all())
+    (out/'decision.json').write_text(json.dumps(dict(qualified=good,behavior=z['qualified'],joint_gain=gain.tolist(),layouts=len(ids),directional_gain=None if changes is None else changes.tolist()),indent=2)+'\n')
     return good
 
 
-def run(root):
+def run(root,calibrated=False):
     home=root.parent
     small=home/'quantity-inferred-small'
     prepare(small,746,first=2)
-    kept=panel(root,small,746,True,'small')
-    extra=panel(root,home/'quantity-range-wider',722,False,'development')
+    kept=panel(root,small,746,True,'small',calibrated)
+    extra=panel(root,home/'quantity-range-wider',722,False,'development',calibrated)
     if kept and extra:
-        fresh=home/'quantity-inferred-confirm'
-        prepare(fresh,748)
-        panel(root,fresh,748,False,'independent')
+        bank=752 if calibrated else 748
+        fresh=home/('quantity-ending-confirm' if calibrated else 'quantity-inferred-confirm')
+        prepare(fresh,bank)
+        panel(root,fresh,bank,False,'independent',calibrated)
 
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('root',type=Path)
-    run(p.parse_args().root.resolve())
+    p.add_argument('--calibrated',action='store_true');args=p.parse_args()
+    run(args.root.resolve(),args.calibrated)

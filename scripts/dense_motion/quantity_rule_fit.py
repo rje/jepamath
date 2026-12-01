@@ -26,22 +26,24 @@ def choices(logits):
     return (first*3+second)*2+reuse
 
 
-def fit(folder, out):
-    path = folder/'episodes.npz'
+def fit(folder, out, exposure=False):
+    path = folder/('exposure.npz' if exposure else 'episodes.npz')
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    if digest != Path(__file__).with_name('rule-small.sha256').read_text().strip():
+    if digest != Path(__file__).with_name('rule-exposure.sha256' if exposure else 'rule-small.sha256').read_text().strip():
         raise ValueError('Unexpected episode bank')
     out.mkdir(exist_ok=True,parents=True)
     stats = []
     with np.load(path) as z:
         for seed in (0,1):
-            examples = torch.tensor(z[f'worked{seed}'],device='cuda')
-            pred = torch.tensor(z[f'choices{seed}'],device='cuda')
-            target = torch.tensor(z[f'ending{seed}'],device='cuda')
-            reward = (-(pred-target[:,None]).square()/(2*.25**2)).nan_to_num(nan=-1e5)
-            for control in (False,True):
+            arms = ('neither','left','right','both') if exposure else ('worked','shuffled')
+            for arm_index,name in enumerate(arms):
+                prefix = name + '_' if exposure else ''
+                examples = torch.tensor(z[f'{prefix}worked{seed}'],device='cuda')
+                pred = torch.tensor(z[f'{prefix}choices{seed}'],device='cuda')
+                target = torch.tensor(z[f'{prefix}ending{seed}'],device='cuda')
+                reward = (-(pred-target[:,None]).square()/(2*.25**2)).nan_to_num(nan=-1e5)
                 obs = examples
-                if control:
+                if name == 'shuffled':
                     rng = np.random.default_rng(890+seed)
                     perm = np.arange(len(obs))
                     for q in np.unique(z['query'],axis=0):
@@ -62,12 +64,11 @@ def fit(folder, out):
                     opt.step()
                     if step%500==0:
                         if not torch.isfinite(loss):raise ValueError('Nonfinite loss')
-                        print('operator_step',(2*seed+control)*3000+step,flush=True)
+                        print('operator_step',(len(arms)*seed+arm_index)*3000+step,flush=True)
                 with torch.no_grad():
                     selected=choices(model(obs))
                     result=pred.gather(1,selected[:,None]).flatten()
                     good=(abs(result-target)<.5).float()
-                    name='shuffled' if control else 'worked'
                     stats.append(dict(seed=seed,arm=name,source_accuracy=good.mean().item(),
                                       program_counts=selected.bincount(minlength=18).cpu().tolist()))
                 torch.save(model.cpu().state_dict(),out/f'{seed}-{name}.pt')
@@ -78,5 +79,6 @@ if __name__ == '__main__':
     p=argparse.ArgumentParser()
     p.add_argument('path',type=Path)
     p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--exposure',action='store_true')
     args=p.parse_args()
-    fit(args.path,args.out)
+    fit(args.path,args.out,args.exposure)

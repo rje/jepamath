@@ -11,7 +11,7 @@ from dense_motion.covered_assemblies import model,BindingModel,patches,patch_sco
 ARMS=('start','reference','mixed')
 
 
-def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False,require_cap_visibility=True,steady_phase=False,turn_scale=1.,all_departures=False,contact=None,lateral_nudge=0,oblique_angle=0.,early_rotation=False,more_poses=False,capture_high=False):
+def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=None,nudge_scale=1.,cap_evidence=False,paired_five=False,paint_override=None,track_evidence=False,link_paint=None,link_evidence=False,end_departures=False,require_cap_visibility=True,steady_phase=False,turn_scale=1.,all_departures=False,contact=None,lateral_nudge=0,oblique_angle=0.,early_rotation=False,more_poses=False,capture_high=False,chain_arrangement=None,fold_clearance=False):
     if oblique_angle and (lateral_nudge or not np.isfinite(oblique_angle) or abs(oblique_angle)>=90):
         raise ValueError('oblique angle must be between -90 and 90 degrees')
     if (lateral_nudge or oblique_angle) and (lateral_nudge not in (-1,0,1) or not nudge or expansion is not None or contact is not None):
@@ -53,6 +53,15 @@ def build_chain(ident,c,rank,scale,touching,n,*,nudge=None,graph=None,expansion=
         if graph!='straight':
             directions[2]=[0.,(-1.)**rank]
             if graph=='branch':parents[2]=1
+    if fold_clearance and chain_arrangement is None:raise ValueError('fold clearance requires a paired chain arrangement')
+    if chain_arrangement is not None:
+        if chain_arrangement not in ('open','folded') or n!=4 or graph!='bend':
+            raise ValueError('paired arrangements require a four-cap bent chain')
+        gaps=gaps*np.array([1.15,.80,1.15])
+        if fold_clearance:
+            gaps+=max(0.,.014*scale+.96*max(step[0],step[2])-gaps[1])
+        if chain_arrangement=='folded':
+            directions=np.array([[1.,0.],[0.,(-1.)**rank],[-1.,0.]])
     limits=np.asarray(tray.inner_size)/2-.004;height=.009*scale;empty=render_rows(b,[[]],height)[0]
     if capture_high:
         meta["empty_high"]=render_rows(b,[[]],height,output_size=256)[0]

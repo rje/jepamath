@@ -28,7 +28,7 @@ def readers(root):
 
 
 @torch.inference_mode()
-def scene(root,panel,c,k):
+def scene(root,panel,c,k,*,preserve_weak=False):
     home=root.parent;ident=panel*1000000+c*200000+k*1000
     source=home/'expected-motion-groups'/str(panel)/f'{ident}.npz'
     def strong(*args,**kwargs):
@@ -55,7 +55,8 @@ def scene(root,panel,c,k):
         np.testing.assert_array_equal(ref[:,:,None]==ref[:,None,:],truth[:,:,None]==truth[:,None,:])
     except (InvalidMovie,Reject) as e:return dict(rejected=str(e),ident=ident)
     dest=root/str(panel);dest.mkdir(exist_ok=True)
-    np.savez_compressed(dest/f'{ident}.npz',x=x,local=late,magnitude=mag,ref=truth,pairs=pairs,swaps=stats['swapped_frames'])
+    extra=dict(weak_x=weakx,weak_magnitude=weakmag) if preserve_weak else {}
+    np.savez_compressed(dest/f'{ident}.npz',x=x,local=late,magnitude=mag,ref=truth,pairs=pairs,swaps=stats['swapped_frames'],**extra)
     heads,cut=readers(root)
     output=[]
     for feat,res in ((weakx,weakmag),(x,mag)):

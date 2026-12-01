@@ -58,7 +58,10 @@ def prepare(root):
                 dest=out/f'{f}-{bank}-{s}.npz'
                 np.savez_compressed(dest,x=x,legacy=l,shared=n,y=y,ids=ids,count=counts)
                 checks[dest.name]=hashlib.sha256(dest.read_bytes()).hexdigest()
-                stats[dest.name]=dict(used_layouts=len(ids),labeled_pairs=len(y),positive=int(y.sum()))
+                earlier=(l[:,0]>0)==y;newer=(n>0)==y
+                stats[dest.name]=dict(used_layouts=len(ids),labeled_pairs=len(y),positive=int(y.sum()),
+                    both_correct=int((earlier&newer).sum()),earlier_only=int((earlier&~newer).sum()),
+                    newer_only=int((~earlier&newer).sum()),neither_correct=int((~earlier&~newer).sum()))
     Path(__file__).with_name(LOCK).write_text(json.dumps(checks,indent=2)+'\n')
     (root/'exposure.json').write_text(json.dumps(stats,indent=2)+'\n')
 

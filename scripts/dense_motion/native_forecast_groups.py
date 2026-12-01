@@ -8,7 +8,26 @@ from dense_motion.expected_motion_groups import ARMS,describe
 LOCK='native-forecast-groups-lock.json'
 
 
-def pair_features(positions,end,pairs):
+def rotate(v, angle):
+    c, s = np.cos(angle), np.sin(angle)
+    return np.stack((c*v[..., 0] - s*v[..., 1], s*v[..., 0] + c*v[..., 1]), axis=-1)
+
+
+def integrated_residuals(x, tracks, ids):
+    first, last = [p-p.mean(0) for p in tracks[[0, 2]]]
+    angle = np.arctan2((first[:, 0]*last[:, 1] - first[:, 1]*last[:, 0]).sum(),
+                       (first*last).sum())
+    vec = tracks[:, ids[:, 0]] - tracks[:, ids[:, 1]]
+    estimate = (rotate(vec[0], angle) + rotate(vec[1], .5*angle) + vec[2])/3
+    unit = vec[2]/np.linalg.norm(vec[2], axis=1, keepdims=True)
+    normal = unit[:, ::-1]*[-1, 1]
+    for frame, col in ((3, 3), (4, 7)):
+        residual = vec[frame] - rotate(estimate, (frame-2)*.5*angle)
+        x[:, col] = (residual*unit).sum(1)
+        x[:, col+1] = (residual*normal).sum(1)
+
+
+def pair_features(positions,end,pairs,*,integrate=False):
     from scipy.optimize import linear_sum_assignment
     width=len(positions[0]);query=positions[-1 if end else 0]
     if width<2 or any(len(p)!=width for p in positions):
@@ -22,6 +41,8 @@ def pair_features(positions,end,pairs):
     ids=np.argsort(perm)[pairs] if end else pairs
     result=describe(np.array(tracks)[None,None],ids)
     x,late=result[0][0,0],result[1][0,0]
+    if integrate and len(ids):
+        integrated_residuals(x,np.array(tracks),ids)
     x[:,-1]=1;late[:,-1]=1
     return x,late
 

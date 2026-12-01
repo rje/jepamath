@@ -40,7 +40,7 @@ def readout(z, ids, labels):
     return (scores[:,1]-scores[:,0]).tolist()
 
 
-def run(data, out, code):
+def run(data, out, code, weights_file=None):
     sys.path.insert(0,str(code.resolve()))
     a=np.load(data/'images.npz')
     device='cuda' if torch.cuda.is_available() else 'cpu'
@@ -48,7 +48,7 @@ def run(data, out, code):
     out.mkdir(parents=True,exist_ok=True)
     result={}
     step=0
-    for name,seed,weights in [('pretrained',0,data/'context-half.pt'),('random0',0,None),('random1',1,None)]:
+    for name,seed,weights in [('pretrained',0,weights_file or data/'context-half.pt'),('random0',0,None),('random1',1,None)]:
         encoder=build(seed,weights).to(device)
         for column,view in enumerate(['full','rim']):
             rgb=a['x'][:,column]
@@ -71,5 +71,6 @@ if __name__=='__main__':
     p.add_argument('data',type=Path)
     p.add_argument('--code',type=Path,required=True)
     p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--weights',type=Path)
     a=p.parse_args()
-    run(a.data,a.out,a.code)
+    run(a.data,a.out,a.code,a.weights)

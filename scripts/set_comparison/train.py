@@ -12,7 +12,7 @@ from cylinder_spacing.score import patch_encoder
 from instance_discovery.detect import Detector, frame_grid
 from inventory_static.model import read, sha
 from palette_transfer.components import masks
-from rearrangement.features import symmetric_loss
+from set_comparison.network import Comparator, symmetric_loss
 from resize_lesson.fit import schedule
 
 
@@ -54,22 +54,6 @@ def cache(data, rows, panel, enc, det):
     return x.reshape(len(rows), *stock_shape, *x.shape[1:]), valid.reshape(
         len(rows), *stock_shape, valid.shape[-1]
     )
-
-
-class Comparator(nn.Module):
-    def __init__(self, mode):
-        super().__init__()
-        self.mode = mode
-        self.object_net = nn.Sequential(
-            nn.Linear(384, 96), nn.GELU(), nn.Linear(96, 48)
-        )
-        self.set_net = nn.Sequential(nn.Linear(48, 64), nn.GELU(), nn.Linear(64, 32))
-
-    def forward(self, x, valid):
-        pooled = (self.object_net(x) * valid[..., None]).sum(-2)
-        if self.mode == "mean":
-            pooled = pooled / valid.sum(-1, keepdim=True).clamp_min(1)
-        return F.normalize(self.set_net(pooled), dim=-1)
 
 
 @torch.no_grad()

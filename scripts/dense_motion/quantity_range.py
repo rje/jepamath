@@ -45,27 +45,18 @@ def render(args):
 
 
 @torch.inference_mode()
-def extract(args, pre_readout=False):
-    root,ident=args
-    folder='sum-features' if pre_readout else 'features'
-    out=root/folder/f'{ident}.npz'
-    if out.exists():
-        return
-    torch.set_num_threads(1)
-    with np.load(root/'films'/out.name) as source:
-        clips=source['clips']
-        info={key:source[key] for key in ('empty','box','hopper','ring')}
+def measure_clips(home,clips,info,pre_readout=False):
     keep=info['box'].repeat(8,0).repeat(8,1)&~info['hopper']
     imgs=clips[:,[0,-1]].reshape(-1,128,128,3)
     areas=np.sum((np.abs(imgs.astype('i2')-info['empty']).max(-1)>10)&keep,axis=(-1,-2))
     emb=[];sizes=[];sums=[]
     for seed in (0,1):
-        nets,head,hs=readers(root.parent,seed)
+        nets,head,hs=readers(home,seed)
         grid,_=scene_partitions(imgs,info,nets,head)
         groups=[]
         for clip in clips:
-            ans=predict(root.parent/'shared-ownership',clip,info['empty'],keep,seed)
-            masks,_=regions(root.parent,clip,info['empty'],keep,seed)
+            ans=predict(home/'shared-ownership',clip,info['empty'],keep,seed)
+            masks,_=regions(home,clip,info['empty'],keep,seed)
             for frame,row in zip((0,4),ans,strict=True):
                 ids=np.asarray(row['region_groups'])
                 groups.append(np.asarray([masks[frame][ids==i].any(0) for i in np.unique(ids)]).reshape(-1,128,128))
@@ -78,18 +69,33 @@ def extract(args, pre_readout=False):
         if pre_readout:
             handle=hs[2].set_net.register_forward_pre_hook(lambda _module, inputs: captured.append(inputs[0].clone()))
         try:
-            emb.append(vectors(hs[2],(x,mask)).numpy().reshape(8,2,32))
+            emb.append(vectors(hs[2],(x,mask)).numpy().reshape(len(clips),2,32))
         finally:
             if handle is not None:handle.remove()
-        if captured:sums.append(torch.cat(captured).double().numpy().reshape(8,2,48))
-        sizes.append(length.numpy().reshape(8,2))
-    tmp=out.with_suffix('.tmp.npz')
-    extra={}
+        if captured:sums.append(torch.cat(captured).double().numpy().reshape(len(clips),2,48))
+        sizes.append(length.numpy().reshape(len(clips),2))
+    result=dict(emb=np.stack(emb,axis=2),counts=np.stack(sizes,axis=2),area=areas.reshape(len(clips),2))
+    if pre_readout:result['summed']=np.stack(sums,axis=2)
+    return result
+
+
+@torch.inference_mode()
+def extract(args, pre_readout=False):
+    root,ident=args
+    folder='sum-features' if pre_readout else 'features'
+    out=root/folder/f'{ident}.npz'
+    if out.exists():
+        return
+    torch.set_num_threads(1)
+    with np.load(root/'films'/out.name) as source:
+        clips=source['clips']
+        info={key:source[key] for key in ('empty','box','hopper','ring')}
+    result=measure_clips(root.parent,clips,info,pre_readout)
     if pre_readout:
         with np.load(root/'features'/out.name) as prior:
-            np.testing.assert_allclose(np.stack(emb,axis=2),prior['emb'],rtol=1e-6,atol=1e-9)
-        extra['summed']=np.stack(sums,axis=2)
-    np.savez_compressed(tmp,emb=np.stack(emb,axis=2),counts=np.stack(sizes,axis=2),area=areas.reshape(8,2),**extra)
+            np.testing.assert_allclose(result['emb'],prior['emb'],rtol=1e-6,atol=1e-9)
+    tmp=out.with_suffix('.tmp.npz')
+    np.savez_compressed(tmp,**result)
     tmp.replace(out)
 
 

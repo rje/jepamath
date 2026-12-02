@@ -41,7 +41,7 @@ def object_loss(field, labels, target_offsets, exactly_one):
     return likelihood + background + offset
 
 
-def fit(photos, extra, output):
+def fit(photos, extra, output, arms=('point','presence','one')):
     with np.load(photos/'lessons.npz') as archive:
         synthetic = archive['partial']
         ns = archive['n']
@@ -56,7 +56,7 @@ def fit(photos, extra, output):
     output.mkdir(parents=True,exist_ok=True)
     progress = 0
     for seed in (0,1):
-        for arm in ('point','presence','one'):
+        for arm in arms:
             torch.manual_seed(20500+seed)
             rng = np.random.default_rng(20500+seed)
             net = StockReader().cuda()

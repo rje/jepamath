@@ -76,7 +76,9 @@ def prepare(patches, count=1024):
     return result
 
 
-def fit(data, destination, seed, arm):
+def fit(data, destination, seed, arm, step_offset=None):
+    if step_offset is None:
+        step_offset = (2*seed + int(arm == 'wide'))*2500
     before, after, centers = [torch.as_tensor(a, device='cuda') for a in data]
     torch.manual_seed(778 + seed)
     net = network().cuda(); optimizer = torch.optim.Adam(net.parameters(), lr=.001)
@@ -101,7 +103,7 @@ def fit(data, destination, seed, arm):
         optimizer.zero_grad(set_to_none=True);loss.backward();optimizer.step()
         if step%250==0:
             assert torch.isfinite(loss)
-            print('operator_step',(2*seed+int(arm=='wide'))*2500+step,float(loss.detach()),flush=True)
+            print('operator_step',step_offset+step,float(loss.detach()),flush=True)
     torch.save(net.cpu().state_dict(),destination/f'{seed}-{arm}.pt')
 
 

@@ -5,7 +5,7 @@ setup = []
 progress_regex = 'operator_step (\d+)'
 
 [[data]]
-remote = "data/quantity-mixed-density-v1"
+remote = "data/quantity-neighboring-cargo-v1"
 local = "groups"
 
 [machine]

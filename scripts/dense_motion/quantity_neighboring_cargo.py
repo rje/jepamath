@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 
 import numpy as np
-from scipy.ndimage import label
 import torch
 
 from dense_motion.quantity_density_fit import network
@@ -32,6 +31,7 @@ def offset_for(first, second, direction, gap):
 
 
 def render_example(a, b, direction, gap, jitter):
+    from scipy.ndimage import label
     coords_a, values_a = a
     coords_b, values_b = b
     offset = offset_for(coords_a, coords_b, direction, gap)
@@ -109,10 +109,11 @@ if __name__ == '__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('data',type=Path);parser.add_argument('output',type=Path)
     args=parser.parse_args()
-    path=args.data/'patches.npz'
+    path=args.data/'paired.npz'
     digest=hashlib.sha256(path.read_bytes()).hexdigest()
-    assert digest==Path(__file__).with_name('density-inputs.sha256').read_text().strip()
-    with np.load(path) as f:examples=prepare(f['patches'])
+    assert digest==Path(__file__).with_name('neighboring-cargo-inputs.sha256').read_text().strip()
+    with np.load(path) as f:
+        examples={arm:tuple(f[f'{arm}-{i}'] for i in range(3)) for arm in ('near','wide')}
     args.output.mkdir(parents=True,exist_ok=True)
     for seed in (0,1):
         for arm in ('near','wide'):fit(examples[arm],args.output,seed,arm)

@@ -41,7 +41,7 @@ def object_loss(field, labels, target_offsets, exactly_one):
     return likelihood + background + offset
 
 
-def fit(photos, extra, output, arms=('point','presence','one')):
+def fit(photos, extra, output, arms=('point','presence','one'), updates=2400, checkpoint_steps=(), progress=0):
     with np.load(photos/'lessons.npz') as archive:
         synthetic = archive['partial']
         ns = archive['n']
@@ -54,14 +54,13 @@ def fit(photos, extra, output, arms=('point','presence','one')):
     assert len(supplement) == len(bags)
     rgb = data['images'].permute(0,3,1,2).float()/255
     output.mkdir(parents=True,exist_ok=True)
-    progress = 0
     for seed in (0,1):
         for arm in arms:
             torch.manual_seed(20500+seed)
             rng = np.random.default_rng(20500+seed)
             net = StockReader().cuda()
             opt = torch.optim.Adam(net.parameters(),lr=.001)
-            for step in range(2400):
+            for step in range(1,updates+1):
                 which = rng.integers(len(bags),size=12)
                 idx = np.r_[rng.choice(core,12),supplement[which]]
                 n = ns[idx]
@@ -90,8 +89,15 @@ def fit(photos, extra, output, arms=('point','presence','one')):
                 (.5*(real+additional)).backward()
                 opt.step()
                 progress += 1
-                if (step+1)%200==0: print('operator_step',progress,flush=True)
+                if step%200==0: print('operator_step',progress,flush=True)
+                if step in checkpoint_steps:
+                    torch.save(net.state_dict(),output/f'{seed}-{arm}-{step}.pt')
+            if checkpoint_steps:
+                torch.save(dict(step=updates,model=net.state_dict(),optimizer=opt.state_dict(),
+                                numpy_rng=rng.bit_generator.state,torch_rng=torch.get_rng_state(),
+                                cuda_rng=torch.cuda.get_rng_state()),output/f'{seed}-{arm}-resume.pt')
             torch.save(net.cpu().state_dict(),output/f'{seed}-{arm}.pt')
+    return progress
 
 
 if __name__ == '__main__':

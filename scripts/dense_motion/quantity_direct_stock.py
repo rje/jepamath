@@ -25,6 +25,31 @@ class StockPredictor(nn.Module):
         return self.layers(normalized).squeeze(-1)*self.target_scale+self.target_mean
 
 
+def fit_update(measured, target, seed, offset):
+    torch.manual_seed(3105+seed)
+    rng = torch.Generator(device='cuda').manual_seed(4191+seed)
+    net = StockPredictor().cuda()
+    net.input_mean.copy_(measured.mean(0))
+    net.input_scale.copy_(measured.std(0,unbiased=False).clamp_min(.0001))
+    net.target_mean.copy_(target.mean())
+    net.target_scale.copy_(target.std(unbiased=False).clamp_min(.0001))
+    optimizer = torch.optim.Adam(net.parameters(),lr=.002)
+    for step in range(1,2501):
+        idx = torch.randint(len(target),(64,),generator=rng,device='cuda')
+        residual = (net(measured[idx])-target[idx])/net.target_scale
+        loss = residual.square().mean()
+        optimizer.zero_grad(set_to_none=True)
+        loss.backward()
+        optimizer.step()
+        if step % 250 == 0:
+            assert torch.isfinite(loss)
+            print('operator_step',offset+step,float(loss.detach()),flush=True)
+    with torch.no_grad():
+        errors = (net(measured)-target).abs()
+        metrics = dict(visible_teaching_mae=float(errors.mean()),examples=len(target))
+    return net, metrics
+
+
 def train(data, output):
     path = data/'measured.npz'
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -35,30 +60,10 @@ def train(data, output):
     summary = {}
     for seed in (0,1):
         for arm_index,arm in enumerate(ARMS):
-            torch.manual_seed(3105+seed)
-            rng = torch.Generator(device='cuda').manual_seed(4191+seed)
             measured = x[seed,single] if arm == 'single' else x[seed]
             target = y[seed,single] if arm == 'single' else (shuffled[seed] if arm == 'shuffled' else y[seed])
-            net = StockPredictor().cuda()
-            net.input_mean.copy_(measured.mean(0))
-            net.input_scale.copy_(measured.std(0,unbiased=False).clamp_min(.0001))
-            net.target_mean.copy_(target.mean())
-            net.target_scale.copy_(target.std(unbiased=False).clamp_min(.0001))
-            optimizer = torch.optim.Adam(net.parameters(),lr=.002)
-            offset = (seed*len(ARMS)+arm_index)*2500
-            for step in range(1,2501):
-                idx = torch.randint(len(target),(64,),generator=rng,device='cuda')
-                residual = (net(measured[idx])-target[idx])/net.target_scale
-                loss = residual.square().mean()
-                optimizer.zero_grad(set_to_none=True)
-                loss.backward()
-                optimizer.step()
-                if step % 250 == 0:
-                    assert torch.isfinite(loss)
-                    print('operator_step',offset+step,float(loss.detach()),flush=True)
-            with torch.no_grad():
-                errors = (net(measured)-target).abs()
-                summary[f'{seed}-{arm}'] = dict(visible_teaching_mae=float(errors.mean()),examples=len(target))
+            net, metrics = fit_update(measured, target, seed, (seed*len(ARMS)+arm_index)*2500)
+            summary[f'{seed}-{arm}'] = metrics
             torch.save(net.cpu().state_dict(),output/f'{seed}-{arm}.pt')
     (output/'fit.json').write_text(json.dumps(dict(sha256=digest,summary=summary),indent=2)+'\n')
 

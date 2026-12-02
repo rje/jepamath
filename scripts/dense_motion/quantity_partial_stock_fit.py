@@ -36,7 +36,7 @@ def loss_for(field, marks, offsets, background):
     return positive + negative + (error * marks[:, None]).sum() / (2 * num_marks)
 
 
-def fit(folder, out):
+def fit(folder, out, arms=('partial', 'mismatch', 'varied', 'fixed')):
     with np.load(folder / 'lessons.npz') as archive:
         partial, sizes = archive['partial'], archive['n']
         data = {k: torch.from_numpy(archive[k]).cuda() for k in ('images', 'films', 'masks', 'offsets', 'background')}
@@ -45,7 +45,7 @@ def fit(folder, out):
     out.mkdir(parents=True, exist_ok=True)
     progress = 0
     for seed in (0, 1):
-        for arm in ('partial', 'mismatch', 'varied', 'fixed'):
+        for arm in arms:
             torch.manual_seed(20400 + seed)
             rng = np.random.default_rng(20400 + seed)
             model = StockReader().cuda()
@@ -53,7 +53,7 @@ def fit(folder, out):
             for step in range(2400):
                 common, extra = rng.choice(core, (2, 12))
                 later = rng.choice(supplemental, 12)
-                idx = np.r_[common, later if arm in ('partial', 'mismatch') else extra]
+                idx = np.r_[common, later if arm in ('partial', 'removal', 'mismatch') else extra]
                 stock = sizes[idx]
                 middle = 1 + (rng.random(24) * (stock - 1)).astype(int)
                 if arm == 'fixed':

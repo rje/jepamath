@@ -89,26 +89,42 @@ def fit(path, output, steps=700, device='cuda'):
     (output/'target-audit.json').write_text(json.dumps(summary))
     for seed in (0,1):
         for ai,arm in enumerate(ARMS):
-            torch.manual_seed(seed+455);rng=np.random.default_rng(seed+873)
-            net=SweepReader().to(device)
             marks=torch.from_numpy(alter if arm=='permuted' else native).to(device)
-            opt=torch.optim.AdamW(net.parameters(),lr=.0015,weight_decay=.002)
-            sched=torch.optim.lr_scheduler.CosineAnnealingLR(opt,steps,eta_min=.00018)
-            for step in range(steps):
-                idx=rng.integers(len(native),size=12)
-                x=rgb[idx].float()/127.5-1;p=marks[idx].clone()
-                if arm=='opening':x=x[:,:1].expand_as(x)
-                for axis,dim,size in [(0,-1,320),(1,-2,180)]:
-                    if rng.integers(2):
-                        x=x.flip((dim,));p[...,axis]=size-1-p[...,axis]
-                gain=torch.as_tensor(rng.uniform(.87,1.13,(len(idx),1,3,1,1)),device=device,dtype=x.dtype)
-                bias=torch.as_tensor(rng.uniform(-.07,.07,(len(idx),1,3,1,1)),device=device,dtype=x.dtype)
-                loss=objective(net((x*gain+bias).clamp(-1,1)),p)
-                opt.zero_grad(set_to_none=True);loss.backward();opt.step();sched.step()
-                if (step+1)%50==0 or step+1==steps:
-                    print('sweep_step',(seed*len(ARMS)+ai)*steps+step+1,'loss',float(loss.detach()),flush=True)
-            torch.save(net.cpu().state_dict(),output/f'{seed}-{arm}.pt')
+            train_one(rgb,marks,output,steps,device,seed,arm,seed*len(ARMS)+ai)
+
+def train_one(rgb,marks,output,steps,device,seed,arm,run_index):
+    torch.manual_seed(seed+455);rng=np.random.default_rng(seed+873)
+    net=SweepReader().to(device)
+    opt=torch.optim.AdamW(net.parameters(),lr=.0015,weight_decay=.002)
+    sched=torch.optim.lr_scheduler.CosineAnnealingLR(opt,steps,eta_min=.00018)
+    for step in range(steps):
+        idx=rng.integers(len(marks),size=12)
+        x=rgb[idx].float()/127.5-1;p=marks[idx].clone()
+        if arm=='opening':x=x[:,:1].expand_as(x)
+        for axis,dim,size in [(0,-1,320),(1,-2,180)]:
+            if rng.integers(2):
+                x=x.flip((dim,));p[...,axis]=size-1-p[...,axis]
+        gain=torch.as_tensor(rng.uniform(.87,1.13,(len(idx),1,3,1,1)),device=device,dtype=x.dtype)
+        bias=torch.as_tensor(rng.uniform(-.07,.07,(len(idx),1,3,1,1)),device=device,dtype=x.dtype)
+        loss=objective(net((x*gain+bias).clamp(-1,1)),p)
+        opt.zero_grad(set_to_none=True);loss.backward();opt.step();sched.step()
+        if (step+1)%50==0 or step+1==steps:
+            print('sweep_step',run_index*steps+step+1,'loss',float(loss.detach()),flush=True)
+    torch.save(net.cpu().state_dict(),output/f'{seed}-{arm}.pt')
+
+def fit_parking(path,output,steps):
+    output.mkdir(parents=True,exist_ok=True)
+    for ai,arm in enumerate(('parked','mixed')):
+        with np.load(path/(arm+'.npz')) as data:
+            rgb=torch.from_numpy(data['rgb']).to('cuda').permute(0,1,4,2,3)
+            marks=torch.from_numpy(data['marks']).to('cuda')
+        for seed in (0,1):
+            train_one(rgb,marks,output,steps,'cuda',seed,arm,ai*2+seed)
+        del rgb,marks
 
 if __name__=='__main__':
     p=ArgumentParser();p.add_argument('data',type=Path);p.add_argument('--out',type=Path,required=True)
-    p.add_argument('--steps',type=int,default=700);a=p.parse_args();fit(a.data,a.out,a.steps)
+    p.add_argument('--steps',type=int,default=700);p.add_argument('--parking',action='store_true')
+    a=p.parse_args()
+    if a.parking:fit_parking(a.data,a.out,a.steps)
+    else:fit(a.data,a.out,a.steps)

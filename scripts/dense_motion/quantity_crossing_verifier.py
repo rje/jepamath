@@ -90,13 +90,33 @@ def fit(data, output, seed, shuffled, offset, steps, arm=None):
     (output / f'{name}.json').write_text(json.dumps(dict(threshold=cut, calibration=accuracy, steps=steps, seed=seed)))
 
 
+def append_negative_bank(data, path):
+    """Append ordinary RGB patches while preserving the original recording split."""
+    with np.load(path) as bank:
+        for split in (True, False):
+            ids = np.unique(bank['ep'][bank['cal'] == split])
+            original = data['ep'][(data['cal'] == split) & (data['strata'] < 3)]
+            if not np.isin(ids, original).all():
+                raise ValueError('Negative examples must use the original real recording split')
+        first = int(data['strata'].max()) + 1
+        data['strata'] = np.concatenate([data['strata'], first + bank['hard'].astype(np.int8)])
+        for key in ('rgb', 'ep', 'cal'):
+            data[key] = np.concatenate([data[key], bank[key]])
+        data['kind'] = np.concatenate([data['kind'], np.ones(len(bank['ep']), dtype=np.int8)])
+        data['draws'] += (4, 4)
+    return first, first + 1
+
+
 def main():
     arg = argparse.ArgumentParser()
     arg.add_argument('lesson', type=Path)
     arg.add_argument('output', type=Path)
     arg.add_argument('--simulation', type=Path, help='Add the simulation patch bank to each minibatch')
     arg.add_argument('--surface', type=Path, help='Compare fixed-surface negatives with equal stationary replay')
+    arg.add_argument('--tool', type=Path, help='Compare real tool-motion negatives with equal surface replay')
     args = arg.parse_args()
+    if args.tool and not args.surface:
+        arg.error('--tool requires --surface')
     if args.surface and not args.simulation:
         arg.error('--surface requires --simulation')
     args.output.mkdir(parents=True, exist_ok=True)
@@ -110,21 +130,16 @@ def main():
             data = {key: np.concatenate([value, simulation[key]]) for key, value in data.items()}
         data.update(strata=strata, draws=(8, 8, 8, 6, 6, 6, 6))
     if args.surface:
-        with np.load(args.surface) as surface:
-            for split in (True, False):
-                surface_ids = np.unique(surface['ep'][surface['cal'] == split])
-                reference_ids = np.unique(data['ep'][data['cal'] == split])
-                if not np.isin(surface_ids, reference_ids).all():
-                    raise ValueError('Surface patches do not share the original recording split')
-            data['strata'] = np.concatenate([data['strata'], 7 + surface['hard'].astype(np.int8)])
-            for key in ('rgb', 'ep', 'cal'):
-                data[key] = np.concatenate([data[key], surface[key]])
-            data['kind'] = np.concatenate([data['kind'], np.ones(len(surface['ep']), dtype=np.int8)])
-            data['draws'] += (4, 4)
+        faithful = append_negative_bank(data, args.surface)
+        replay = (1, 1)
+        if args.tool:
+            replay = faithful
+            faithful = append_negative_bank(data, args.tool)
+        common = tuple(range(faithful[0]))
         offset = 0
         for seed in (0, 1):
-            for name, extra_groups in [('faithful', (7, 8)), ('replay', (1, 1))]:
-                data['training_groups'] = (*range(7), *extra_groups)
+            for name, extra_groups in [('faithful', faithful), ('replay', replay)]:
+                data['training_groups'] = (*common, *extra_groups)
                 fit(data, args.output, seed, False, offset, 800, arm=name)
                 offset += 800
         return

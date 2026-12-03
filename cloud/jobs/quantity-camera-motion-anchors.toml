@@ -31,4 +31,4 @@ poll_s = 15
 boot_min = 12
 setup_grace_min = 24
 stall_min = 8
-max_failures = 0
+max_failures = 1

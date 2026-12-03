@@ -29,14 +29,15 @@ def tensor(images, device):
     return torch.from_numpy(np.ascontiguousarray(images)).to(device).permute(0, 1, 4, 2, 3).float() / 127.5 - 1
 
 
-def choose_cutoff(probability, kind, episode):
+def choose_cutoff(probability, kind, episode, strata=None):
+    strata = kind if strata is None else strata
     choices = []
     for threshold in np.linspace(.1, .9, 17):
         good = (probability >= threshold) == (kind == 0)
         accuracy = []
-        for c in range(3):
-            ids = np.unique(episode[kind == c])
-            accuracy.append(float(np.mean([good[(kind == c) & (episode == i)].mean() for i in ids])))
+        for c in np.unique(strata):
+            ids = np.unique(episode[strata == c])
+            accuracy.append(float(np.mean([good[(strata == c) & (episode == i)].mean() for i in ids])))
         choices.append((min(accuracy), np.mean(accuracy), -abs(threshold - .5), threshold, accuracy))
     _, _, _, threshold, accuracy = max(choices)
     return float(threshold), accuracy
@@ -51,14 +52,16 @@ def fit(data, output, seed, shuffled, offset, steps):
     model = DepartureVerifier().to(device)
     optim = torch.optim.AdamW(model.parameters(), lr=.0006)
     groups = []
-    for c in range(3):
-        idx = np.flatnonzero((~cal) & (kind == c))
+    strata = data.get("strata", kind)
+    draws = data.get("draws", (16, 16, 16))
+    for c, count in enumerate(draws):
+        idx = np.flatnonzero((~cal) & (strata == c))
         _, counts = np.unique(ep[idx], return_counts=True)
         ids = np.unique(ep[idx])
         weights = 1. / counts[np.searchsorted(ids, ep[idx])]
-        groups.append((idx, weights / weights.sum()))
+        groups.append((idx, weights / weights.sum(), count))
     for step in range(1, steps + 1):
-        idx = np.concatenate([rng.choice(ix, size=16, p=w) for ix, w in groups])
+        idx = np.concatenate([rng.choice(ix, size=count, p=w) for ix, w, count in groups])
         patches = []
         for i in idx:
             y, x = rng.integers(0, 7, size=2)
@@ -78,7 +81,7 @@ def fit(data, output, seed, shuffled, offset, steps):
     with torch.inference_mode():
         prob = np.concatenate([model(tensor(images[ii, :, 3:36, 3:36], device)).sigmoid().cpu().numpy()
                                for ii in np.array_split(ix, max(1, int(np.ceil(len(ix)/128))))])
-    cut, accuracy = choose_cutoff(prob, kind[ix], ep[ix])
+    cut, accuracy = choose_cutoff(prob, kind[ix], ep[ix], strata[ix])
     name = f"{seed}-{'shuffle' if shuffled else 'faithful'}"
     torch.save(model.cpu().state_dict(), output / f'{name}.pt')
     (output / f'{name}.json').write_text(json.dumps(dict(threshold=cut, calibration=accuracy, steps=steps, seed=seed)))
@@ -88,10 +91,18 @@ def main():
     arg = argparse.ArgumentParser()
     arg.add_argument('lesson', type=Path)
     arg.add_argument('output', type=Path)
+    arg.add_argument('--simulation', type=Path, help='Add the simulation patch bank to each minibatch')
     args = arg.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     with np.load(args.lesson / 'lesson.npz') as archive:
         data = dict(archive)
+    if args.simulation:
+        with np.load(args.simulation) as simulation:
+            if np.intersect1d(data['ep'], simulation['ep']).size:
+                raise ValueError('Real recording identifiers overlap with simulation layout identifiers')
+            strata = np.concatenate([data['kind'], simulation['kind'] + 3])
+            data = {key: np.concatenate([value, simulation[key]]) for key, value in data.items()}
+        data.update(strata=strata, draws=(8, 8, 8, 6, 6, 6, 6))
     offset = 0
     for seed in (0, 1):
         for shuffled in (False, True):

@@ -43,7 +43,7 @@ def choose_cutoff(probability, kind, episode, strata=None):
     return float(threshold), accuracy
 
 
-def fit(data, output, seed, shuffled, offset, steps):
+def fit(data, output, seed, shuffled, offset, steps, arm=None):
     torch.manual_seed(seed + 4281)
     rng = np.random.default_rng(seed + 4281)
     control = np.random.default_rng(seed + 11111)
@@ -54,7 +54,8 @@ def fit(data, output, seed, shuffled, offset, steps):
     groups = []
     strata = data.get("strata", kind)
     draws = data.get("draws", (16, 16, 16))
-    for c, count in enumerate(draws):
+    training_groups = data.get("training_groups", range(len(draws)))
+    for c, count in zip(training_groups, draws, strict=True):
         idx = np.flatnonzero((~cal) & (strata == c))
         _, counts = np.unique(ep[idx], return_counts=True)
         ids = np.unique(ep[idx])
@@ -83,6 +84,8 @@ def fit(data, output, seed, shuffled, offset, steps):
                                for ii in np.array_split(ix, max(1, int(np.ceil(len(ix)/128))))])
     cut, accuracy = choose_cutoff(prob, kind[ix], ep[ix], strata[ix])
     name = f"{seed}-{'shuffle' if shuffled else 'faithful'}"
+    if arm is not None:
+        name = f"{seed}-{arm}"
     torch.save(model.cpu().state_dict(), output / f'{name}.pt')
     (output / f'{name}.json').write_text(json.dumps(dict(threshold=cut, calibration=accuracy, steps=steps, seed=seed)))
 
@@ -92,7 +95,10 @@ def main():
     arg.add_argument('lesson', type=Path)
     arg.add_argument('output', type=Path)
     arg.add_argument('--simulation', type=Path, help='Add the simulation patch bank to each minibatch')
+    arg.add_argument('--surface', type=Path, help='Compare fixed-surface negatives with equal stationary replay')
     args = arg.parse_args()
+    if args.surface and not args.simulation:
+        arg.error('--surface requires --simulation')
     args.output.mkdir(parents=True, exist_ok=True)
     with np.load(args.lesson / 'lesson.npz') as archive:
         data = dict(archive)
@@ -103,6 +109,25 @@ def main():
             strata = np.concatenate([data['kind'], simulation['kind'] + 3])
             data = {key: np.concatenate([value, simulation[key]]) for key, value in data.items()}
         data.update(strata=strata, draws=(8, 8, 8, 6, 6, 6, 6))
+    if args.surface:
+        with np.load(args.surface) as surface:
+            for split in (True, False):
+                surface_ids = np.unique(surface['ep'][surface['cal'] == split])
+                reference_ids = np.unique(data['ep'][data['cal'] == split])
+                if not np.isin(surface_ids, reference_ids).all():
+                    raise ValueError('Surface patches do not share the original recording split')
+            data['strata'] = np.concatenate([data['strata'], 7 + surface['hard'].astype(np.int8)])
+            for key in ('rgb', 'ep', 'cal'):
+                data[key] = np.concatenate([data[key], surface[key]])
+            data['kind'] = np.concatenate([data['kind'], np.ones(len(surface['ep']), dtype=np.int8)])
+            data['draws'] += (4, 4)
+        offset = 0
+        for seed in (0, 1):
+            for name, extra_groups in [('faithful', (7, 8)), ('replay', (1, 1))]:
+                data['training_groups'] = (*range(7), *extra_groups)
+                fit(data, args.output, seed, False, offset, 800, arm=name)
+                offset += 800
+        return
     offset = 0
     for seed in (0, 1):
         for shuffled in (False, True):

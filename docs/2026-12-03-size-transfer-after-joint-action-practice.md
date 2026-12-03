@@ -1,0 +1,3 @@
+# Secondary volume reversal check for joint action practice
+
+Before examining new scores, add the existing held reversed-volume panel. In every qualified physically matched pair two large blocks and four smaller blocks move, with less moving material in the four-block clip. Use the previously locked qualification list. Report how many pairs have the complete set of correct starting objects in both films, and how many also have all start-to-end pairings correct. Freeze the same single calibration threshold used for the independent action exams. This is a secondary reused stress test. A new scene with a different identity or volume intervention would still be necessary for an independent generalization claim.

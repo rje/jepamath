@@ -33,10 +33,10 @@ def load_bank(base, folder, arm, device):
     return data
 
 
-def fit(base, bank, output):
+def fit(base, bank, output, arms=("narrow", "broad")):
     output.mkdir(parents=True, exist_ok=True)
     progress = 0
-    for arm in ('narrow','broad'):
+    for arm in arms:
         data = load_bank(base, bank, arm, 'cuda')
         for seed in (0,1):
             torch.manual_seed(20500+seed)
@@ -69,4 +69,11 @@ def fit(base, bank, output):
         del data
 
 if __name__ == '__main__':
-    fit(*map(Path,sys.argv[1:]))
+    from argparse import ArgumentParser
+
+    parser = ArgumentParser(description=__doc__)
+    for name in ("base", "bank", "output"):
+        parser.add_argument(name, type=Path)
+    parser.add_argument("--arm", choices=("narrow", "broad"), action="append")
+    args = parser.parse_args()
+    fit(args.base, args.bank, args.output, args.arm or ("narrow", "broad"))

@@ -1,0 +1,103 @@
+"""Learn visual evidence that material departed from an observed location."""
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch import nn
+from torch.nn import functional as F
+
+
+class DepartureVerifier(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.features = nn.Sequential(
+            nn.Conv2d(9, 24, 5, stride=2, padding=2), nn.GroupNorm(4, 24), nn.SiLU(),
+            nn.Conv2d(24, 32, 3, stride=2, padding=1), nn.GroupNorm(4, 32), nn.SiLU(),
+            nn.Conv2d(32, 32, 3, stride=2, padding=1), nn.GroupNorm(4, 32), nn.SiLU(),
+            nn.AdaptiveAvgPool2d((3, 3)),
+        )
+        self.classifier = nn.Sequential(nn.Flatten(), nn.Linear(288, 48), nn.SiLU(), nn.Linear(48, 1))
+
+    def forward(self, pair):
+        a, b = pair.unbind(dim=1)
+        return self.classifier(self.features(torch.cat((a, b, a - b), dim=1))).flatten()
+
+
+def tensor(images, device):
+    return torch.from_numpy(np.ascontiguousarray(images)).to(device).permute(0, 1, 4, 2, 3).float() / 127.5 - 1
+
+
+def choose_cutoff(probability, kind, episode):
+    choices = []
+    for threshold in np.linspace(.1, .9, 17):
+        good = (probability >= threshold) == (kind == 0)
+        accuracy = []
+        for c in range(3):
+            ids = np.unique(episode[kind == c])
+            accuracy.append(float(np.mean([good[(kind == c) & (episode == i)].mean() for i in ids])))
+        choices.append((min(accuracy), np.mean(accuracy), -abs(threshold - .5), threshold, accuracy))
+    _, _, _, threshold, accuracy = max(choices)
+    return float(threshold), accuracy
+
+
+def fit(data, output, seed, shuffled, offset, steps):
+    torch.manual_seed(seed + 4281)
+    rng = np.random.default_rng(seed + 4281)
+    control = np.random.default_rng(seed + 11111)
+    device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    images, kind, ep, cal = (data[k] for k in ('rgb', 'kind', 'ep', 'cal'))
+    model = DepartureVerifier().to(device)
+    optim = torch.optim.AdamW(model.parameters(), lr=.0006)
+    groups = []
+    for c in range(3):
+        idx = np.flatnonzero((~cal) & (kind == c))
+        _, counts = np.unique(ep[idx], return_counts=True)
+        ids = np.unique(ep[idx])
+        weights = 1. / counts[np.searchsorted(ids, ep[idx])]
+        groups.append((idx, weights / weights.sum()))
+    for step in range(1, steps + 1):
+        idx = np.concatenate([rng.choice(ix, size=16, p=w) for ix, w in groups])
+        patches = []
+        for i in idx:
+            y, x = rng.integers(0, 7, size=2)
+            patch = images[i, :, y:y+33, x:x+33]
+            patches.append(patch[:, :, ::-1] if rng.random() < .5 else patch)
+        y = (kind[idx] == 0).astype(np.float32)
+        if shuffled:
+            y = y[control.permutation(len(y))]
+        loss = F.binary_cross_entropy_with_logits(model(tensor(np.array(patches), device)), torch.from_numpy(y).to(device))
+        optim.zero_grad(set_to_none=True)
+        loss.backward()
+        optim.step()
+        if step % 100 == 0 or step == steps:
+            print('operator_step', offset + step, flush=True)
+    model.eval()
+    ix = np.flatnonzero(cal)
+    with torch.inference_mode():
+        prob = np.concatenate([model(tensor(images[ii, :, 3:36, 3:36], device)).sigmoid().cpu().numpy()
+                               for ii in np.array_split(ix, max(1, int(np.ceil(len(ix)/128))))])
+    cut, accuracy = choose_cutoff(prob, kind[ix], ep[ix])
+    name = f"{seed}-{'shuffle' if shuffled else 'faithful'}"
+    torch.save(model.cpu().state_dict(), output / f'{name}.pt')
+    (output / f'{name}.json').write_text(json.dumps(dict(threshold=cut, calibration=accuracy, steps=steps, seed=seed)))
+
+
+def main():
+    arg = argparse.ArgumentParser()
+    arg.add_argument('lesson', type=Path)
+    arg.add_argument('output', type=Path)
+    args = arg.parse_args()
+    args.output.mkdir(parents=True, exist_ok=True)
+    with np.load(args.lesson / 'lesson.npz') as archive:
+        data = dict(archive)
+    offset = 0
+    for seed in (0, 1):
+        for shuffled in (False, True):
+            fit(data, args.output, seed, shuffled, offset, 800)
+            offset += 800
+
+
+if __name__ == '__main__':
+    main()

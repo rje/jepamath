@@ -60,9 +60,10 @@ def objective(out, marks):
     move=targets(marks)
     mask=torch.zeros(batch,2,h*w,device=out.device,dtype=torch.bool)
     mask.scatter_(2,ix,True)
-    motion_mask=torch.zeros_like(mask)
+    motion_hits=torch.zeros_like(mask,dtype=torch.int32)
     # Repeated cells from two touching objects can only express one detection.
-    motion_mask.scatter_reduce_(2,ix,move[:,None].expand(-1,2,-1),reduce='amax',include_self=True)
+    motion_hits.scatter_add_(2,ix,move[:,None].expand(-1,2,-1).int())
+    motion_mask=motion_hits>0
     obj=dense_loss(out[:,:,0].flatten(0,1),mask.reshape(-1,h,w))
     moving=dense_loss(out[:,:,1].flatten(0,1),motion_mask.reshape(-1,h,w))
     fine=F.smooth_l1_loss(selected[...,2:4].sigmoid(),native-cell,beta=.15)

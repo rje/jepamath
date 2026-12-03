@@ -10,10 +10,10 @@ from torch.nn import functional as F
 
 
 class DepartureVerifier(nn.Module):
-    def __init__(self):
+    def __init__(self, frames=2):
         super().__init__()
         self.features = nn.Sequential(
-            nn.Conv2d(9, 24, 5, stride=2, padding=2), nn.GroupNorm(4, 24), nn.SiLU(),
+            nn.Conv2d(3 * (frames + 1), 24, 5, stride=2, padding=2), nn.GroupNorm(4, 24), nn.SiLU(),
             nn.Conv2d(24, 32, 3, stride=2, padding=1), nn.GroupNorm(4, 32), nn.SiLU(),
             nn.Conv2d(32, 32, 3, stride=2, padding=1), nn.GroupNorm(4, 32), nn.SiLU(),
             nn.AdaptiveAvgPool2d((3, 3)),
@@ -21,8 +21,9 @@ class DepartureVerifier(nn.Module):
         self.classifier = nn.Sequential(nn.Flatten(), nn.Linear(288, 48), nn.SiLU(), nn.Linear(48, 1))
 
     def forward(self, pair):
-        a, b = pair.unbind(dim=1)
-        return self.classifier(self.features(torch.cat((a, b, a - b), dim=1))).flatten()
+        views = pair.unbind(dim=1)
+        inputs = torch.cat((*views, views[0] - views[-1]), dim=1)
+        return self.classifier(self.features(inputs)).flatten()
 
 
 def tensor(images, device):
@@ -49,7 +50,7 @@ def fit(data, output, seed, shuffled, offset, steps, arm=None):
     control = np.random.default_rng(seed + 11111)
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     images, kind, ep, cal = (data[k] for k in ('rgb', 'kind', 'ep', 'cal'))
-    model = DepartureVerifier().to(device)
+    model = DepartureVerifier(frames=images.shape[1]).to(device)
     optim = torch.optim.AdamW(model.parameters(), lr=.0006)
     groups = []
     strata = data.get("strata", kind)

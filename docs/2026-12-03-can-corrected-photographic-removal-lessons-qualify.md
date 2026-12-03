@@ -1,0 +1,3 @@
+# Do genuine product silhouettes supply dependable removal lessons?
+
+Regrading the earlier frozen COIL removal points on the estimated product silhouette invalidated the original teaching qualification. Rebuild exactly the same object, layout, view, removal and rotation interventions with the fixed photographic cutouts. Preserve the old bank as evidence. Apply its original requirements of 95% correct marks, 90% complete scenes and 80% complete six-object scenes in each density condition. Because the rebuilt visual oracle and images share the estimated silhouette, separately inspect points on original source photography, including thin and dark objects, before any costly training. Rebuilding a synthetic source does not establish improved real counts.

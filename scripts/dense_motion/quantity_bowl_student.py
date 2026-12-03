@@ -23,7 +23,7 @@ def images(data, name, device):
     return torch.from_numpy(data[name]).to(device).permute(0, 1, 4, 2, 3).float().div_(127.5).sub_(1)
 
 
-def batch(bank, indices, assigned, rng, device):
+def batch(bank, indices, assigned, rng, device, vary_color=False):
     # First 48 pairs are positive teacher points versus their exact earlier location.
     # The rest are additional opening patches across either bowl, including rims.
     e = rng.choice(indices, 48)
@@ -47,6 +47,12 @@ def batch(bank, indices, assigned, rng, device):
     patches = torch.rot90(patches, int(rng.integers(4)), dims=(2, 3))
     if rng.random()<0.5:
         patches = patches.flip((3,))
+    if vary_color:
+        channels = rng.permutation(3).tolist()
+        retained = 0.0 if rng.random() < 0.25 else float(rng.uniform())
+        patches = patches[:, channels]
+        gray = patches.mean(dim=1, keepdim=True)
+        patches = gray + retained * (patches - gray)
     gain = torch.as_tensor(rng.uniform(.83, 1.17, (len(patches), 1, 1, 1)), dtype=torch.float32, device=device)
     shift = torch.as_tensor(rng.uniform(-.08,.08,(len(patches),3,1,1)), dtype=torch.float32, device=device)
     patches = ((patches+1)*gain-1+shift).clamp(-1, 1)
@@ -68,13 +74,13 @@ def scan(model, crops, places):
     return scores.cpu().numpy().reshape(n,2), points[np.arange(n*2),ii].reshape(n,2,2)
 
 
-def fit(bank, indices, assigned, seed, steps, device):
+def fit(bank, indices, assigned, seed, steps, device, vary_color=False):
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed+1309)
     model = network().to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=.0015, weight_decay=.001)
     for step in range(steps):
-        x,y = batch(bank, indices, assigned, rng, device)
+        x,y = batch(bank, indices, assigned, rng, device, vary_color)
         logits = model(x).reshape_as(y)
         loss = F.binary_cross_entropy_with_logits(logits, y)
         opt.zero_grad(set_to_none=True)
@@ -83,7 +89,7 @@ def fit(bank, indices, assigned, seed, steps, device):
     return model.eval()
 
 
-def run(data_dir, out, steps, device):
+def run(data_dir, out, steps, device, vary_color=False):
     out.mkdir(exist_ok=True, parents=True)
     dev = np.load(data_dir/'develop.npz')
     test = np.load(data_dir/'confirm.npz')
@@ -101,14 +107,14 @@ def run(data_dir, out, steps, device):
             calibration=[]
             for key in keys:
                 train=np.flatnonzero(shards!=key); hold=np.flatnonzero(shards==key)
-                model=fit(bank,train,assigned,seed,steps,device)
+                model=fit(bank,train,assigned,seed,steps,device,vary_color)
                 # Every calibration image is from a withheld recording shard at an empty opening.
                 for j in (0,1):
                     s,_=scan(model,rgb[j,hold],dev['xy'][hold])
                     calibration.extend(s.ravel().tolist())
                 count+=1;print('bowl_step',count,flush=True)
             threshold=float(np.quantile(calibration,.98,method='higher'))
-            model=fit(bank,np.arange(len(shards)),assigned,seed,steps,device)
+            model=fit(bank,np.arange(len(shards)),assigned,seed,steps,device,vary_color)
             predictions=[]
             for t,frames in test_frames.items():
                 scores,points=scan(model,frames,test['xy'])
@@ -127,4 +133,5 @@ def run(data_dir, out, steps, device):
 if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('data',type=Path);parser.add_argument('--out',type=Path,required=True)
     parser.add_argument('--steps',type=int,default=240);parser.add_argument('--device',default='cuda')
-    args=parser.parse_args();run(args.data,args.out,args.steps,args.device)
+    parser.add_argument('--vary-color', action='store_true')
+    args=parser.parse_args();run(args.data,args.out,args.steps,args.device,args.vary_color)

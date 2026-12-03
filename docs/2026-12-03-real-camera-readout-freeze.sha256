@@ -1,0 +1,8 @@
+48ea4f59e18da3407d0ef6e9d83108c399501535fcfcd97f5800c4a13af87020  thresholds.json
+56fc79f397620db33f6f5f0a4c6e3220735cc011af75e8715db3063b4f8aa721  ../quantity-real-opening-patches/frozen-patch.npz
+b349c3460ca7c4eaef37b48e58cc345555a9e60a478148780c04c8b18b4b22e2  ../quantity-real-departure-fit/results/0-faithful.pt
+1785f2932fdf641b35470d40c0d3643deaface863c2d26aa6b578ea8bef6c9c4  ../quantity-real-departure-fit/results/0-shuffled.pt
+2ab7c0428f4dd601b37c3ce03563b9b80ea68af25ac8e5380e534287619cdf61  ../quantity-real-departure-fit/results/1-faithful.pt
+ab9c5ce4440fc2ddf95c43a14b2e0c0cea58f7f8eba887528c081a6de4e708f3  ../quantity-real-departure-fit/results/1-shuffled.pt
+e76d0df1aea6257c913017f181415d45a158b9233947ae0e554a9d4ac44d395f  ../quantity-arm-lesson/results/0-variable.pt
+8cdbeb0f2f98480843c8419690480d09d87dd4fd2da022966dfe7612039e4794  ../quantity-arm-lesson/results/1-variable.pt

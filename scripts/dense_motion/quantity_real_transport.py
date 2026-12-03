@@ -68,20 +68,25 @@ def draw_batch(data,rng):
     return augment(source),augment(target),augment(ref),torch.as_tensor(perm,device=device)
 
 
-def reconstruction_loss(reader,batch,arm):
+def reconstruction_loss(reader,batch,arm,decoder="original"):
     source,target,empty,perm=batch
     windows,active=reader(torch.cat([source,target]))
     start,finish=windows.chunk(2)
     if arm=='shuffled':
         start,finish=start[perm],finish[perm]
-    remaining=source*(1-start)+empty*start
-    predicted=remaining*(1-finish)+target*finish
+    if decoder=="additive":
+        predicted=empty+(1-start)*(source-empty)+finish*(target-empty)
+    elif decoder=="original":
+        remaining=source*(1-start)+empty*start
+        predicted=remaining*(1-finish)+target*finish
+    else:
+        raise ValueError(f"Unknown decoder {decoder!r}")
     weight=1+4*(source-target).abs().amax(1)
     error=(predicted-target).abs().mean(1)*weight
     return (error.sum((1,2))/weight.sum((1,2))).mean()+.0005*active.mean()
 
 
-def fit(folder,out):
+def fit(folder,out,decoder="original"):
     data=load_data(folder,'cuda')
     out.mkdir(parents=True,exist_ok=True)
     progress=0
@@ -101,7 +106,7 @@ def fit(folder,out):
             rng=np.random.default_rng(924100+seed)
             opt=torch.optim.Adam(model.parameters(),lr=.001)
             for step in range(1,9601):
-                loss=reconstruction_loss(model,draw_batch(data,rng),arm)
+                loss=reconstruction_loss(model,draw_batch(data,rng),arm,decoder)
                 opt.zero_grad();loss.backward();opt.step()
                 progress+=1
                 if step%200==0:print('operator_step',progress,flush=True)
@@ -109,4 +114,11 @@ def fit(folder,out):
                     temp=paths[step].with_suffix('.partial')
                     torch.save(model.state_dict(),temp);temp.replace(paths[step])
 
-if __name__=='__main__':fit(*map(Path,sys.argv[1:]))
+if __name__=='__main__':
+    import argparse
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('folder',type=Path)
+    parser.add_argument('out',type=Path)
+    parser.add_argument('--decoder',choices=('original','additive'),default='original')
+    args=parser.parse_args()
+    fit(args.folder,args.out,args.decoder)

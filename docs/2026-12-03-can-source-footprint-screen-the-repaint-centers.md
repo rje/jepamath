@@ -1,0 +1,5 @@
+# Can a photographic footprint screen qualify nearby centers?
+
+The 256-episode source bank yielded 952 edit directions across 106 files and four recipient hues. Single-reviewer inspection with both native source points superimposed accepted only 13 of 24 file-disjoint examples. Ten had ambiguous merged same-color source or receiving pieces, one had a largely hidden receiving piece. The initial labels often locate a region between two touching pieces. Reserve these 24 files from the qualification review.
+
+For one bounded retry restrict BOTH original regions to square-root area divided by (1 + native row / 330) between 10.5 and 15.5. These constants were chosen after the first visual review. This source-construction restriction can bias size; it must never filter a test photo or define whether a test piece counts. Keep the existing 40-file, three-hue, 22/24 criteria. Pick a hash-ranked sample of distinct previously unaudited files before training. Assess the original image, edited pixels and both original marks together. Multiple source appearances of one episode remain one file.

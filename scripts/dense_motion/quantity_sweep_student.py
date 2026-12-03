@@ -51,7 +51,7 @@ def dense_loss(logits, positive):
     neg=F.softplus(logits).masked_fill(nearby,0).flatten(1).topk(24,dim=1).values.mean()
     return pos/positive.sum().clamp_min(1)+neg
 
-def objective(out, marks):
+def objective(out, marks, motion_targets=None):
     batch,_,channels,h,w=out.shape
     native=marks/8
     cell=native.floor().long()
@@ -62,7 +62,8 @@ def objective(out, marks):
     mask.scatter_(2,ix,True)
     motion_hits=torch.zeros_like(mask,dtype=torch.int32)
     # Repeated cells from two touching objects can only express one detection.
-    motion_hits.scatter_add_(2,ix,move[:,None].expand(-1,2,-1).int())
+    active = move if motion_targets is None else motion_targets
+    motion_hits.scatter_add_(2,ix,active[:,None].expand(-1,2,-1).int())
     motion_mask=motion_hits>0
     obj=dense_loss(out[:,:,0].flatten(0,1),mask.reshape(-1,h,w))
     moving=dense_loss(out[:,:,1].flatten(0,1),motion_mask.reshape(-1,h,w))

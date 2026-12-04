@@ -4,7 +4,6 @@ import numpy as np
 import torch
 from torch import nn
 from torch.nn import functional as F
-from scipy.ndimage import distance_transform_edt,gaussian_filter
 edges=((0,1),(1,0),(0,4),(4,0))
 def block(a,b):
     return nn.Sequential(nn.Conv2d(a,b,3,padding=1),nn.GroupNorm(4,b),nn.SiLU(),nn.Conv2d(b,b,3,padding=1),nn.GroupNorm(4,b),nn.SiLU())
@@ -16,6 +15,7 @@ class Net(nn.Module):
         u=self.middle(torch.cat((b,F.interpolate(c,size=b.shape[-2:],mode='bilinear',align_corners=False)),1))
         return self.head(self.out(torch.cat((a,F.interpolate(u,size=a.shape[-2:],mode='bilinear',align_corners=False)),1)))
 def centers(im):
+    from scipy.ndimage import distance_transform_edt,gaussian_filter
     y=np.zeros(im.shape,np.float32)
     for j in np.unique(im):
         if not j:continue
@@ -39,7 +39,7 @@ def loss(z,seg,heat):
 def fit(folder,dest,steps=650,device='cuda'):
     dest.mkdir(exist_ok=True,parents=True)
     with np.load(folder/'fit.npz') as z:rgb=z['rgb'];native=z['teach']
-    masks=native[:,1::2,1::2].copy();ct=np.stack([centers(m) for m in masks]);del native
+    masks=native[:,1::2,1::2].copy();ct=np.load(folder/'centers.npz')['heat'].astype('float32');del native;assert ct.shape==masks.shape
     for seed in (0,1):
         torch.manual_seed(25080+seed);rng=np.random.default_rng(6850+seed);net=Net().to(device);opt=torch.optim.AdamW(net.parameters(),lr=.0015,weight_decay=.004);sch=torch.optim.lr_scheduler.CosineAnnealingLR(opt,steps,eta_min=.0001)
         for step in range(steps):

@@ -162,7 +162,7 @@ def evaluate_slot_binding(
     was_training = model.training
     model.eval()
 
-    aris_attn, aris_alpha, ents, actives = [], [], [], []
+    aris_attn, aris_alpha, ents, actives, last_alpha_maps = [], [], [], [], []
     pair_sims, pair_same, pair_dist, pair_cdiff = [], [], [], []
     id_hits, id_moved = [], []
 
@@ -187,6 +187,7 @@ def evaluate_slot_binding(
 
         attn_np = attn[0].cpu().numpy()
         alpha_np = alpha[0].cpu().numpy()
+        last_alpha_maps.append(alpha_np[-1].argmax(axis=0))
         for sl in range(S):
             a1 = fg_ari(attn_np[sl], lab[sl])
             a2 = fg_ari(alpha_np[sl], lab[sl])
@@ -261,6 +262,11 @@ def evaluate_slot_binding(
 
     hits = np.concatenate(id_hits) if id_hits else np.array([], dtype=bool)
     mov = np.concatenate(id_moved) if id_moved else np.array([], dtype=bool)
+    voronoi = float("nan")
+    if len(last_alpha_maps) >= 2:
+        am = np.stack(last_alpha_maps)
+        K_s = model.n_obj_slots
+        voronoi = float(np.mean([np.bincount(am[:, p], minlength=K_s).max() / len(am) for p in range(am.shape[1])]))
 
     return {
         "n_clips": n,
@@ -270,6 +276,7 @@ def evaluate_slot_binding(
         "grouping_hard_auc": _matched_auc(sims[hard_keep], same[hard_keep], dist[hard_keep]),
         "identity_all": float(hits.mean() * 100) if len(hits) else float("nan"),
         "identity_moved": float(hits[mov].mean() * 100) if mov.any() else float("nan"),
+        "voronoi_agree": voronoi,
         "attn_entropy": float(np.mean(ents)),
         "active_slots": float(np.mean(actives)),
     }

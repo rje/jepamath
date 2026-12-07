@@ -48,6 +48,31 @@ def sample_spatial_keep(
     return torch.tensor(idx[:n_keep], dtype=torch.long, device=device)
 
 
+def patch_pix_targets(clips_u8: torch.Tensor, tubelet: int, patch: int) -> tuple[torch.Tensor, torch.Tensor]:
+    """Vision-only patch targets (mean RGB in [-1, 1] + temporal motion magnitude) and temporal-deviation weights.
+
+    clips_u8: uint8 [B, T, H, W, 3]
+    Returns:
+      pix_tgt: float [B, S, G*G, 4] (3 normalized RGB channels + 1 normalized frame-diff magnitude)
+      salience: bool [B, S, G*G] patches deviating from the clip's temporal median by > 10/255
+    """
+    B, T, H, W, _ = clips_u8.shape
+    S, G = T // tubelet, H // patch
+    x = clips_u8.float() / 255.0  # [B, T, H, W, 3]
+    # Temporal frame-to-frame motion magnitude (max channel abs diff)
+    diff = torch.zeros_like(x[..., 0])
+    diff[:, 1:] = (x[:, 1:] - x[:, :-1]).abs().amax(-1)  # [B, T, H, W]
+    # Mean RGB & max motion over each (tubelet, patch, patch) cell
+    rgb = x.view(B, S, tubelet, G, patch, G, patch, 3).mean(dim=(2, 4, 6)).reshape(B, S, G * G, 3)
+    mot = diff.view(B, S, tubelet, G, patch, G, patch).amax(dim=2).mean(dim=(3, 5)).reshape(B, S, G * G, 1)
+    # Standardize RGB to [-1, 1] and amplify motion channel to comparable scale
+    pix_tgt = torch.cat([rgb * 2.0 - 1.0, (mot * 10.0).clamp(0.0, 2.0)], dim=-1)
+    # Temporal salience: patches differing from temporal median (moving/transferred/occluded regions)
+    med = rgb.median(dim=1, keepdim=True).values
+    salience = (rgb - med).abs().amax(-1) > (10.0 / 255.0)  # [B, S, G*G]
+    return pix_tgt, salience
+
+
 def compute_slot_jepa_losses(
     model: SlotJEPA,
     tgt_enc,
@@ -60,37 +85,47 @@ def compute_slot_jepa_losses(
     *,
     loss_type: str = "l2",
     change_weight: float = 50.0,
+    ctx_change_weight: float = 15.0,
     change_thresh: float = 10.0,
     pool_weight: float = 1.0,
     ctx_weight: float = 0.5,
     slot_weight: float = 0.25,
+    pix_weight: float = 1.0,
     var_weight: float = 0.1,
     div_weight: float = 0.05,
 ) -> tuple[torch.Tensor, dict[str, float]]:
     """Compute the vision-only Slot-JEPA objective on one minibatch.
 
     clips_norm: float [B, 3, T, H, W] (ImageNet-normalized)
-    clips_u8  : uint8 [B, T, H, W, 3] (for change_weight mask only)
+    clips_u8  : uint8 [B, T, H, W, 3] (for change_weight mask and vision-only patch RGB/motion target)
     """
     tb = model.enc.tubelet
     total_steps = clips_norm.shape[2] // tb
     n_fut_steps = total_steps - ctx_steps
     ctx_frames = ctx_steps * tb
 
+    # Share initial Gaussian slot noise between online and EMA target so aligned slot trajectories match
+    init_noise = torch.randn(
+        clips_norm.shape[0], model.n_obj_slots, model.slot_dim, device=clips_norm.device, dtype=torch.float32
+    )
+
     # EMA target tokens & slots on the full unmasked clip (stop-grad)
     with torch.no_grad():
         tgt_toks_all = tgt_enc(clips_norm).float()  # [B, S, G*G, D]
         tgt_toks_all = F.layer_norm(tgt_toks_all, (tgt_toks_all.size(-1),))
-        tgt_slots_all, _ = tgt_slot_attn(tgt_toks_all, dynamics=tgt_dynamics)
+        tgt_slots_all, _ = tgt_slot_attn(tgt_toks_all, dynamics=tgt_dynamics, init_noise=init_noise)
         tgt_slots_fut = F.layer_norm(tgt_slots_all[:, ctx_steps:].float(), (tgt_slots_all.size(-1),))
 
     # Online forward on prefix context (optionally spatially masked) + future rollout
-    out = model.predict_future(clips_norm[:, :, :ctx_frames], n_fut_steps, keep_spatial=keep_spatial)
-    ctx_pred_toks, _ctx_alpha = model.decoder(out["slots"])  # [B, c, G*G, D]
+    out = model.predict_future(
+        clips_norm[:, :, :ctx_frames], n_fut_steps, keep_spatial=keep_spatial, init_noise=init_noise
+    )
+    ctx_pred_toks, _ctx_alpha, ctx_pred_pix = model.decoder(out["slots"], return_pix=True)
 
     fut_pred_toks = out["fut_tokens"].float()
     fut_tgt_toks = tgt_toks_all[:, ctx_steps:]
     ctx_tgt_toks = tgt_toks_all[:, :ctx_steps]
+    pix_tgt_all, salience = patch_pix_targets(clips_u8, tb, model.enc.patch)
 
     def dist(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
         if loss_type == "l1":
@@ -101,9 +136,10 @@ def compute_slot_jepa_losses(
     per_fut = dist(fut_pred_toks, fut_tgt_toks)  # [B, S_fut, G*G]
     if change_weight > 0.0:
         cm = change_mask(clips_u8, ctx_frames, tb, model.enc.patch, change_thresh).view_as(per_fut)
-        w = 1.0 + change_weight * cm.float()
-        l_fut_tok = (per_fut * w).sum() / w.sum()
+        w_fut = 1.0 + change_weight * cm.float()
+        l_fut_tok = (per_fut * w_fut).sum() / w_fut.sum()
     else:
+        w_fut = None
         l_fut_tok = per_fut.mean()
 
     if pool_weight > 0.0:
@@ -111,14 +147,30 @@ def compute_slot_jepa_losses(
     else:
         l_pool = fut_pred_toks.new_tensor(0.0)
 
-    # 2. Context spatial grounding (slots must reconstruct unmasked EMA tokens of context steps)
-    l_ctx_tok = dist(ctx_pred_toks.float(), ctx_tgt_toks).mean()
+    # 2. Context spatial grounding (weighted toward temporally salient / moving patches)
+    per_ctx = dist(ctx_pred_toks.float(), ctx_tgt_toks)  # [B, S_ctx, G*G]
+    if ctx_change_weight > 0.0:
+        w_ctx = 1.0 + ctx_change_weight * salience[:, :ctx_steps].float()
+        l_ctx_tok = (per_ctx * w_ctx).sum() / w_ctx.sum()
+    else:
+        w_ctx = None
+        l_ctx_tok = per_ctx.mean()
 
-    # 3. Future latent slot consistency
+    # 3. Vision-only patch appearance + motion-delta anchor (sharpens object boundaries from step 1)
+    if pix_weight > 0.0:
+        per_ctx_pix = dist(ctx_pred_pix.float(), pix_tgt_all[:, :ctx_steps])
+        per_fut_pix = dist(out["fut_pix"].float(), pix_tgt_all[:, ctx_steps:])
+        l_ctx_pix = (per_ctx_pix * w_ctx).sum() / w_ctx.sum() if w_ctx is not None else per_ctx_pix.mean()
+        l_fut_pix = (per_fut_pix * w_fut).sum() / w_fut.sum() if w_fut is not None else per_fut_pix.mean()
+        l_pix = 0.5 * (l_ctx_pix + l_fut_pix)
+    else:
+        l_pix = fut_pred_toks.new_tensor(0.0)
+
+    # 4. Future latent slot consistency
     pred_slots_n = F.layer_norm(out["pred_slots"].float(), (out["pred_slots"].size(-1),))
     l_fut_slot = F.smooth_l1_loss(pred_slots_n, tgt_slots_fut)
 
-    # 4. Anti-collapse variance floor & slot diversity
+    # 5. Anti-collapse variance floor & slot diversity
     l_var = variance_floor_loss(out["pre_norm"], target_std=1.0)
     l_div = slot_diversity_loss(out["slots"], margin=0.25)
 
@@ -126,6 +178,7 @@ def compute_slot_jepa_losses(
         l_fut_tok
         + pool_weight * l_pool
         + ctx_weight * l_ctx_tok
+        + pix_weight * l_pix
         + slot_weight * l_fut_slot
         + var_weight * l_var
         + div_weight * l_div
@@ -140,6 +193,7 @@ def compute_slot_jepa_losses(
         "l_fut_tok": float(l_fut_tok.item()),
         "l_pool": float(l_pool.item()),
         "l_ctx_tok": float(l_ctx_tok.item()),
+        "l_pix": float(l_pix.item()),
         "l_fut_slot": float(l_fut_slot.item()),
         "l_var": float(l_var.item()),
         "l_div": float(l_div.item()),
@@ -168,18 +222,21 @@ def main():
     ap.add_argument("--loss", choices=("l1", "l2"), default="l2")
     ap.add_argument("--mask-ratio", type=float, default=0.25, help="spatial token masking ratio on context steps")
     ap.add_argument("--change-weight", type=float, default=50.0)
+    ap.add_argument("--ctx-change-weight", type=float, default=15.0)
     ap.add_argument("--change-thresh", type=float, default=10.0)
     ap.add_argument("--pool-weight", type=float, default=1.0)
     ap.add_argument("--ctx-weight", type=float, default=0.5)
+    ap.add_argument("--pix-weight", type=float, default=1.0)
     ap.add_argument("--slot-weight", type=float, default=0.25)
     ap.add_argument("--var-weight", type=float, default=0.1)
     ap.add_argument("--div-weight", type=float, default=0.05)
     ap.add_argument("--dim", type=int, default=384)
     ap.add_argument("--depth", type=int, default=6)
     ap.add_argument("--n-obj-slots", type=int, default=10)
-    ap.add_argument("--slot-dim", type=int, default=192)
+    ap.add_argument("--slot-dim", type=int, default=128)
+    ap.add_argument("--slot-init", choices=("gaussian", "learned"), default="gaussian")
     ap.add_argument("--dyn-depth", type=int, default=2)
-    ap.add_argument("--dec-dim", type=int, default=384)
+    ap.add_argument("--dec-dim", type=int, default=256)
     ap.add_argument("--eval-every", type=int, default=5000)
     ap.add_argument("--log-every", type=int, default=50)
     ap.add_argument("--workers", type=int, default=12)
@@ -217,6 +274,7 @@ def main():
         dyn_depth=a.dyn_depth,
         dyn_heads=max(1, a.slot_dim // 32),
         dec_dim=a.dec_dim,
+        init_mode=a.slot_init,
     ).to(dev)
     tgt_enc = copy.deepcopy(model.enc).requires_grad_(False)
     tgt_slot_attn = copy.deepcopy(model.slot_attn).requires_grad_(False)
@@ -327,7 +385,7 @@ def main():
         sb = rec.get("slot_binding")
         sb_str = (
             f" | FG-ARI {sb['fg_ari_attn']:.3f}/{sb['fg_ari_alpha']:.3f} "
-            f"hardAUC {sb['grouping_hard_auc']:.3f} movID {sb['identity_moved']:.1f}%"
+            f"hardAUC {sb['grouping_hard_auc']:.3f} movID {sb['identity_moved']:.1f}% vor {sb['voronoi_agree']:.2f}"
             if sb else ""
         )
         print(
@@ -376,9 +434,11 @@ def main():
                     keep_spatial,
                     loss_type=a.loss,
                     change_weight=a.change_weight,
+                    ctx_change_weight=a.ctx_change_weight,
                     change_thresh=a.change_thresh,
                     pool_weight=a.pool_weight,
                     ctx_weight=a.ctx_weight,
+                    pix_weight=a.pix_weight,
                     slot_weight=a.slot_weight,
                     var_weight=a.var_weight,
                     div_weight=a.div_weight,

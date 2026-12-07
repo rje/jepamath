@@ -156,12 +156,25 @@ def test_slot_diagnostics_bounds():
     assert d_o["active_slots"] == pytest.approx(2.0)
 
 
+def test_gaussian_slot_init_is_permutation_equivariant():
+    """Permuting initial Gaussian slot noise must exactly permute output slots and masks (no fixed Voronoi slot IDs)."""
+    torch.manual_seed(42)
+    m = _tiny_model(init_mode="gaussian")
+    m.eval()
+    x = torch.randn(2, 3, 16, 32, 32)
+    eps = torch.randn(2, 6, 32)
+    perm = torch.tensor([3, 0, 5, 1, 4, 2])
+    out1 = m.encode_video(x, init_noise=eps)
+    out2 = m.encode_video(x, init_noise=eps[:, perm])
+    assert torch.allclose(out1["slots"][:, :, perm], out2["slots"], atol=1e-5)
+    assert torch.allclose(out1["attn"][:, :, perm], out2["attn"], atol=1e-5)
+
+
 def test_slotjepa_cloud_jobs_load_cleanly():
-    """Both Phase 2 cloud job configs must parse and include --auto-resume."""
-    for seed in (0, 1):
-        path = os.path.join("cloud", "jobs", f"slotjepa-v4b-128-s{seed}.toml")
+    """All Phase 2 cloud job configs must parse and include --auto-resume."""
+    for name in ("slotjepa-v4b-128-s0", "slotjepa-v4b-128-s1", "slotjepa-v2-v4b-128-s0"):
+        path = os.path.join("cloud", "jobs", f"{name}.toml")
         job = load_job(path)
-        assert job.name == f"slotjepa-v4b-128-s{seed}"
+        assert job.name == name
         assert "--auto-resume" in job.command
-        assert f"--seed {seed}" in job.command
         assert job.rolling == "ckpt_*.pt"

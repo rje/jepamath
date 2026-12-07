@@ -200,37 +200,77 @@ class SlotAttentionCell(nn.Module):
 
 
 class VideoSlotAttention(nn.Module):
-    """Recurrent Video Slot Attention (SAVi/VideoSAUR style) with learned deterministic slot queries."""
+    """Recurrent Video Slot Attention (SAVi/VideoSAUR style).
+
+    Supports two slot initialization modes:
+      - 'gaussian' (default in v2, Locatello et al. 2020): shared (mu, log_sigma) across all K slots,
+        strictly permutation-equivariant so slot k cannot memorize fixed (x, y) Voronoi tiles across clips.
+      - 'learned' (v1 baseline): distinct learned query per slot index.
+    """
 
     def __init__(
         self,
         in_dim: int,
         n_obj_slots: int = 10,
-        slot_dim: int = 192,
+        slot_dim: int = 128,
         n_iters_first: int = 3,
         n_iters: int = 2,
+        init_mode: str = "gaussian",
         init_noise_std: float = 0.02,
     ):
         super().__init__()
+        if init_mode not in ("gaussian", "learned"):
+            raise ValueError(f"init_mode must be 'gaussian' or 'learned', got {init_mode!r}")
         self.n_obj_slots = n_obj_slots
         self.slot_dim = slot_dim
         self.n_iters_first = n_iters_first
         self.n_iters = n_iters
+        self.init_mode = init_mode
         self.init_noise_std = init_noise_std
-        self.init_slots = nn.Parameter(torch.empty(1, n_obj_slots, slot_dim))
-        nn.init.trunc_normal_(self.init_slots, std=0.05)
+        if init_mode == "gaussian":
+            self.slot_mu = nn.Parameter(torch.zeros(1, 1, slot_dim))
+            self.slot_logsigma = nn.Parameter(torch.zeros(1, 1, slot_dim))
+            nn.init.xavier_uniform_(self.slot_mu)
+        else:
+            self.init_slots = nn.Parameter(torch.empty(1, n_obj_slots, slot_dim))
+            nn.init.trunc_normal_(self.init_slots, std=0.05)
         self.cell = SlotAttentionCell(in_dim, slot_dim=slot_dim, mlp_hidden=slot_dim * 2)
+
+    def sample_init_slots(
+        self,
+        batch_size: int,
+        device: torch.device,
+        dtype: torch.dtype,
+        noise: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        if self.init_mode == "learned":
+            cur = self.init_slots.expand(batch_size, -1, -1).to(dtype=dtype)
+            if self.training and self.init_noise_std > 0:
+                eps = noise if noise is not None else torch.randn_like(cur)
+                cur = cur + eps.to(dtype=dtype) * self.init_noise_std
+            return cur
+        # Shared Gaussian init (permutation-equivariant across all K slots)
+        if noise is None:
+            if self.training:
+                noise = torch.randn(batch_size, self.n_obj_slots, self.slot_dim, device=device, dtype=torch.float32)
+            else:
+                gen = torch.Generator(device="cpu").manual_seed(0)
+                noise = torch.randn(
+                    1, self.n_obj_slots, self.slot_dim, generator=gen, dtype=torch.float32
+                ).to(device).expand(batch_size, -1, -1)
+        sigma = self.slot_logsigma.float().clamp(-4.0, 2.0).exp()
+        cur = self.slot_mu.float() + sigma * noise.float()
+        return cur.to(dtype=dtype)
 
     def forward(
         self,
         tokens: torch.Tensor,
         dynamics: SlotDynamics | None = None,
+        init_noise: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """tokens: [B, S, M, D_in] -> (slots [B, S, K, D_slot], attn [B, S, K, M])."""
         B, S, _M, _D = tokens.shape
-        cur = self.init_slots.expand(B, -1, -1)
-        if self.training and self.init_noise_std > 0:
-            cur = cur + torch.randn_like(cur) * self.init_noise_std
+        cur = self.sample_init_slots(B, tokens.device, tokens.dtype, noise=init_noise)
 
         all_slots, all_attn = [], []
         for s in range(S):
@@ -244,43 +284,66 @@ class VideoSlotAttention(nn.Module):
 
 
 class SlotFeatureDecoder(nn.Module):
-    """Spatial broadcast MLP decoder mapping K object slots to spatial target token features & alpha masks."""
+    """Spatial broadcast MLP decoder mapping K object slots to spatial target token features, alpha masks,
+    and optional low-res patch appearance+motion targets (mean RGB + temporal motion magnitude).
+
+    Normalizes slots before adding a learned 2D coordinate projection so positional embeddings cannot
+    overwhelm slot content at initialization (preventing early Voronoi-tile lock-in).
+    """
 
     def __init__(
         self,
-        slot_dim: int = 192,
+        slot_dim: int = 128,
         out_dim: int = 384,
         grid: int = 16,
-        hidden_dim: int = 384,
+        hidden_dim: int = 256,
+        pix_dim: int = 4,
     ):
         super().__init__()
         self.grid = grid
         self.out_dim = out_dim
-        self.register_buffer("pos", sincos_2d(grid, grid, slot_dim), persistent=False)
+        self.pix_dim = pix_dim
+        yy = torch.linspace(-1.0, 1.0, grid)
+        xx = torch.linspace(-1.0, 1.0, grid)
+        gy, gx = torch.meshgrid(yy, xx, indexing="ij")
+        coords = torch.stack([gy, gx, -gy, -gx], dim=-1).reshape(grid * grid, 4)  # [G*G, 4]
+        self.register_buffer("coords", coords, persistent=False)
+        self.slot_norm = nn.LayerNorm(slot_dim)
+        self.pos_proj = nn.Linear(4, slot_dim)
         self.net = nn.Sequential(
             nn.Linear(slot_dim, hidden_dim),
             nn.GELU(),
             nn.Linear(hidden_dim, hidden_dim),
             nn.GELU(),
-            nn.Linear(hidden_dim, out_dim + 1),
+            nn.Linear(hidden_dim, out_dim + pix_dim + 1),
         )
         self.apply(_init)
+        # Keep initial coordinate amplitude modest relative to unit-norm slots
+        nn.init.normal_(self.pos_proj.weight, std=0.1)
 
-    def forward(self, slots: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """slots: [..., K, D_slot] -> (pred_tokens [..., G*G, out_dim], alpha [..., K, G*G])."""
+    def forward(
+        self,
+        slots: torch.Tensor,
+        return_pix: bool = False,
+    ) -> tuple[torch.Tensor, torch.Tensor] | tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """slots: [..., K, D_slot] -> (pred_tokens [..., G*G, out_dim], alpha [..., K, G*G], [pred_pix [..., G*G, pix_dim]])."""
         lead = slots.shape[:-2]
         K, D = slots.shape[-2], slots.shape[-1]
         G2 = self.grid * self.grid
-        flat = slots.reshape(-1, K, D)
-        N = flat.shape[0]
-        # Broadcast slots [N, K, 1, D] + spatial grid pos [1, 1, G2, D] -> [N, K, G2, D]
-        x = flat.unsqueeze(2) + self.pos.view(1, 1, G2, D)
-        y = self.net(x)  # [N, K, G2, out_dim + 1]
-        feat = y[..., :-1]
+        flat = self.slot_norm(slots.reshape(-1, K, D))
+        pos = self.pos_proj(self.coords).view(1, 1, G2, D)
+        x = flat.unsqueeze(2) + pos
+        y = self.net(x)  # [N, K, G2, out_dim + pix_dim + 1]
+        feat = y[..., : self.out_dim]
+        pix = y[..., self.out_dim : self.out_dim + self.pix_dim]
         mask_logits = y[..., -1]  # [N, K, G2]
         alpha = F.softmax(mask_logits.float(), dim=1).to(feat.dtype)
-        pred = torch.einsum("nkp,nkpd->npd", alpha, feat)
-        return pred.reshape(*lead, G2, self.out_dim), alpha.reshape(*lead, K, G2)
+        pred = torch.einsum("nkp,nkpd->npd", alpha, feat).reshape(*lead, G2, self.out_dim)
+        alpha_out = alpha.reshape(*lead, K, G2)
+        if return_pix:
+            pred_pix = torch.einsum("nkp,nkpd->npd", alpha, pix).reshape(*lead, G2, self.pix_dim)
+            return pred, alpha_out, pred_pix
+        return pred, alpha_out
 
 
 class SlotJEPA(nn.Module):
@@ -296,12 +359,13 @@ class SlotJEPA(nn.Module):
         depth: int = 6,
         heads: int = 6,
         n_obj_slots: int = 10,
-        slot_dim: int = 192,
+        slot_dim: int = 128,
         dyn_depth: int = 2,
-        dyn_heads: int = 6,
-        dec_dim: int = 384,
+        dyn_heads: int = 4,
+        dec_dim: int = 256,
         n_iters_first: int = 3,
         n_iters: int = 2,
+        init_mode: str = "gaussian",
     ):
         super().__init__()
         self.enc = FrameTubeletEncoder(
@@ -314,6 +378,7 @@ class SlotJEPA(nn.Module):
             slot_dim=slot_dim,
             n_iters_first=n_iters_first,
             n_iters=n_iters,
+            init_mode=init_mode,
         )
         self.decoder = SlotFeatureDecoder(
             slot_dim=slot_dim,
@@ -334,10 +399,11 @@ class SlotJEPA(nn.Module):
         self,
         x: torch.Tensor,
         keep_spatial: torch.Tensor | None = None,
+        init_noise: torch.Tensor | None = None,
     ) -> dict[str, torch.Tensor]:
         """Encode video frames into spatial tokens and recurrent object slots."""
         toks, pre = self.enc(x, keep_spatial=keep_spatial, return_pre_norm=True)
-        slots, attn = self.slot_attn(toks, dynamics=self.dynamics)
+        slots, attn = self.slot_attn(toks, dynamics=self.dynamics, init_noise=init_noise)
         return {"tokens": toks, "pre_norm": pre, "slots": slots, "attn": attn}
 
     def rollout(self, last_slots: torch.Tensor, n_steps: int) -> torch.Tensor:
@@ -354,16 +420,18 @@ class SlotJEPA(nn.Module):
         x_ctx: torch.Tensor,
         n_future_steps: int,
         keep_spatial: torch.Tensor | None = None,
+        init_noise: torch.Tensor | None = None,
     ) -> dict[str, torch.Tensor]:
         """Encode context clip `x_ctx` and roll out + decode `n_future_steps` future time steps."""
-        ctx = self.encode_video(x_ctx, keep_spatial=keep_spatial)
+        ctx = self.encode_video(x_ctx, keep_spatial=keep_spatial, init_noise=init_noise)
         pred_slots = self.rollout(ctx["slots"][:, -1], n_future_steps)
-        fut_tokens, fut_alpha = self.decoder(pred_slots)
+        fut_tokens, fut_alpha, fut_pix = self.decoder(pred_slots, return_pix=True)
         return {
             **ctx,
             "pred_slots": pred_slots,
             "fut_tokens": fut_tokens,  # [B, n_future_steps, G*G, D]
             "fut_alpha": fut_alpha,    # [B, n_future_steps, K, G*G]
+            "fut_pix": fut_pix,        # [B, n_future_steps, G*G, 4]
         }
 
     @staticmethod

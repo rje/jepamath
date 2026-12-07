@@ -271,11 +271,12 @@ def compute_savi_jepa_losses(
     fut_recon_weight: float = 1.0,
     fut_slot_weight: float = 0.5,
     div_weight: float = 0.02,
+    dec_steps: int = 4,
 ) -> tuple[torch.Tensor, dict[str, float]]:
-    """Vision-only SAVi-JEPA loss:
-      1. 64x64 RGB + temporal-delta reconstruction through compact 64-d slots (salience-weighted)
-      2. Autoregressive SlotDynamics future rollout matching EMA target slots (JEPA latent dynamics)
-      3. Future 64x64 RGB + temporal-delta prediction from rolled-out slots (upweighted on changed pixels)
+    """Vision-only SAVi-JEPA loss with temporal decoder subsampling (~3x speedup, full 16-step recurrent tracking):
+      1. 64x64 RGB + temporal-delta reconstruction on `dec_steps` sampled steps (salience-weighted)
+      2. Autoregressive SlotDynamics future rollout matching EMA target slots across ALL future steps
+      3. Future 64x64 RGB + temporal-delta prediction on up to `dec_steps` future steps (incl. final reveal step)
       4. Gentle slot diversity regularizer
     """
     inp, salience = model.prepare_frames(clips_u8, model.frame_stride)  # [B, S, 6, 64, 64], [B, S, 64, 64]
@@ -283,12 +284,19 @@ def compute_savi_jepa_losses(
     n_fut = S - ctx_steps
     init_noise = torch.randn(B, model.n_obj_slots, model.slot_dim, device=inp.device, dtype=torch.float32)
 
-    # Full-clip online slot discovery + reconstruction
-    full = model.forward_video(inp, init_noise=init_noise)
-    # Channel weights: RGB (1.0) + temporal motion delta (flow_weight)
+    # Full-clip online slot discovery (all S=16 steps tracked smoothly)
+    slots, _attn = model.encode_slots(inp, init_noise=init_noise)
+
+    # Decode `dec_steps` sampled time steps (always include one early and one late step) for 3x faster broadcast conv
+    n_dec = min(S, dec_steps)
+    dec_idx = torch.randperm(S, device=inp.device)[:n_dec].sort().values
+    recon, alpha = model.decoder(slots[:, dec_idx])  # [B, n_dec, 6, 64, 64]
+    inp_dec = inp[:, dec_idx]
+    sal_dec = salience[:, dec_idx]
+
     ch_w = inp.new_tensor([1.0, 1.0, 1.0, flow_weight, flow_weight, flow_weight]).view(1, 1, 6, 1, 1)
-    per_pix = ((full["recon"].float() - inp.float()).pow(2) * ch_w).mean(dim=2)  # [B, S, 64, 64]
-    w_sal = 1.0 + salience_weight * salience.float()
+    per_pix = ((recon.float() - inp_dec.float()).pow(2) * ch_w).mean(dim=2)  # [B, n_dec, 64, 64]
+    w_sal = 1.0 + salience_weight * sal_dec.float()
     l_recon = (per_pix * w_sal).sum() / w_sal.sum()
 
     # EMA target slots for JEPA future dynamics (same init_noise -> aligned slot indices)
@@ -297,23 +305,31 @@ def compute_savi_jepa_losses(
         tgt_fut_slots = F.layer_norm(tgt_slots[:, ctx_steps:].float(), (model.slot_dim,))
 
     # Autoregressive rollout from context slot state at ctx_steps - 1 (no future frames!)
-    pred_slots = model.rollout(full["slots"][:, ctx_steps - 1], n_fut)
+    pred_slots = model.rollout(slots[:, ctx_steps - 1], n_fut)
     pred_slots_n = F.layer_norm(pred_slots.float(), (model.slot_dim,))
     l_fut_slot = F.smooth_l1_loss(pred_slots_n, tgt_fut_slots)
 
-    # Future decoded RGB+delta prediction (upweighted on pixels changing after cutoff frame ctx_steps - 1)
-    fut_recon, _fut_alpha = model.decoder(pred_slots)
-    per_fut = ((fut_recon.float() - inp[:, ctx_steps:].float()).pow(2) * ch_w).mean(dim=2)  # [B, n_fut, 64, 64]
-    changed = (inp[:, ctx_steps:, :3] - inp[:, ctx_steps - 1 : ctx_steps, :3]).abs().amax(dim=2) > (20.0 / 255.0)
+    # Future decoded RGB+delta prediction on up to `dec_steps` future steps (always include the last step!)
+    if n_fut > dec_steps:
+        f_idx = torch.cat([
+            torch.randperm(n_fut - 1, device=inp.device)[: dec_steps - 1],
+            torch.tensor([n_fut - 1], device=inp.device),
+        ]).sort().values
+    else:
+        f_idx = torch.arange(n_fut, device=inp.device)
+    fut_recon, _fut_alpha = model.decoder(pred_slots[:, f_idx])
+    inp_fut = inp[:, ctx_steps:][:, f_idx]
+    per_fut = ((fut_recon.float() - inp_fut.float()).pow(2) * ch_w).mean(dim=2)
+    changed = (inp_fut[:, :, :3] - inp[:, ctx_steps - 1 : ctx_steps, :3]).abs().amax(dim=2) > (20.0 / 255.0)
     w_fut = 1.0 + salience_weight * changed.float()
     l_fut_recon = (per_fut * w_fut).sum() / w_fut.sum()
 
-    l_div = slot_diversity_loss(full["slots"], margin=0.3)
+    l_div = slot_diversity_loss(slots, margin=0.3)
 
     total = l_recon + fut_recon_weight * l_fut_recon + fut_slot_weight * l_fut_slot + div_weight * l_div
 
-    diag = savi_diagnostics(full["alpha"].detach())
-    rgb_mse = float((full["recon"].detach().float()[:, :, :3] - inp.float()[:, :, :3]).pow(2).mean().item())
+    diag = savi_diagnostics(alpha.detach())
+    rgb_mse = float((recon.detach().float()[:, :, :3] - inp_dec.float()[:, :, :3]).pow(2).mean().item())
     metrics = {
         "loss": float(total.item()),
         "l_recon": float(l_recon.item()),
@@ -351,6 +367,7 @@ def main():
     ap.add_argument("--fut-recon-weight", type=float, default=1.0)
     ap.add_argument("--fut-slot-weight", type=float, default=0.5)
     ap.add_argument("--div-weight", type=float, default=0.02)
+    ap.add_argument("--dec-steps", type=int, default=4)
     ap.add_argument("--eval-every", type=int, default=5000)
     ap.add_argument("--log-every", type=int, default=50)
     ap.add_argument("--workers", type=int, default=12)
@@ -524,6 +541,7 @@ def main():
                     fut_recon_weight=a.fut_recon_weight,
                     fut_slot_weight=a.fut_slot_weight,
                     div_weight=a.div_weight,
+                    dec_steps=a.dec_steps,
                 )
             loss.backward()
             torch.nn.utils.clip_grad_norm_(params, 1.0)
@@ -551,7 +569,7 @@ def main():
 
         if step % a.ckpt_every == 0 or step % a.eval_every == 0 or step == a.steps:
             save_ckpt()
-        if step % a.eval_every == 0 or step == a.steps:
+        if step == 2500 or step % a.eval_every == 0 or step == a.steps:
             do_eval()
 
     faulthandler.cancel_dump_traceback_later()

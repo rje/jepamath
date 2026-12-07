@@ -135,10 +135,12 @@ def corrupt_labels(lab: torch.Tensor, flip: float, merge: bool) -> torch.Tensor:
 
 def supcon(e: torch.Tensor, lab: torch.Tensor, tau: float, k: int,
            gen: torch.Generator | None = None, slot: torch.Tensor | None = None,
-           negatives: str = "clean") -> torch.Tensor | None:
+           negatives: str = "clean", sample_mode: str = "uniform") -> torch.Tensor | None:
     """Object-label branch: supervised contrastive loss over each clip's context tokens. e [B, N, d] (unit norm),
-    lab [B, N] object label (0 = no object). Up to k random tokens per clip; anchors are object tokens with
-    another token of the same object among them; every other sampled token is a negative.
+    lab [B, N] object label (0 = no object). Up to k tokens per clip; anchors are object tokens with another
+    token of the same object among them; every other sampled token is a negative.
+    sample_mode="fg" prioritizes all labelled foreground tokens (up to k // 2) and fills the remainder with
+    random background tokens so sparse object tokens (~3% of a clip) are not starved out of the k-token draw.
     None when no token qualifies as an anchor: a long tube mask can leave only background cells as context
     (the mask is shared by the batch), and then there is nothing to group.
     slot [B, N] (each token's time slot) switches on clean negatives, for labels from an imperfect grouper: the
@@ -151,7 +153,27 @@ def supcon(e: torch.Tensor, lab: torch.Tensor, tau: float, k: int,
     the other-label or unlabelled tokens of the anchor's own slot only."""
     B, N, _ = e.shape
     if N > k:
-        idx = torch.stack([torch.randperm(N, device=e.device, generator=gen)[:k] for _ in range(B)])
+        if sample_mode == "fg":
+            idxs = []
+            max_fg = k // 2
+            for b in range(B):
+                fg_i = torch.nonzero(lab[b] > 0, as_tuple=False).squeeze(-1)
+                bg_i = torch.nonzero(lab[b] == 0, as_tuple=False).squeeze(-1)
+                if len(fg_i) > max_fg:
+                    fg_i = fg_i[torch.randperm(len(fg_i), device=e.device, generator=gen)[:max_fg]]
+                n_bg = k - len(fg_i)
+                if len(bg_i) >= n_bg:
+                    bg_i = bg_i[torch.randperm(len(bg_i), device=e.device, generator=gen)[:n_bg]]
+                else:
+                    # Fallback if a clip has > k//2 fg tokens and very few bg tokens
+                    extra = torch.randperm(N, device=e.device, generator=gen)[: n_bg - len(bg_i)]
+                    bg_i = torch.cat([bg_i, extra])
+                idxs.append(torch.cat([fg_i, bg_i]))
+            idx = torch.stack(idxs)
+        elif sample_mode == "uniform":
+            idx = torch.stack([torch.randperm(N, device=e.device, generator=gen)[:k] for _ in range(B)])
+        else:
+            raise ValueError(f"sample_mode must be 'uniform' or 'fg', got {sample_mode!r}")
         e = torch.gather(e, 1, idx[..., None].expand(-1, -1, e.shape[-1]))
         lab = torch.gather(lab, 1, idx)
         if slot is not None:
@@ -196,6 +218,8 @@ def _supcon_clean(e: torch.Tensor, lab: torch.Tensor, slot: torch.Tensor, tau: f
 def main():
     ap = argparse.ArgumentParser(prog="jepatrain")
     ap.add_argument("--data", default="/mnt/data/jepamath/v2")
+    ap.add_argument("--placement-data", help="frozen paired visible-placement schedule and demonstration bank")
+    ap.add_argument("--placement-arm", choices=("control", "treatment"))
     ap.add_argument("--early-data", default=None,
                     help="curriculum: train on this data for the first --early-steps steps, then on --data")
     ap.add_argument("--early-steps", type=int, default=0)
@@ -237,6 +261,8 @@ def main():
                          "the anchor's own slot of its own clip")
     ap.add_argument("--mask-tau", type=float, default=0.1)
     ap.add_argument("--mask-tokens", type=int, default=384, help="tokens per clip in the contrastive loss")
+    ap.add_argument("--mask-sample", choices=("uniform", "fg"), default="uniform",
+                    help="uniform: draw --mask-tokens uniformly; fg: include all labelled tokens (up to k//2) + random bg fill")
     ap.add_argument("--dim", type=int, default=384)
     ap.add_argument("--depth", type=int, default=8)
     ap.add_argument("--pred-dim", type=int, default=256)
@@ -265,6 +291,9 @@ def main():
         raise SystemExit("--mix-data and 0 < --mix-frac < 1 go together")
     if a.mix_data and a.early_data:
         raise SystemExit("--mix-data with a curriculum is not supported")
+
+    if bool(a.placement_data) != bool(a.placement_arm) or (a.placement_data and (a.mix_data or a.early_data or a.mask_weight)):
+        ap.error("placement schedule requires one arm and plain, unmixed training")
 
     os.makedirs(a.out, exist_ok=True)
     torch.manual_seed(a.seed)
@@ -315,7 +344,12 @@ def main():
                                            num_workers=a.workers, pin_memory=True, persistent_workers=True,
                                            prefetch_factor=4, multiprocessing_context=ctx)
     early = a.early_data is not None and step < a.early_steps
-    loader = make_loader(a.early_data if early else a.data)
+    if a.placement_data:
+        from .placement import PlacementBatches, placement_mask
+        batches = PlacementBatches(a.placement_data, a.data, a.placement_arm, step, a.steps, a.batch)
+        loader = torch.utils.data.DataLoader(batches, batch_size=None, num_workers=a.workers, pin_memory=True)
+    else:
+        loader = make_loader(a.early_data if early else a.data)
     it = iter(loader)
     if early:
         print(f"[train] curriculum: {a.early_data} until step {a.early_steps}, then {a.data}", flush=True)
@@ -361,7 +395,21 @@ def main():
         torch.save({"enc": enc.state_dict(), "pred": pred.state_dict(), "tgt": tgt.state_dict(), "step": step},
                    os.path.join(a.out, f"weights_{step:06d}.pt"))
 
-    if step == 0:
+    placement_steps = {5000, 10000, 30000, 60000, a.steps}
+    def placement_eval():
+        from .placement_eval import score
+        arm(3)
+        score(a.placement_data, "dev", a.out, step, enc, tgt, pred)
+        if step == a.steps:
+            score(a.placement_data, "seed0", a.out, step, enc, tgt, pred)
+        if step and step % a.eval_every != 0 and step != a.steps:
+            path = os.path.join(a.out, f"weights_{step:06d}.pt")
+            torch.save({"enc":enc.state_dict(), "pred":pred.state_dict(), "tgt":tgt.state_dict(), "step":step}, path+".tmp")
+            os.replace(path+".tmp", path)
+
+    if a.placement_data and (step == 0 or step in placement_steps):
+        placement_eval()
+    if step == 0 or (a.placement_data and step == a.steps and not os.path.exists(os.path.join(a.out, f"weights_{step:06d}.pt"))):
         do_eval()
     enc.train(); pred.train()
     while step < a.steps:
@@ -382,7 +430,10 @@ def main():
                 seglab = corrupt_labels(seglab, a.label_flip, a.label_merge)
         else:
             clips = batch.to(dev, non_blocking=True)
-        kind, ctx, tg = sample_masks(rng, enc.slots, enc.grid, a.p_prefix)
+        if a.placement_data:
+            kind, ctx, tg = placement_mask(batches.cutoffs[step], a.seed, step, enc.slots, enc.grid)
+        else:
+            kind, ctx, tg = sample_masks(rng, enc.slots, enc.grid, a.p_prefix)
         B = clips.shape[0]
         ctx, tg = ctx.to(dev).unsqueeze(0).expand(B, -1), tg.to(dev).unsqueeze(0).expand(B, -1)
         for g in opt.param_groups:
@@ -419,7 +470,8 @@ def main():
                     e = F.normalize(head(z.float()), dim=-1)
                     slot = ctx // enc.tokens_per_slot if a.mask_negatives != "clip" else None
                     mask_loss = supcon(e, lab, a.mask_tau, a.mask_tokens, slot=slot,
-                                       negatives="slot" if a.mask_negatives == "slot" else "clean")
+                                       negatives="slot" if a.mask_negatives == "slot" else "clean",
+                                       sample_mode=a.mask_sample)
                     if mask_loss is not None:
                         loss = loss + a.mask_weight * mask_loss
             if not torch.isfinite(loss):
@@ -453,6 +505,8 @@ def main():
             print(f"[train] {json.dumps(rec)}", flush=True)  # every log: cloudrun reads progress from stdout
         if step % a.ckpt_every == 0 or step % a.eval_every == 0 or step == a.steps:
             save_ckpt()
+        if a.placement_data and step in placement_steps:
+            placement_eval()
         if step % a.eval_every == 0 or step == a.steps:
             do_eval()
     faulthandler.cancel_dump_traceback_later()

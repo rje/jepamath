@@ -260,6 +260,161 @@ def track_seg(frames: np.ndarray, patch: int, tubelet: int, thresh: float = 0.06
     return out
 
 
+def track_seg_v3(
+    frames: np.ndarray,
+    patch: int,
+    tubelet: int,
+    thresh_mot: float = 0.055,
+    thresh_stat: float = 0.045,
+    min_area: int = 10,
+    max_area: float = 420.0,
+    max_elong: float = 2.8,
+    min_solid: float = 0.40,
+    enclosure_min: float = 0.72,
+    grad_ch: float = 0.025,
+    link_iou: float = 0.18,
+    reid_dist: float = 0.25,
+    min_frac: float = 0.20,
+    ring: int = 3,
+    kmed: int = 21,
+) -> np.ndarray:
+    """Label-free object groups from pixels only (Gate G1 v3: static chromatic islands + motion persistence).
+
+    Fixes track_seg's 18% coverage bottleneck (stationary objects absorbed into temporal median) and 45% FP rate:
+      1. Center-surround chromatic island detection (kmed x kmed local median erases compact objects while preserving
+         table/wall/box surfaces) catches stationary objects from frame 0 alongside temporal-median motion blobs.
+      2. Chromatic-edge splitting separates touching objects of different colors without slicing 3D shading gradients.
+      3. Gestalt enclosure (fraction of surrounding ring pixels differing from blob chroma >= enclosure_min) +
+         solidity + internal chroma coherence reject box rims, wall corners, shadows, and claw arms.
+      4. Two-pass linking (IoU for stationary/slow objects first, then size- and chroma-consistent re-id) + 1px
+         same-color rim recovery before patch projection.
+    """
+    import cv2
+    from scipy import ndimage
+
+    T, H, W, _ = frames.shape
+    G = H // patch
+    if H != W or H % patch or T % tubelet:
+        raise ValueError(f"frames {frames.shape} do not tile into {T // tubelet} x {G} x {G} tokens")
+    cross = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], dtype=bool)
+    x = frames.astype(np.float32)
+    ch = x / (x.sum(-1, keepdims=True) + 30.0)
+    t_bg = np.median(ch, axis=0)
+    out = np.zeros((T // tubelet, G, G), dtype=np.uint8)
+    ring_k = np.ones((2 * ring + 1, 2 * ring + 1), bool)
+    tol_c = 0.5 * thresh_mot
+    km = max(13, int(round(kmed * H / 128)) | 1)
+    max_a = max_area * (H / 128.0) ** 2
+
+    def split_by_chroma(fg: np.ndarray, f: np.ndarray):
+        gx = np.zeros_like(fg, dtype=np.float32)
+        gy = np.zeros_like(fg, dtype=np.float32)
+        gx[:, :-1] = np.abs(f[:, 1:] - f[:, :-1]).max(-1)
+        gy[:-1, :] = np.abs(f[1:, :] - f[:-1, :]).max(-1)
+        edge = np.zeros_like(fg)
+        edge[:, :-1] |= (gx[:, :-1] > grad_ch) & fg[:, :-1] & fg[:, 1:]
+        edge[:-1, :] |= (gy[:-1, :] > grad_ch) & fg[:-1, :] & fg[1:, :]
+        return ndimage.label(fg & ~edge)
+
+    def enclosure(f: np.ndarray, m: np.ndarray, fg: np.ndarray, col: np.ndarray) -> tuple[float, float]:
+        r = ndimage.binary_dilation(m, ring_k) & ~ndimage.binary_dilation(m) & ~fg
+        if r.sum() < 8:
+            return 1.0, 1.0
+        diffs = np.abs(f[r] - col).max(-1)
+        return float((diffs > tol_c).mean()), float(np.abs(col - f[r].mean(0)).max())
+
+    def centroid(m: np.ndarray) -> np.ndarray:
+        return np.argwhere(m).mean(0)
+
+    active: dict[int, tuple[np.ndarray, np.ndarray, int]] = {}
+    lost: dict[int, tuple[np.ndarray, np.ndarray, int]] = {}
+    next_id = 1
+    for s in range(T // tubelet):
+        f = ch[s * tubelet + tubelet // 2]
+        fg_mot = np.abs(f - t_bg).max(-1) > thresh_mot
+        s_bg = cv2.medianBlur(np.clip(f * 255.0, 0, 255).astype(np.uint8), km).astype(np.float32) / 255.0
+        fg_stat = np.abs(f - s_bg).max(-1) > thresh_stat
+        fg = ndimage.binary_opening(fg_mot | fg_stat, structure=cross)
+        lab, n = split_by_chroma(fg, f)
+
+        blobs = []
+        for c in range(1, n + 1):
+            m = lab == c
+            area = int(m.sum())
+            if area < min_area or area > max_a:
+                continue
+            ys, xs = np.nonzero(m)
+            bh, bw = int(np.ptp(ys)) + 1, int(np.ptp(xs)) + 1
+            if max(bh, bw) > max_elong * min(bh, bw) or area / (bh * bw) < min_solid:
+                continue
+            col = f[m].mean(0)
+            if float(f[m].std(0).max()) > 0.042:
+                continue
+            enc, k = enclosure(f, m, fg, col)
+            if enc < enclosure_min or k < tol_c:
+                continue
+            m_grow = m | (ndimage.binary_dilation(m, cross) & (np.abs(f - col).max(-1) < tol_c))
+            blobs.append((m_grow, col, int(m_grow.sum()), centroid(m_grow)))
+
+        cur: dict[int, tuple[np.ndarray, np.ndarray, int]] = {}
+        unmatched = []
+        for m, col, area, cm in blobs:
+            best, best_iou = None, link_iou
+            for gid, (pm, pc, pa) in active.items():
+                if gid in cur:
+                    continue
+                iou = (m & pm).sum() / (m | pm).sum()
+                if iou >= best_iou and np.abs(col - pc).max() < tol_c * 1.4 and 0.45 <= area / pa <= 2.2:
+                    best, best_iou = gid, iou
+            if best is not None:
+                lost.pop(best, None)
+                cur[best] = (m, col, area)
+            else:
+                unmatched.append((m, col, area, cm))
+
+        for m, col, area, cm in unmatched:
+            best, bd = None, reid_dist * H
+            cands = {**lost, **{gid: (centroid(pm), pc, pa) for gid, (pm, pc, pa) in active.items() if gid not in cur}}
+            for gid, (lc, lcol, la) in cands.items():
+                if gid in cur:
+                    continue
+                d = float(np.linalg.norm(cm - lc))
+                if np.abs(col - lcol).max() < tol_c and 0.5 <= area / la <= 2.0 and d < bd:
+                    best, bd = gid, d
+            if best is None:
+                if next_id > 255:
+                    continue
+                best, next_id = next_id, next_id + 1
+            lost.pop(best, None)
+            cur[best] = (m, col, area)
+
+        taken = np.zeros((H, W), bool)
+        for m, *_ in cur.values():
+            taken |= m
+        for gid, (pm, pc, pa) in active.items():
+            if gid in cur:
+                continue
+            m = pm & ~taken
+            if m.sum() >= min_area and np.abs(f[m].mean(0) - pc).max() < tol_c:
+                enc, k = enclosure(f, m, fg | taken, pc)
+                if enc >= enclosure_min and k >= tol_c:
+                    cur[gid] = (m, pc, int(m.sum()))
+                    taken |= m
+                    continue
+            lost[gid] = (centroid(pm), pc, pa)
+
+        grid = np.zeros((H, W), dtype=np.int32)
+        for gid, (m, *_) in cur.items():
+            grid[m] = gid
+        blk = grid.reshape(G, patch, G, patch).transpose(0, 2, 1, 3).reshape(G, G, -1)
+        for gid in cur:
+            cnt = (blk == gid).sum(-1)
+            sel = (cnt >= min_frac * blk.shape[-1]) & (cnt > ((blk > 0) & (blk != gid)).sum(-1))
+            out[s][sel] = gid
+        active = cur
+    return out
+
+
 class PossibleClips(torch.utils.data.IterableDataset):
     """Endless stream of possible clips (uint8 [T, res, res, 3]) from v2 shards, minus held-out seeds.
     Shards are split across workers and reshuffled every pass; a buffer shuffles clips within a worker."""

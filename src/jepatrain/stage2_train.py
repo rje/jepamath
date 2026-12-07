@@ -18,6 +18,7 @@ import json
 import math
 import os
 import random
+import tarfile
 import time
 
 import numpy as np
@@ -54,13 +55,20 @@ class Stage2Clips(torch.utils.data.IterableDataset):
         while True:
             rng.shuffle(shards)
             buf: list[torch.Tensor] = []
-            for s in wds.WebDataset(shards, shardshuffle=False, empty_check=False):
-                with np.load(io.BytesIO(s["clip.npz"])) as z:
-                    clip = torch.from_numpy(z["frames"].copy())
-                buf.append(clip)
-                if len(buf) >= self.shuffle_buf:
-                    idx = rng.randrange(len(buf))
-                    yield buf.pop(idx)
+            for sh in shards:
+                with tarfile.open(sh, "r") as tf:
+                    for member in tf:
+                        if not member.name.endswith(".clip.npz"):
+                            continue
+                        f = tf.extractfile(member)
+                        if f is None:
+                            continue
+                        with np.load(io.BytesIO(f.read())) as z:
+                            clip = torch.from_numpy(z["frames"].copy())
+                        buf.append(clip)
+                        if len(buf) >= self.shuffle_buf:
+                            idx = rng.randrange(len(buf))
+                            yield buf.pop(idx)
             rng.shuffle(buf)
             for clip in buf:
                 yield clip
@@ -279,8 +287,8 @@ def main():
             torch._foreach_add_(list(tgt.parameters()), list(enc.parameters()), alpha=1.0 - m)
 
         step += 1
-        acc.setdefault(f"loss_{kind}", []).append(float(loss))
-        acc.setdefault("loss", []).append(float(loss))
+        acc.setdefault(f"loss_{kind}", []).append(float(loss.detach()))
+        acc.setdefault("loss", []).append(float(loss.detach()))
         acc.setdefault("gnorm", []).append(gn)
 
         if step % a.log_every == 0 or step == a.steps:

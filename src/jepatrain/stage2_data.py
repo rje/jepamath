@@ -22,6 +22,7 @@ import json
 import os
 import random
 from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 import webdataset as wds
@@ -249,6 +250,46 @@ def render_counting_clip(
     return frames, meta
 
 
+def _scan_shard(args: tuple[str, set[str], int]) -> dict[int, list[tuple[str, np.ndarray, list]]]:
+    shard_path, exclude_ids, cap_per_n = args
+    by_n: dict[int, list[tuple[str, np.ndarray, list]]] = defaultdict(list)
+    for s in wds.WebDataset([shard_path], shardshuffle=False, empty_check=False):
+        key = s["__key__"]
+        if key in exclude_ids:
+            continue
+        _ep, frames, seg, _st = load_sample(s)
+        seg_last = seg[-1]
+        if seg_last.shape[0] != 128:
+            step = seg_last.shape[0] // 128
+            seg_last = seg_last[::step, ::step]
+        objs = visible_objects(seg_last)
+        n = len(objs)
+        if 1 <= n <= 6 and len(by_n[n]) < cap_per_n:
+            fr128 = downsample(frames[-1:], 128)[0]
+            by_n[n].append((key, fr128, objs))
+            if all(len(by_n[k]) >= cap_per_n for k in range(1, 7)):
+                break
+    return dict(by_n)
+
+
+def _write_arm_shard(args: tuple[str, str, int, list, int, int]) -> int:
+    arm, out_tar, shard_offset, chunk, seed, _ = args
+    with wds.TarWriter(out_tar) as w:
+        for local_i, (key, fr128, objs) in enumerate(chunk):
+            idx = shard_offset + local_i
+            clip_rng = random.Random(seed * 1_000_003 + idx)
+            clip, meta = render_counting_clip(fr128, objs, clip_rng, arm=arm)
+            meta["source_key"] = key
+            buf = io.BytesIO()
+            np.savez_compressed(buf, frames=clip)
+            w.write({
+                "__key__": f"s2-{idx:06d}",
+                "clip.npz": buf.getvalue(),
+                "meta.json": json.dumps(meta).encode(),
+            })
+    return len(chunk)
+
+
 def build_dataset(
     src_dir: str,
     out_root: str,
@@ -256,6 +297,7 @@ def build_dataset(
     seed: int = 0,
     max_per_shard: int = 1000,
     exclude_ids: set[str] | None = None,
+    workers: int = 18,
 ) -> dict:
     """Build matched ordered + scrambled Stage-2 WebDataset shards balanced across N = 1..6.
 
@@ -267,23 +309,20 @@ def build_dataset(
     exclude_ids = exclude_ids or set()
     by_n: dict[int, list[tuple[str, np.ndarray, list]]] = defaultdict(list)
 
-    for s in wds.WebDataset(shards, shardshuffle=False, empty_check=False):
-        key = s["__key__"]
-        if key in exclude_ids:
-            continue
-        _ep, frames, seg, _st = load_sample(s)
-        fr128 = downsample(frames[-1:], 128)[0]
-        # Downsample seg[-1] via nearest neighbor 2x if 256 -> 128
-        seg_last = seg[-1]
-        if seg_last.shape[0] != 128:
-            step = seg_last.shape[0] // 128
-            seg_last = seg_last[::step, ::step]
-        objs = visible_objects(seg_last)
-        n = len(objs)
-        if 1 <= n <= 6 and len(by_n[n]) < per_count:
-            by_n[n].append((key, fr128, objs))
-            if all(len(by_n[k]) >= per_count for k in range(1, 7)):
-                break
+    n_workers = max(1, min(workers, len(shards)))
+    # Each shard only needs a generous share of per_count (N=6 is rare, ~150-200/shard, so cap_per_n=per_count is fine)
+    cap_per_n = per_count if len(shards) <= 2 else max(250, (per_count // len(shards)) * 3)
+    if n_workers == 1:
+        part = _scan_shard((shards[0], exclude_ids, per_count))
+        for k, v in part.items():
+            by_n[k].extend(v)
+    else:
+        with ProcessPoolExecutor(max_workers=n_workers) as ex:
+            for part in ex.map(_scan_shard, [(sh, exclude_ids, cap_per_n) for sh in shards]):
+                for k, v in part.items():
+                    if len(by_n[k]) < per_count:
+                        need = per_count - len(by_n[k])
+                        by_n[k].extend(v[:need])
 
     counts = {k: len(by_n[k]) for k in range(1, 7)}
     min_avail = min(counts.values())
@@ -297,32 +336,19 @@ def build_dataset(
     rng_shuf = random.Random(seed)
     rng_shuf.shuffle(items)
 
+    write_tasks = []
     for arm in ("ordered", "scrambled"):
         d = os.path.join(out_root, arm, "train", "possible")
         os.makedirs(d, exist_ok=True)
-        shard_idx = 0
-        w = None
-        for idx, (key, fr128, objs) in enumerate(items):
-            if idx % max_per_shard == 0:
-                if w is not None:
-                    w.close()
-                w = wds.TarWriter(os.path.join(d, f"shard-{shard_idx:06d}.tar"))
-                shard_idx += 1
-            # Same deterministic RNG per clip so ordered and scrambled share identical visit order & timing!
-            clip_rng = random.Random(seed * 1_000_003 + idx)
-            clip, meta = render_counting_clip(fr128, objs, clip_rng, arm=arm)
-            meta["source_key"] = key
-            buf = io.BytesIO()
-            np.savez_compressed(buf, frames=clip)
-            w.write({
-                "__key__": f"s2-{idx:06d}",
-                "clip.npz": buf.getvalue(),
-                "meta.json": json.dumps(meta).encode(),
-            })
-        if w is not None:
-            w.close()
+        for shard_idx, offset in enumerate(range(0, len(items), max_per_shard)):
+            chunk = items[offset : offset + max_per_shard]
+            out_tar = os.path.join(d, f"shard-{shard_idx:06d}.tar")
+            write_tasks.append((arm, out_tar, offset, chunk, seed, shard_idx))
         with open(os.path.join(out_root, arm, "manifest.json"), "w") as f:
             json.dump({"src": src_dir, "arm": arm, "per_count": per_count, "total": len(items), "seed": seed}, f, indent=1)
+
+    with ProcessPoolExecutor(max_workers=min(workers, len(write_tasks))) as ex:
+        list(ex.map(_write_arm_shard, write_tasks))
 
     return {"per_count": per_count, "total": len(items), "raw_counts": counts}
 

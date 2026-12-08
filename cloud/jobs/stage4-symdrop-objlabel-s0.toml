@@ -37,7 +37,7 @@ min_inet_down_mbps = 500
 
 [budget]
 max_spend = 1.0
-max_hours = 1.0
+max_hours = 1.5
 
 [watch]
 setup_grace_min = 30

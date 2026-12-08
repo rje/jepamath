@@ -24,7 +24,7 @@ from .model import Encoder, Predictor
 from .stage2_eval import all_sign_token_mask, load_stage2_clips, sign_token_indices
 from .stage2_train import Stage2Clips, sample_stage2_mask, stage2_step
 from .stage3_eval import glyph_token_indices
-from .stage4b_iter import evaluate_stage4b, op_token_indices, render_step_clip
+from .stage4b_iter import evaluate_stage4b, op_token_indices, render_step_pair
 from .train import latest_ckpt, write_ckpt
 
 STEP_TRANSITIONS: list[tuple[int, str]] = (
@@ -33,7 +33,7 @@ STEP_TRANSITIONS: list[tuple[int, str]] = (
 
 
 class StepClips(torch.utils.data.IterableDataset):
-    """Infinite on-the-fly stream of uint8 [32, 128, 128, 3] elementary ±1 transition clips."""
+    """Infinite on-the-fly stream of (clip_cur, clip_next) uint8 pairs for same-slot (Slot 7 -> Slot 7) ±1 training."""
 
     def __init__(self, seed: int = 0):
         self.seed = seed
@@ -44,32 +44,35 @@ class StepClips(torch.utils.data.IterableDataset):
         rng = random.Random(self.seed + wid * 10007)
         while True:
             k, op = rng.choice(STEP_TRANSITIONS)
-            yield torch.from_numpy(render_step_clip(k, op, rng))
+            c_cur, c_next = render_step_pair(k, op, rng)
+            yield torch.from_numpy(c_cur), torch.from_numpy(c_next)
 
 
 def latent_transition_step(
     tgt: Encoder,
     pred: Predictor,
-    clips_u8: torch.Tensor,
+    clips_cur_u8: torch.Tensor,
+    clips_next_u8: torch.Tensor,
     ctx_1d: torch.Tensor,
     tg_1d: torch.Tensor,
     mean: torch.Tensor,
     std: torch.Tensor,
     noise_std: float = 0.0,
 ) -> torch.Tensor:
-    """Train pred in layer-normed tgt latent space (with optional attractor Gaussian noise on context tokens)."""
-    dev = clips_u8.device
-    B = clips_u8.shape[0]
+    """Train pred in same-slot (Slot 7 -> Slot 7) layer-normed tgt latent space with optional attractor noise."""
+    dev = clips_cur_u8.device
+    B = clips_cur_u8.shape[0]
     ctx = ctx_1d.to(dev).unsqueeze(0).expand(B, -1)
     tg = tg_1d.to(dev).unsqueeze(0).expand(B, -1)
-    x = (clips_u8.permute(0, 4, 1, 2, 3).float() / 255.0 - mean) / std
+    x_cur = (clips_cur_u8.permute(0, 4, 1, 2, 3).float() / 255.0 - mean) / std
+    x_next = (clips_next_u8.permute(0, 4, 1, 2, 3).float() / 255.0 - mean) / std
     amp_ctx = torch.autocast("cuda", dtype=torch.bfloat16) if dev.type == "cuda" else contextlib.nullcontext()
     with amp_ctx:
         with torch.no_grad():
-            h = tgt(x).float()
-            h = F.layer_norm(h, (h.size(-1),))
-            hc = torch.gather(h, 1, ctx[..., None].expand(-1, -1, h.shape[-1]))
-            ht = torch.gather(h, 1, tg[..., None].expand(-1, -1, h.shape[-1]))
+            h_cur = F.layer_norm(tgt(x_cur).float(), (tgt.dim,))
+            h_next = F.layer_norm(tgt(x_next).float(), (tgt.dim,))
+            hc = torch.gather(h_cur, 1, ctx[..., None].expand(-1, -1, h_cur.shape[-1]))
+            ht = torch.gather(h_next, 1, tg[..., None].expand(-1, -1, h_next.shape[-1]))
             if noise_std > 0.0:
                 hc = hc + noise_std * torch.randn_like(hc)
         p = pred(hc, ctx, tg).float()
@@ -168,7 +171,7 @@ def main():
     mean = torch.tensor(IMAGENET_MEAN, device=dev).view(1, 3, 1, 1, 1)
     std = torch.tensor(IMAGENET_STD, device=dev).view(1, 3, 1, 1, 1)
     sign_mask_all = all_sign_token_mask(enc.slots, enc.grid)
-    ctx_step_1d = torch.cat([sign_token_indices(3, enc.grid), op_token_indices(3, enc.grid)], dim=0)
+    ctx_step_1d = torch.cat([sign_token_indices(7, enc.grid), op_token_indices(7, enc.grid)], dim=0)
     tg_s7_1d = sign_token_indices(7, enc.grid)
     tg_g7_1d = glyph_token_indices(7, enc.grid)
     logf = open(os.path.join(a.out, "log.jsonl"), "a")
@@ -225,13 +228,15 @@ def main():
             g["lr"] = cur_lr
 
         if step % 2 == 0:
-            clips = next(it_step).to(dev, non_blocking=(dev.type == "cuda"))
+            clips_cur, clips_next = next(it_step)
+            clips_cur = clips_cur.to(dev, non_blocking=(dev.type == "cuda"))
+            clips_next = clips_next.to(dev, non_blocking=(dev.type == "cuda"))
             if rng.random() < 0.75:
                 nstd = a.noise_std if rng.random() < 0.5 else 0.0
-                loss = latent_transition_step(tgt, pred, clips, ctx_step_1d, tg_s7_1d, mean, std, noise_std=nstd)
+                loss = latent_transition_step(tgt, pred, clips_cur, clips_next, ctx_step_1d, tg_s7_1d, mean, std, noise_std=nstd)
                 tag = "step_pm1"
             else:
-                loss = latent_transition_step(tgt, pred, clips, tg_s7_1d, tg_g7_1d, mean, std, noise_std=0.0)
+                loss = latent_transition_step(tgt, pred, clips_next, clips_next, tg_s7_1d, tg_g7_1d, mean, std, noise_std=0.0)
                 tag = "step_s2g"
         else:
             clips = next(it_replay).to(dev, non_blocking=(dev.type == "cuda"))

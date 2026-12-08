@@ -48,6 +48,23 @@ def stamp_step_frame(frame: np.ndarray, sign_id: int, op: str, glyph_id: int) ->
     stamp_glyph(frame, glyph_id)
 
 
+def render_step_pair(k: int, op: str, rng: random.Random) -> tuple[np.ndarray, np.ndarray]:
+    """Render a matched pair of 32x128x128x3 zero-object clips for same-slot (Slot 7 -> Slot 7) ±1 training.
+
+    clip_cur  : all frames show (S(k), op, G(k))       -> Slot 7 holds S(k) and op
+    clip_next : all frames show (S(k±1), op, G(k±1))   -> Slot 7 holds S(k±1) and G(k±1)
+    """
+    k_next = k + 1 if op == "+" else k - 1
+    if not (1 <= k <= 6 and 1 <= k_next <= 6):
+        raise ValueError(f"invalid ±1 transition: k={k}, op={op!r}")
+    bg = make_neutral_bg(rng)
+    f_a = bg.copy()
+    stamp_step_frame(f_a, k, op, k)
+    f_b = bg.copy()
+    stamp_step_frame(f_b, k_next, op, k_next)
+    return np.repeat(f_a[None], 32, axis=0), np.repeat(f_b[None], 32, axis=0)
+
+
 def render_step_clip(k: int, op: str, rng: random.Random) -> np.ndarray:
     """Render a 32x128x128x3 zero-object elementary ±1 transition clip.
 
@@ -75,19 +92,17 @@ def _compute_symbol_prototypes(enc, tgt, device: torch.device, n_avg: int = 8, s
     mean = torch.tensor(IMAGENET_MEAN, device=device).view(1, 3, 1, 1, 1)
     std = torch.tensor(IMAGENET_STD, device=device).view(1, 3, 1, 1, 1)
     grid = enc.grid
-    s3_idx = sign_token_indices(3, grid).to(device)
-    op3_idx = op_token_indices(3, grid).to(device)
     s7_idx = sign_token_indices(7, grid).to(device)
+    op7_idx = op_token_indices(7, grid).to(device)
     g7_idx = glyph_token_indices(7, grid).to(device)
     rng = random.Random(seed)
 
-    sign_s3 = {}
     sign_s7 = {}
     glyph_g7 = {}
-    op_s3 = {"+": [], "-": []}
+    op_s7 = {"+": [], "-": []}
 
     for k in range(1, 7):
-        s3_list, s7_list, g7_list = [], [], []
+        s7_list, g7_list = [], []
         for i in range(n_avg):
             op = "+" if i % 2 == 0 else "-"
             bg = make_neutral_bg(rng)
@@ -98,19 +113,16 @@ def _compute_symbol_prototypes(enc, tgt, device: torch.device, n_avg: int = 8, s
             with _amp_ctx(device):
                 h = tgt(x).float()
                 h = F.layer_norm(h, (h.size(-1),))
-            s3_list.append(h[0, s3_idx])
             s7_list.append(h[0, s7_idx])
             g7_list.append(h[0, g7_idx])
-            op_s3[op].append(h[0, op3_idx])
-        sign_s3[k] = torch.stack(s3_list).mean(0)   # [9, D]
+            op_s7[op].append(h[0, op7_idx])
         sign_s7[k] = torch.stack(s7_list).mean(0)   # [9, D]
         glyph_g7[k] = torch.stack(g7_list).mean(0)  # [9, D]
 
     return {
-        "sign_s3": torch.stack([sign_s3[k] for k in range(1, 7)], dim=0),     # [6, 9, D]
         "sign_s7": torch.stack([sign_s7[k] for k in range(1, 7)], dim=0),     # [6, 9, D]
         "glyph_g7": torch.stack([glyph_g7[k] for k in range(1, 7)], dim=0),   # [6, 9, D]
-        "op_s3": {op: torch.stack(v).mean(0) for op, v in op_s3.items()},     # [9, D] each
+        "op_s7": {op: torch.stack(v).mean(0) for op, v in op_s7.items()},     # [9, D] each
     }
 
 
@@ -146,13 +158,11 @@ def eval_iterative_symbolic(enc, tgt, pred, protos: dict, device: torch.device) 
     """Eval 4B-Sym: Pure symbolic zero-shot iterative arithmetic across ALL 30 equations (b = 1..5)."""
     pred.eval()
     grid = enc.grid
-    s3_idx = sign_token_indices(3, grid).to(device)
-    op3_idx = op_token_indices(3, grid).to(device)
-    ctx_idx = torch.cat([s3_idx, op3_idx], dim=0)
     s7_idx = sign_token_indices(7, grid).to(device)
+    op7_idx = op_token_indices(7, grid).to(device)
+    ctx_idx = torch.cat([s7_idx, op7_idx], dim=0)
     g7_idx = glyph_token_indices(7, grid).to(device)
 
-    sign_s3 = protos["sign_s3"]    # [6, 9, D]
     sign_s7 = protos["sign_s7"]    # [6, 9, D]
     glyph_g7 = protos["glyph_g7"]  # [6, 9, D]
 
@@ -162,8 +172,8 @@ def eval_iterative_symbolic(enc, tgt, pred, protos: dict, device: torch.device) 
     per_eq = {}
 
     for a, op, b, ans in ALL_EQS:
-        z0 = sign_s3[a - 1 : a]  # [1, 9, D]
-        op_tok = protos["op_s3"][op].unsqueeze(0)  # [1, 9, D]
+        z0 = sign_s7[a - 1 : a]  # [1, 9, D]
+        op_tok = protos["op_s7"][op].unsqueeze(0)  # [1, 9, D]
         z_final = _iterative_rollout(pred, z0, op_tok, b, ctx_idx, s7_idx, device)  # [1, 9, D]
 
         # Score against S(1)..S(6) prototypes
@@ -225,10 +235,9 @@ def eval_iterative_grounded(
     std = torch.tensor(IMAGENET_STD, device=device).view(1, 3, 1, 1, 1)
     grid = enc.grid
     ctx_slot0 = torch.arange(grid * grid, device=device, dtype=torch.long)
-    s3_idx = sign_token_indices(3, grid).to(device)
-    op3_idx = op_token_indices(3, grid).to(device)
-    ctx_step = torch.cat([s3_idx, op3_idx], dim=0)
     s7_idx = sign_token_indices(7, grid).to(device)
+    op7_idx = op_token_indices(7, grid).to(device)
+    ctx_step = torch.cat([s7_idx, op7_idx], dim=0)
     g7_idx = glyph_token_indices(7, grid).to(device)
 
     # Precompute Stage-2 static z_hat_sign [M, 9, D] and predicted count b_hat [M] for all 600 v4b_probe scenes
@@ -264,7 +273,7 @@ def eval_iterative_grounded(
     zs_errs_s, zs_ans, zs_areas = [], [], []
 
     for a, op, b, ans in ALL_EQS:
-        op_tok = protos["op_s3"][op].unsqueeze(0)
+        op_tok = protos["op_s7"][op].unsqueeze(0)
         for _ in range(trials_per_eq):
             ia = rng.choice(by_n[a])
             ib = rng.choice(by_n[b])

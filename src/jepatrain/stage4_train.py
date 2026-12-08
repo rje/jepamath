@@ -37,9 +37,10 @@ def answer_token_mask(slots: int = 8, grid: int = 16) -> torch.Tensor:
 class Stage4Clips(torch.utils.data.IterableDataset):
     """Infinite on-the-fly stream of uint8 [32, 128, 128, 3] Stage-4 arithmetic clips (TRAIN_EQS only)."""
 
-    def __init__(self, scene_bank: dict[int, list] | None, grounded_frac: float = 0.5, seed: int = 0):
+    def __init__(self, scene_bank: dict[int, list] | None, grounded_frac: float = 0.5, sym_dropout: float = 0.0, seed: int = 0):
         self.scene_bank = scene_bank
         self.grounded_frac = grounded_frac
+        self.sym_dropout = sym_dropout
         self.seed = seed
 
     def __iter__(self):
@@ -49,7 +50,8 @@ class Stage4Clips(torch.utils.data.IterableDataset):
         while True:
             eq = rng.choice(TRAIN_EQS)
             use_grounded = (self.scene_bank is not None) and (rng.random() < self.grounded_frac)
-            clip, _ = render_arithmetic_clip(eq, rng, scene_bank=self.scene_bank if use_grounded else None)
+            drop_ops = use_grounded and (rng.random() < self.sym_dropout)
+            clip, _ = render_arithmetic_clip(eq, rng, scene_bank=self.scene_bank if use_grounded else None, drop_operands=drop_ops)
             yield torch.from_numpy(clip)
 
 
@@ -81,6 +83,8 @@ def main():
     ap.add_argument("--init-ckpt", required=True, help="Stage-3 checkpoint (weights_*.pt or ckpt_*.pt)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--grounded-frac", type=float, default=0.5, help="Fraction of grounded 3D clips (0.0 = symbol-only)")
+    ap.add_argument("--sym-dropout", type=float, default=0.0,
+                    help="Fraction of grounded clips that blank operand glyphs G(a),G(b) to prevent symbolic shortcutting")
     ap.add_argument("--steps", type=int, default=10000)
     ap.add_argument("--batch", type=int, default=32)
     ap.add_argument("--lr", type=float, default=5e-5)
@@ -156,7 +160,7 @@ def main():
     )
 
     loader = torch.utils.data.DataLoader(
-        Stage4Clips(train_bank, grounded_frac=a.grounded_frac, seed=a.seed + step),
+        Stage4Clips(train_bank, grounded_frac=a.grounded_frac, sym_dropout=a.sym_dropout, seed=a.seed + step),
         batch_size=a.batch,
         num_workers=a.workers,
         pin_memory=(dev.type == "cuda"),

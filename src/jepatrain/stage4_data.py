@@ -158,6 +158,7 @@ def render_arithmetic_clip(
     eq: tuple[int, str, int, int],
     rng: random.Random,
     scene_bank: dict[int, list[tuple[np.ndarray, int]]] | None = None,
+    drop_operands: bool = False,
 ) -> tuple[np.ndarray, dict]:
     """Render a 32x128x128x3 Stage-4 arithmetic clip for equation (a, op, b, ans).
 
@@ -180,14 +181,16 @@ def render_arithmetic_clip(
         fr_a = fr_b = fr_ans = bg
         area_a = area_b = area_ans = 0
 
+    sa = 0 if drop_operands else a
+    sb = 0 if drop_operands else b
     f01 = fr_a.copy()
-    stamp_equation(f01, a, op, b, 0)
+    stamp_equation(f01, sa, op, sb, 0)
     f23 = fr_b.copy()
-    stamp_equation(f23, a, op, b, 0)
+    stamp_equation(f23, sa, op, sb, 0)
     f45 = fr_ans.copy()
-    stamp_equation(f45, a, op, b, 0)
+    stamp_equation(f45, sa, op, sb, 0)
     f67 = fr_ans.copy()
-    stamp_equation(f67, a, op, b, ans)
+    stamp_equation(f67, sa, op, sb, ans)
 
     frames = np.empty((32, 128, 128, 3), dtype=np.uint8)
     frames[0:8] = f01[None]

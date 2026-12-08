@@ -1,0 +1,47 @@
+# Stage 4: Pure Symbol-Only Arithmetic Ablation (objlabel init + 100% pure symbolic, zero 3D objects in Stage 4)
+[job]
+name = "stage4-symonly-objlabel-s0"
+command = "python -m jepatrain.stage4_train --out $RUN_DIR --train-scenes $DATA/stage2_train_ordered --eval-scenes $DATA/stage2_eval_ordered --init-ckpt $DATA/init_stage3_align_objlabel/weights_002500.pt --grounded-frac 0.0 --steps 10000 --batch 32 --lr 5e-5 --eval-every 2500 --ckpt-every 2500 --workers 6 --auto-resume --seed 0"
+setup = ["pip install -q webdataset scikit-learn pyarrow pyyaml pydantic"]
+progress_regex = '"step": (\d+)'
+rolling = "ckpt_*.pt"
+keep_rolling = 2
+
+[[data]]
+remote = "data/stage2_train_ordered"
+local = "stage2_train_ordered"
+
+[[data]]
+remote = "data/stage2_eval_ordered"
+local = "stage2_eval_ordered"
+
+[[data]]
+remote = "data/init_stage3_align_objlabel"
+local = "init_stage3_align_objlabel"
+
+[machine]
+gpus = ["RTX 5090", "RTX PRO 6000 S", "RTX PRO 6000 WS"]
+max_price_per_gpu = 0.85
+bid_multiplier = 2.0
+image = "pytorch/pytorch:2.8.0-cuda12.8-cudnn9-runtime"
+min_cuda = 12.8
+episode_hours = 0.4
+upload_gb = 1.2
+interruptible = true
+min_reliability = 0.98
+min_disk_gb = 60
+min_gpu_ram_gb = 20
+min_cpu_cores = 12
+min_ram_gb = 32
+min_inet_down_mbps = 500
+
+[budget]
+max_spend = 1.5
+max_hours = 1.5
+
+[watch]
+setup_grace_min = 30
+stall_min = 20
+poll_s = 60
+max_failures = 4
+min_steps_per_min = 250

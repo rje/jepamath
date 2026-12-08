@@ -1,0 +1,47 @@
+# Stage 3 (Latent-Aligned): Stage-1/2 Prerequisite Control (plain-ordered 1-knower + matched flashcards, 5k steps)
+[job]
+name = "stage3-align-plain-s0"
+command = "python -m jepatrain.stage3_train --out $RUN_DIR --replay-data $DATA/stage2_train_ordered --eval-data $DATA/stage2_eval_ordered --init-ckpt $DATA/init_stage2_plain_ordered/weights_015000.pt --latent-align --steps 5000 --batch 32 --lr 5e-5 --eval-every 2500 --ckpt-every 2500 --workers 6 --auto-resume --seed 0"
+setup = ["pip install -q webdataset scikit-learn pyarrow pyyaml pydantic"]
+progress_regex = '"step": (\d+)'
+rolling = "ckpt_*.pt"
+keep_rolling = 2
+
+[[data]]
+remote = "data/stage2_train_ordered"
+local = "stage2_train_ordered"
+
+[[data]]
+remote = "data/stage2_eval_ordered"
+local = "stage2_eval_ordered"
+
+[[data]]
+remote = "data/init_stage2_plain_ordered"
+local = "init_stage2_plain_ordered"
+
+[machine]
+gpus = ["RTX 5090", "RTX PRO 6000 S", "RTX PRO 6000 WS"]
+max_price_per_gpu = 0.85
+bid_multiplier = 2.0
+image = "pytorch/pytorch:2.8.0-cuda12.8-cudnn9-runtime"
+min_cuda = 12.8
+episode_hours = 0.25
+upload_gb = 0.8
+interruptible = true
+min_reliability = 0.98
+min_disk_gb = 60
+min_gpu_ram_gb = 20
+min_cpu_cores = 12
+min_ram_gb = 32
+min_inet_down_mbps = 500
+
+[budget]
+max_spend = 1.0
+max_hours = 1.0
+
+[watch]
+setup_grace_min = 30
+stall_min = 20
+poll_s = 60
+max_failures = 4
+min_steps_per_min = 250

@@ -69,6 +69,42 @@ def sample_flashcard_mask(rng: random.Random, slots: int = 8, grid: int = 16) ->
     return "cross_slot", ctx, tg
 
 
+def stage3_flash_step(
+    enc: Encoder,
+    tgt: Encoder,
+    pred: Predictor,
+    clips_u8: torch.Tensor,
+    ctx_1d: torch.Tensor,
+    tg_1d: torch.Tensor,
+    sym_mask_all: torch.Tensor,
+    mean: torch.Tensor,
+    std: torch.Tensor,
+    sign_weight: float = 10.0,
+    latent_align: bool = False,
+) -> torch.Tensor:
+    """Flashcard JEPA step. When latent_align=True, feeds layer-normed tgt(x) context tokens into pred
+    so Step-2 (Sign -> Glyph) operates in the EXACT latent output space of Step-1 (Scene -> Sign_hat)."""
+    if not latent_align:
+        return stage2_step(enc, tgt, pred, clips_u8, ctx_1d, tg_1d, sym_mask_all, mean, std, sign_weight=sign_weight)
+    dev = clips_u8.device
+    B = clips_u8.shape[0]
+    ctx = ctx_1d.to(dev).unsqueeze(0).expand(B, -1)
+    tg = tg_1d.to(dev).unsqueeze(0).expand(B, -1)
+    x = (clips_u8.permute(0, 4, 1, 2, 3).float() / 255.0 - mean) / std
+    amp_ctx = torch.autocast("cuda", dtype=torch.bfloat16) if dev.type == "cuda" else contextlib.nullcontext()
+    with amp_ctx:
+        with torch.no_grad():
+            h = tgt(x).float()
+            h = F.layer_norm(h, (h.size(-1),))
+            hc = torch.gather(h, 1, ctx[..., None].expand(-1, -1, h.shape[-1]))
+            ht = torch.gather(h, 1, tg[..., None].expand(-1, -1, h.shape[-1]))
+        p = pred(hc, ctx, tg).float()
+    per_tok = (p - ht).pow(2).mean(dim=-1)
+    is_sym = sym_mask_all.to(dev)[tg_1d]
+    w = torch.where(is_sym, torch.tensor(sign_weight, device=dev), torch.tensor(1.0, device=dev))
+    return (per_tok * w[None, :]).sum() / (B * w.sum())
+
+
 def main():
     ap = argparse.ArgumentParser(prog="jepatrain.stage3_train")
     ap.add_argument("--replay-data", required=True, help="Stage-2 ordered train dir for 50% replay (no glyphs)")
@@ -76,6 +112,8 @@ def main():
     ap.add_argument("--init-ckpt", required=True, help="Stage-2 checkpoint (weights_*.pt or ckpt_*.pt)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--scrambled", action="store_true", help="Negative control: pair S(k) with random G(rand)")
+    ap.add_argument("--latent-align", action="store_true",
+                    help="Feed layer-normed tgt(x) sign tokens into pred on s2g/g2s flashcards so pred chains cleanly")
     ap.add_argument("--steps", type=int, default=10000)
     ap.add_argument("--batch", type=int, default=32)
     ap.add_argument("--lr", type=float, default=5e-5)
@@ -223,7 +261,11 @@ def main():
         if step % 2 == 0:
             clips = next(it_flash).to(dev, non_blocking=(dev.type == "cuda"))
             kind, ctx_1d, tg_1d = sample_flashcard_mask(rng, enc.slots, enc.grid)
-            loss = stage2_step(enc, tgt, pred, clips, ctx_1d, tg_1d, sym_mask_all, mean, std, sign_weight=a.sign_weight)
+            use_align = a.latent_align and kind in ("s2g_slot7", "g2s_slot7")
+            loss = stage3_flash_step(
+                enc, tgt, pred, clips, ctx_1d, tg_1d, sym_mask_all, mean, std,
+                sign_weight=a.sign_weight, latent_align=use_align,
+            )
             tag = f"flash_{kind}"
         else:
             clips = next(it_replay).to(dev, non_blocking=(dev.type == "cuda"))

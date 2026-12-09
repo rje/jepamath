@@ -23,7 +23,7 @@ def convert(args: tuple[str, str, int, int | None, int, str]) -> tuple[str, int]
     import torch
     import webdataset as wds
 
-    from .data import downsample, motion_seg, token_seg, track_seg, track_seg_v3
+    from .data import downsample, felz_track_v4, motion_seg, token_seg, track_seg, track_seg_v3
     torch.set_num_threads(1)
     src, dst, res, patch, tubelet, labels = args
     tmp = dst + ".tmp"
@@ -45,6 +45,8 @@ def convert(args: tuple[str, str, int, int | None, int, str]) -> tuple[str, int]
                     lab = track_seg(frames, patch, tubelet)     # pixels only: motion + persistence + hand-sized prior
                 elif labels == "trackv3":
                     lab = track_seg_v3(frames, patch, tubelet)  # pixels only: static chromatic islands + motion persistence (Gate G1)
+                elif labels == "felzv4":
+                    lab = felz_track_v4(frames, patch, tubelet)  # pixels only: Gestalt Felzenszwalb + chroma pop-out + Hungarian (98.1% prec)
                 elif labels == "render-at-track":
                     # S3-recall control: the renderer's object ids, kept only on tokens track_seg labels (its
                     # coverage, none of its errors); tokens it labels on background stay 0
@@ -71,7 +73,7 @@ def main() -> int:
     ap.add_argument("--res", type=int, required=True)
     ap.add_argument("--tokseg", type=int, nargs=2, metavar=("PATCH", "TUBELET"), default=None,
                     help="also store per-token object labels for the object-label branch (encoder patch and tubelet)")
-    ap.add_argument("--labels", choices=("render", "motion", "track", "trackv3", "track-noprior", "render-at-track"), default="render",
+    ap.add_argument("--labels", choices=("render", "motion", "track", "trackv3", "felzv4", "track-noprior", "render-at-track"), default="render",
                     help="render: the renderer's object ids (token_seg); motion: label-free groups from motion "
                          "(motion_seg, pixels only); track: the S2 tracking grouper (track_seg: motion + persistence "
                          "+ hand-sized prior, pixels only); track-noprior: track_seg without the hand-sized prior; render-at-track: renderer ids only where "

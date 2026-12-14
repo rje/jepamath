@@ -159,6 +159,7 @@ def test_given_physics_exact_box_count(N):
     fr, meta = render_given_episode(seed=9500 + N, N=N, size_mode=sm, with_candidates=True)
     assert fr.shape == (32, 128, 128, 3) and fr.dtype == np.uint8
     assert meta["box_candidates"].shape == (8, 8, 128, 128, 3)
+    assert meta["sign_candidates"].shape == (8, 8, 128, 128, 3)
     if sm == "size_opposed":
         areas = meta["cand_areas_px"]
         assert max(areas[4:]) < min(areas[:4]), f"size_opposed area did not invert: {areas}"
@@ -166,13 +167,21 @@ def test_given_physics_exact_box_count(N):
 
 def test_list_recitation_transitions_and_possibleclips_loader(tmp_path, monkeypatch):
     monkeypatch.setattr("jepagen.shards.MIN_FREE_BYTES", 100_000_000)
-    # Verify List Recitation covers transitions S_k -> S_{k+1} cleanly
+    # Verify List Recitation covers transitions S_k -> S_{k+1}, short L<=3 prefixes, and bg_box_n mix
     seen_pairs = set()
-    for s in range(24):
+    bg_counts = []
+    lengths = []
+    for s in range(30):
         _, m = render_list_episode(2000 + s, ordered=True)
+        bg_counts.append(m["bg_box_n"])
+        lengths.append(len(m["seq"]))
         for a, b in zip(m["seq"][:-1], m["seq"][1:]):
             seen_pairs.add((a, b))
     assert len(seen_pairs) >= 6
+    assert any(c == 0 for c in bg_counts) and any(c >= 1 for c in bg_counts)
+    assert any(L <= 3 for L in lengths) and any(L >= 6 for L in lengths)
+    _, m_eval = render_list_episode(2999, ordered=True, target_end=7, force_tail_slots67=True)
+    assert m_eval["bg_box_n"] == 0
 
     out_ord = str(tmp_path / "ord")
     out_scr = str(tmp_path / "scr")
@@ -221,3 +230,20 @@ def test_train_sample_masks_and_pool_grid():
     assert float(quad[:, :, 0, 0].abs().sum()) == 0.0
     assert float(quad[:, :, 0, 1].abs().sum()) == 0.0
     assert float(quad[:, :, 1, 1].abs().sum()) == 0.0
+
+
+def test_eval_stage2_bayes_centered_and_margin():
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
+    from eval_stage2 import bayes_given_energies
+
+    offsets = np.linspace(0.0, 0.35, 8)[:, None]
+    E = np.full((8, 8), 0.15) + offsets
+    np.fill_diagonal(E, 0.05 + offsets[:, 0])
+
+    # Uncentered column minimum gets tricked by c_k baseline offset for large N
+    assert int(np.argmin(E[:, 7])) == 0
+    for N in range(1, 9):
+        e_cent, e_marg = bayes_given_energies(E, N)
+        assert int(np.argmin(e_cent)) + 1 == N
+        assert int(np.argmin(e_marg)) + 1 == N

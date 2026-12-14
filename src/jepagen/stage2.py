@@ -171,8 +171,8 @@ def _list_sequence(rng: np.random.Generator, seed: int, ordered: bool, target_en
             sched.append((6.0, 7.0, seq[-1]))
         return sched, {"seq": seq, "start_slot": start_slot, "target_end": target_end}
 
-    # Training mode: uniform coverage of transitions S_k -> S_{k+1}; 50% align final sign to slots 6..7
-    L = int(rng.integers(4, 9))
+    # Training mode: uniform coverage of transitions S_k -> S_{k+1} (including L=2,3); 50% align final sign to slots 6..7
+    L = int(rng.integers(2, 9))
     start_val = ((seed + int(rng.integers(0, 8))) % (9 - L)) + 1
     if ordered:
         seq = list(range(start_val, start_val + L))
@@ -190,21 +190,50 @@ def _list_sequence(rng: np.random.Generator, seed: int, ordered: bool, target_en
 
 
 def render_list_episode(seed: int, ordered: bool, target_end: int | None = None,
-                        force_tail_slots67: bool = False, with_candidates: bool = False) -> tuple[np.ndarray, dict]:
+                        force_tail_slots67: bool = False, with_candidates: bool = False,
+                        allow_bg_objects: bool = True) -> tuple[np.ndarray, dict]:
     rng = np.random.default_rng(seed * 1009 + (11 if ordered else 29))
     scene, phys = sample_sym_scene(rng, CFG)
     sched, info = _list_sequence(rng, seed, ordered, target_end=target_end, force_tail_slots67=force_tail_slots67)
-    r = SymWorldRenderer(scene, [], phys, cfg=CFG, sign_schedule=sched)
-    try:
-        frames, _, nfin = r.render_clip()
-        sm = sign_token_mask(scene.camera)
-        bm = tray_token_mask(scene.camera, scene.box)
-    finally:
-        r.close()
-    assert nfin == 0
+
+    use_bg = (target_end is None) and allow_bg_objects and (rng.random() < 0.5)
+    frames = None
+    sm = bm = None
+    n_box = n_hop = 0
+    if use_bg:
+        # Break empty-box context gate with N-independent static objects (claw idle at home)
+        for attempt in range(4):
+            rng_bg = np.random.default_rng(seed * 1009 + (11 if ordered else 29) + 50000 + attempt * 9973)
+            n_box = int(rng_bg.integers(1, 9))
+            n_hop = int(rng_bg.integers(0, 9))
+            smode: Literal["size_matched", "area_matched"] = "size_matched" if rng_bg.random() < 0.5 else "area_matched"
+            hmode: Literal["size_matched", "area_matched"] = "area_matched" if n_hop >= 5 else "size_matched"
+            objs, _ = sample_tray_objects(rng_bg, scene, n_box, n_hop, smode, hopper_size_mode=hmode)
+            r = SymWorldRenderer(scene, objs, phys, cfg=CFG, sign_schedule=sched)
+            try:
+                frames_cand, _, nfin = r.render_clip()
+                sm = sign_token_mask(scene.camera)
+                bm = tray_token_mask(scene.camera, scene.box)
+            finally:
+                r.close()
+            if nfin == n_box:
+                frames = frames_cand
+                break
+        if frames is None:
+            raise RuntimeError(f"List Recitation bg-object physics failed after retries (seed={seed})")
+    else:
+        r = SymWorldRenderer(scene, [], phys, cfg=CFG, sign_schedule=sched)
+        try:
+            frames, _, nfin = r.render_clip()
+            sm = sign_token_mask(scene.camera)
+            bm = tray_token_mask(scene.camera, scene.box)
+        finally:
+            r.close()
+        assert nfin == 0
+
     meta = {
         "task": "list", "mode": "ordered" if ordered else "scrambled", "seed": seed, **info,
-        "sign_tokens": sm, "box_tokens": bm,
+        "bg_box_n": n_box, "bg_hop_n": n_hop, "sign_tokens": sm, "box_tokens": bm,
     }
     if with_candidates:
         meta["sign_candidates"] = render_sign_candidates(scene, [], phys, cfg=CFG)
@@ -221,8 +250,13 @@ def render_point_count_episode(seed: int, ordered: bool, N: int, size_mode: Lite
     for attempt in range(6):
         rng = np.random.default_rng(seed * 1009 + salt + attempt * 9973)
         scene, phys = sample_sym_scene(rng, CFG)
-        n_hop = int(rng.integers(0, 4))
-        objs, _ = sample_tray_objects(rng, scene, N, n_hop, size_mode)
+        if with_candidates:
+            n_hop = int(rng.integers(0, 4))
+            hmode: Literal["size_matched", "area_matched"] = "size_matched"
+        else:
+            n_hop = int(rng.integers(0, 4)) if rng.random() < 0.5 else int(rng.integers(4, 13))
+            hmode = "area_matched" if n_hop >= 5 else "size_matched"
+        objs, _ = sample_tray_objects(rng, scene, N, n_hop, size_mode, hopper_size_mode=hmode)
         box_ids = [o.id for o in objs if o.start_region == "box"]
         rng.shuffle(box_ids)
 
@@ -391,6 +425,7 @@ def render_given_episode(seed: int, N: int, size_mode: Literal["size_matched", "
             box_cands, cand_areas = render_box_candidates(scene, cand_list, phys, cfg=CFG, sign_id=0)
             meta["box_candidates"] = box_cands
             meta["cand_areas_px"] = cand_areas
+            meta["sign_candidates"] = render_sign_candidates(scene, objs, phys, cfg=CFG)
         return frames, meta
     raise RuntimeError(f"Give-N failed physics after retries (seed={seed}, N={N})")
 
@@ -408,13 +443,16 @@ def _worker_train(task: tuple[int, int]) -> tuple[int, bytes, bytes | None, dict
                 fr_o, mo = render_list_episode(s_eff, ordered=True)
                 fr_s, ms = render_list_episode(s_eff, ordered=False)
                 return seed, _pack_frames(fr_o), _pack_frames(fr_s), {
-                    "kind": "list", "ord": mo["seq"], "scr": ms["seq"], "retries": salt,
+                    "kind": "list", "ord": mo["seq"], "scr": ms["seq"],
+                    "bg_box_n": mo["bg_box_n"], "bg_hop_n": mo["bg_hop_n"],
+                    "scr_bg_box_n": ms["bg_box_n"], "scr_bg_hop_n": ms["bg_hop_n"],
+                    "retries": salt,
                 }
             if kind == "count":
                 c_idx = (idx // 20) * 8 + (r_slot - 4)
-                silent = (c_idx % 2 == 1)
-                smode: Literal["size_matched", "area_matched"] = "size_matched" if ((c_idx // 2) % 2 == 0) else "area_matched"
-                N = ((c_idx // 4) + int(rng.integers(0, 6))) % 6 + 1
+                silent = (c_idx % 4 == 3)
+                smode: Literal["size_matched", "area_matched"] = "size_matched" if (int(rng.integers(0, 2)) == 0) else "area_matched"
+                N = ((c_idx // 2) + int(rng.integers(0, 6))) % 6 + 1
                 if silent:
                     fr_nh, _ = render_point_count_episode(s_eff, ordered=True, N=N, size_mode=smode, nohint_override=True)
                     return seed, _pack_frames(fr_nh), None, {
@@ -462,8 +500,8 @@ def _worker_eval(task: tuple[str, int, dict]) -> tuple[str, int, dict]:
         fr, meta = render_given_episode(seed, N=spec["N"], size_mode=spec["size_mode"], with_candidates=True)
         return subtask, idx, {
             "seed": seed, "N": spec["N"], "size_mode": spec["size_mode"],
-            "frames": fr, "box_candidates": meta["box_candidates"], "cand_areas_px": meta["cand_areas_px"],
-            "box_tokens": meta["box_tokens"], "sign_tokens": meta["sign_tokens"],
+            "frames": fr, "box_candidates": meta["box_candidates"], "sign_candidates": meta["sign_candidates"],
+            "cand_areas_px": meta["cand_areas_px"], "box_tokens": meta["box_tokens"], "sign_tokens": meta["sign_tokens"],
         }
     raise ValueError(subtask)
 
@@ -560,7 +598,8 @@ def generate_eval(out_eval: str, eval_seed_start: int, workers: int) -> dict:
                                  "point_duration_s": float(data["point_duration_s"])})
             else:
                 np.savez_compressed(fpath, frames=data["frames"], box_candidates=data["box_candidates"],
-                                    box_tokens=data["box_tokens"], sign_tokens=data["sign_tokens"])
+                                    sign_candidates=data["sign_candidates"], box_tokens=data["box_tokens"],
+                                    sign_tokens=data["sign_tokens"])
                 meta_row.update({"N": int(data["N"]), "size_mode": data["size_mode"],
                                  "cand_areas_px": [int(x) for x in data["cand_areas_px"]]})
             records[sub].append(meta_row)

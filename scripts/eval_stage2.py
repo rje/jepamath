@@ -117,6 +117,62 @@ def _score_candidates(
     return out
 
 
+@torch.no_grad()
+def _score_given_bayes(
+    box_cands: np.ndarray,
+    sign_cands: np.ndarray,
+    sign_mask: np.ndarray,
+    enc: Encoder,
+    tgt: Encoder,
+    pred: Predictor,
+    mean: torch.Tensor,
+    std: torch.Tensor,
+    device: str,
+) -> np.ndarray:
+    """Compute [8, 8] L2 energy matrix E[k, s] for cand_k (slot 0) predicting sign S_{s+1} (slots 6..7)."""
+    G = enc.grid * enc.grid
+    N_TOK = enc.slots * G
+    slots_67 = torch.arange(6 * G, 8 * G, device=device)
+
+    flat_m = np.flatnonzero(sign_mask.reshape(-1))
+    m_t = torch.from_numpy(flat_m).to(device=device, dtype=torch.long)
+    rel_idx = torch.cat([m_t, m_t + G])
+
+    b = torch.zeros((sign_cands.shape[0], 3, enc.frames, sign_cands.shape[2], sign_cands.shape[3]),
+                    device=device, dtype=torch.float32)
+    b[:, :, 24:32] = _prep(sign_cands, mean, std, device)
+    h = tgt(b, keep=slots_67.unsqueeze(0).expand(sign_cands.shape[0], -1)).float()
+    T = F.layer_norm(h, (h.size(-1),))[:, rel_idx]
+
+    z = enc(_prep(box_cands[:, :4], mean, std, device))
+    n_c = box_cands.shape[0]
+    ctx_idx = torch.arange(G, device=device).unsqueeze(0).expand(n_c, -1)
+    tgt_idx = torch.arange(G, N_TOK, device=device).unsqueeze(0).expand(n_c, -1)
+    off = 6 * G - G
+    P = pred(z, ctx_idx, tgt_idx).float()[:, off + rel_idx]
+    return (P.unsqueeze(1) - T.unsqueeze(0)).pow(2).mean(dim=(2, 3)).cpu().numpy().astype(np.float64)
+
+
+def bayes_given_energies(energy_matrix: np.ndarray, true_n: int) -> tuple[np.ndarray, np.ndarray]:
+    """Convert [8, 8] cand_k -> S_s matrix into (bayes_centered, bayes_margin) score vectors."""
+    e = np.asarray(energy_matrix, dtype=np.float64)
+    col = e[:, true_n - 1]
+    e_centered = col - e.mean(axis=1)
+    e_margin = col - np.min(np.delete(e, true_n - 1, axis=1), axis=1)
+    return e_centered, e_margin
+
+
+def _record_egiven_row(es: np.ndarray, true_n: int, size_mode: str, opp_idxs: range) -> dict:
+    sc = _tie_scores(es, true_n, min_val=1)
+    sc["size_mode"] = size_mode
+    e_true = float(es[true_n - 1])
+    sc["pairwise_opposed"] = float(np.mean([
+        0.5 if abs(e_true - float(es[k])) <= TIE_ATOL else float(e_true < float(es[k]))
+        for k in opp_idxs
+    ]))
+    return sc
+
+
 def _stratified_subset(rows: list[dict], limit: int, key_fn) -> list[dict]:
     if limit <= 0 or limit >= len(rows):
         return rows
@@ -360,10 +416,11 @@ def evaluate_stage2(args) -> dict:
             ecount_rows[mode].append(sc)
     result["E_Count"] = {mode: _summarize_ecount(rows, args.boot) for mode, rows in ecount_rows.items()}
 
-    # 3. E-GiveN (pure_request slot 0 only, transfer_check slots 0..5; pooled primary + tok secondary)
+    # 3. E-GiveN (pure_request slot 0 only, transfer_check slots 0..5, plus Bayes-inverted cand_k -> S_N)
     egiven_rows: dict[str, list[dict]] = {
         "pure_request": [], "pure_request_tok": [],
         "transfer_check": [], "transfer_check_tok": [],
+        "bayes_centered": [], "bayes_margin": [],
     }
     mode_map = [
         ("pure_request", "pure_request", "pool"),
@@ -380,16 +437,19 @@ def evaluate_stage2(args) -> dict:
         true_n = row["N"]
         opp_idxs = range(4, 8) if true_n <= 4 else range(0, 4)
         for out_key, base_key, metric_key in mode_map:
-            es = scores[base_key][metric_key]
-            sc = _tie_scores(es, true_n, min_val=1)
-            sc["size_mode"] = row["size_mode"]
-            e_true = float(es[true_n - 1])
-            sc["pairwise_opposed"] = float(np.mean([
-                0.5 if abs(e_true - float(es[k])) <= TIE_ATOL else float(e_true < float(es[k]))
-                for k in opp_idxs
-            ]))
-            egiven_rows[out_key].append(sc)
-    result["E_GiveN"] = {mode: _summarize_egiven(rows, args.boot) for mode, rows in egiven_rows.items()}
+            egiven_rows[out_key].append(_record_egiven_row(scores[base_key][metric_key], true_n, row["size_mode"], opp_idxs))
+        if "sign_candidates" in d:
+            E_mat = _score_given_bayes(
+                d["box_candidates"], d["sign_candidates"], d["sign_tokens"],
+                enc, tgt, pred, mean, std, args.device,
+            )
+            e_cent, e_marg = bayes_given_energies(E_mat, true_n)
+            egiven_rows["bayes_centered"].append(_record_egiven_row(e_cent, true_n, row["size_mode"], opp_idxs))
+            egiven_rows["bayes_margin"].append(_record_egiven_row(e_marg, true_n, row["size_mode"], opp_idxs))
+    result["E_GiveN"] = {
+        mode: _summarize_egiven(rows, args.boot)
+        for mode, rows in egiven_rows.items() if rows
+    }
     result["elapsed_s"] = round(time.monotonic() - t0, 2)
     return result
 
@@ -425,6 +485,13 @@ def main():
         prt = eg["pure_request_tok"]
         tc = eg["transfer_check"]
         tct = eg["transfer_check_tok"]
+        bayes_str = ""
+        if "bayes_centered" in eg:
+            bc = eg["bayes_centered"]
+            bayes_str = (
+                f" | bayes={bc['overall']['exact']:.3f} ({bc['wynn_knower']['level_label']}, "
+                f"1-6:{bc['N_1_6']['exact']:.3f}, pw_so={bc.get('pairwise_size_opposed', 0.0):.3f})"
+            )
         print(f"[stage2-eval {res['name']} step={res['step']}] "
               f"E-List={el['overall']['exact']:.3f} (2-6:{el['S_2_6']['exact']:.3f}, 7-8:{el['S_7_8']['exact']:.3f}) | "
               f"E-Count routine={ec['routine']['overall']['exact']:.3f} nohint={ec['nohint']['overall']['exact']:.3f} "
@@ -432,7 +499,7 @@ def main():
               f"E-GiveN pure_pool={pr['overall']['exact']:.3f} ({pr['wynn_knower']['level_label']}, "
               f"pw_so={pr.get('pairwise_size_opposed', 0.0):.3f}) pure_tok={prt['overall']['exact']:.3f} | "
               f"xfer_pool={tc['overall']['exact']:.3f} ({tc['wynn_knower']['level_label']}) "
-              f"xfer_tok={tct['overall']['exact']:.3f} in {res['elapsed_s']:.1f}s")
+              f"xfer_tok={tct['overall']['exact']:.3f}{bayes_str} in {res['elapsed_s']:.1f}s")
 
 
 if __name__ == "__main__":

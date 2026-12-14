@@ -141,6 +141,9 @@ def eligible(offers: list[dict], m: Machine) -> list[dict]:
             continue
         if (o.get("cuda_max_good") or 0) < m.min_cuda:
             continue
+        geo = str(o.get("geolocation") or "")
+        if m.exclude_geo and any(g.lower() in geo.lower() for g in m.exclude_geo):
+            continue
         ok.append(o)
     return ok
 

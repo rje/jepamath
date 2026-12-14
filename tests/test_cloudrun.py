@@ -144,6 +144,15 @@ def test_hardware_filters(bad):
     assert eligible([offer(**bad)], M) == []
 
 
+def test_exclude_geo_filters_matching_locations():
+    us = offer(id=1, geolocation="Texas, US")
+    cn1 = offer(id=2, geolocation="Beijing, CN")
+    cn2 = offer(id=3, geolocation="china")
+    assert [o["id"] for o in eligible([us, cn1, cn2], M)] == [1, 2, 3]
+    filtered = dc.replace(M, exclude_geo=["CN", "China"])
+    assert [o["id"] for o in eligible([us, cn1, cn2], filtered)] == [1]
+
+
 def test_rank_is_cheapest_planned_rate_first():
     r = rank([offer(id=1, min_bid=0.30, dph_total=0.9), offer(id=2, min_bid=0.10, dph_total=0.9)], M)
     assert [o["id"] for _, _, o in r] == [2, 1]

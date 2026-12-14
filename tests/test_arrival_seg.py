@@ -147,3 +147,31 @@ def test_possible_clips_allow_unlabelled(tmp_path):
     assert tuple(clip.shape) == (8, 64, 64, 3)
     assert tuple(seg.shape) == (2, 8, 8)
     assert int(seg.sum()) == 0
+
+
+def test_mask_head_none_direct_grad_and_cli_help():
+    """--mask-head none applies Identity + L2 norm directly onto encoder tokens with valid gradients."""
+    import subprocess
+    import sys
+
+    torch.manual_seed(0)
+    B, N, D = 2, 128, 32
+    z = torch.randn(B, N, D, requires_grad=True)
+    head = torch.nn.Identity()
+    e = torch.nn.functional.normalize(head(z.float()), dim=-1)
+    lab = torch.zeros(B, N, dtype=torch.long)
+    lab[0, 2:6] = 1
+    lab[0, 34:38] = 1
+    lab[0, 10:14] = 2
+    lab[0, 42:46] = 2
+    loss = supcon(e, lab, tau=0.1, k=256, slot=None, negatives="clean", sample_mode="fg")
+    assert loss is not None and torch.isfinite(loss)
+    loss.backward()
+    assert z.grad is not None and z.grad[0, 2:6].abs().sum() > 0
+    assert torch.all(z.grad[1] == 0)
+
+    env = {**os.environ, "MKL_THREADING_LAYER": "GNU"}
+    env["PYTHONPATH"] = os.path.join(os.path.dirname(os.path.dirname(__file__)), "src")
+    res = subprocess.run([sys.executable, "-m", "jepatrain.train", "--help"], capture_output=True, text=True, check=True, env=env)
+    assert "--mask-head" in res.stdout
+    assert "{mlp,linear,none}" in res.stdout

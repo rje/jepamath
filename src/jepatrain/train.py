@@ -263,6 +263,8 @@ def main():
     ap.add_argument("--mask-tokens", type=int, default=384, help="tokens per clip in the contrastive loss")
     ap.add_argument("--mask-sample", choices=("uniform", "fg"), default="uniform",
                     help="uniform: draw --mask-tokens uniformly; fg: include all labelled tokens (up to k//2) + random bg fill")
+    ap.add_argument("--mask-head", choices=("mlp", "linear", "none"), default="mlp",
+                    help="projection head before SupCon: mlp (default), linear, or none (Identity directly on encoder Layer 8)")
     ap.add_argument("--allow-unlabelled", action="store_true",
                     help="treat clips missing tokseg.npy as all-zero unlabelled when --mask-weight > 0 (e.g. mixing labelled Stage-0 with unlabelled v4b)")
     ap.add_argument("--dim", type=int, default=384)
@@ -310,8 +312,14 @@ def main():
     enc = Encoder(img=a.res, patch=a.patch, dim=a.dim, depth=a.depth, heads=a.dim // 64).to(dev)
     pred = Predictor(enc, dim=a.pred_dim, depth=a.pred_depth, heads=a.pred_dim // 32).to(dev)
     tgt = copy.deepcopy(enc).requires_grad_(False)
-    head = torch.nn.Sequential(torch.nn.Linear(a.dim, a.dim), torch.nn.GELU(), torch.nn.Linear(a.dim, 64)).to(dev)
-    params = [p for m in ((enc, pred, head) if a.mask_weight else (enc, pred)) for p in m.parameters()]
+    if a.mask_head == "mlp":
+        head = torch.nn.Sequential(torch.nn.Linear(a.dim, a.dim), torch.nn.GELU(), torch.nn.Linear(a.dim, 64)).to(dev)
+    elif a.mask_head == "linear":
+        head = torch.nn.Linear(a.dim, 64).to(dev)
+    else:
+        head = torch.nn.Identity()
+    has_head = bool(a.mask_weight) and a.mask_head != "none"
+    params = [p for m in ((enc, pred, head) if has_head else (enc, pred)) for p in m.parameters()]
     decay = [p for p in params if p.ndim >= 2]
     no_decay = [p for p in params if p.ndim < 2]
     opt = torch.optim.AdamW([{"params": decay, "weight_decay": a.wd}, {"params": no_decay, "weight_decay": 0}],
@@ -324,13 +332,13 @@ def main():
         ck = torch.load(ck_path, map_location=dev, weights_only=False)
         enc.load_state_dict(ck["enc"]); pred.load_state_dict(ck["pred"]); tgt.load_state_dict(ck["tgt"])
         opt.load_state_dict(ck["opt"]); step = ck["step"]; rng.setstate(ck["rng"])
-        if a.mask_weight:
+        if has_head:
             head.load_state_dict(ck["head"])
         print(f"[train] resumed from {ck_path} at step {step}", flush=True)
     elif a.init_ckpt:
         ck = torch.load(a.init_ckpt, map_location=dev, weights_only=False)
         enc.load_state_dict(ck["enc"]); pred.load_state_dict(ck["pred"]); tgt.load_state_dict(ck["tgt"])
-        if a.mask_weight:
+        if has_head:
             if "head" not in ck:
                 raise KeyError(f"{a.init_ckpt} has no mask head but --mask-weight > 0")
             head.load_state_dict(ck["head"])
@@ -381,7 +389,7 @@ def main():
     def save_ckpt():
         state = {"enc": enc.state_dict(), "pred": pred.state_dict(), "tgt": tgt.state_dict(),
                  "opt": opt.state_dict(), "step": step, "rng": rng.getstate()}
-        if a.mask_weight:
+        if has_head:
             state["head"] = head.state_dict()
         write_ckpt(a.out, step, state, a.keep_ckpts)
 

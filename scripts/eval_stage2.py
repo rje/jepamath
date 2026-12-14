@@ -79,13 +79,14 @@ def _score_candidates(
     mean: torch.Tensor,
     std: torch.Tensor,
     device: str,
-) -> dict[str, np.ndarray]:
-    """Compute [8] L1 latent prediction energies over slots 6..7 within `spatial_mask` for each context variant."""
+) -> dict[str, dict[str, np.ndarray]]:
+    """Compute [8] L2 latent prediction energies (per-token 'tok' & per-slot pooled 'pool') over slots 6..7."""
     G = enc.grid * enc.grid
     N_TOK = enc.slots * G
     slots_67 = torch.arange(6 * G, 8 * G, device=device)
 
     flat_m = np.flatnonzero(spatial_mask.reshape(-1))
+    M_sp = len(flat_m)
     m_t = torch.from_numpy(flat_m).to(device=device, dtype=torch.long)
     rel_idx = torch.cat([m_t, m_t + G])
 
@@ -94,9 +95,11 @@ def _score_candidates(
                     device=device, dtype=torch.float32)
     b[:, :, 24:32] = _prep(cands, mean, std, device)
     h = tgt(b, keep=slots_67.unsqueeze(0).expand(cands.shape[0], -1)).float()
-    T = F.layer_norm(h, (h.size(-1),))[:, rel_idx]  # [8, M, D]
+    T = F.layer_norm(h, (h.size(-1),))[:, rel_idx]  # [8, 2*M_sp, D]
+    T_raw = T.view(cands.shape[0], 2, M_sp, -1)
+    T_pool = T_raw.mean(dim=2)  # [8, 2, D]
 
-    out: dict[str, np.ndarray] = {}
+    out: dict[str, dict[str, np.ndarray]] = {}
     for label, ctx_fr, n_ctx_slots in ctx_frames_list:
         n_ctx = n_ctx_slots * G
         z = enc(_prep(ctx_fr, mean, std, device))
@@ -104,8 +107,13 @@ def _score_candidates(
         tgt_idx = torch.arange(n_ctx, N_TOK, device=device).unsqueeze(0)
         P_all = pred(z, ctx_idx, tgt_idx).float()
         off = 6 * G - n_ctx
-        P = P_all[0, off + rel_idx]  # [M, D]
-        out[label] = (P.unsqueeze(0) - T).abs().mean(dim=(1, 2)).cpu().numpy()
+        P = P_all[0, off + rel_idx]  # [2*M_sp, D]
+        P_raw = P.view(2, M_sp, -1)
+        P_pool = P_raw.mean(dim=1)  # [2, D]
+        out[label] = {
+            "tok": (P_raw.unsqueeze(0) - T_raw).pow(2).mean(dim=(1, 2, 3)).cpu().numpy(),
+            "pool": (P_pool.unsqueeze(0) - T_pool).pow(2).mean(dim=(1, 2)).cpu().numpy(),
+        }
     return out
 
 
@@ -329,7 +337,7 @@ def evaluate_stage2(args) -> dict:
         es = _score_candidates(
             [("slots0_5", d["frames"][:24], 6)], d["sign_candidates"], d["sign_tokens"],
             enc, tgt, pred, mean, std, args.device,
-        )["slots0_5"]
+        )["slots0_5"]["tok"]
         sc = _tie_scores(es, row["target_end"], min_val=1)
         elist_rows.append(sc)
     result["E_List"] = {
@@ -338,7 +346,7 @@ def evaluate_stage2(args) -> dict:
         "S_7_8": _summarize_group([r for r in elist_rows if r["true"] >= 7], args.boot, seed=102),
     }
 
-    # 2. E-Count (routine slots 0..5, nohint slots 0..5, static slot 0)
+    # 2. E-Count (routine slots 0..5, nohint slots 0..5, static slot 0; deterministic finger spots -> 'tok')
     ecount_rows: dict[str, list[dict]] = {"routine": [], "nohint": [], "static": []}
     for row in ecount_items:
         d = np.load(os.path.join(args.eval_dir, row["file"]))
@@ -346,14 +354,23 @@ def evaluate_stage2(args) -> dict:
             [("routine", d["frames"][:24], 6), ("nohint", d["frames_nohint"][:24], 6), ("static", d["frames"][:4], 1)],
             d["sign_candidates"], d["sign_tokens"], enc, tgt, pred, mean, std, args.device,
         )
-        for mode, es in scores.items():
-            sc = _tie_scores(es, row["N"], min_val=1)
+        for mode, d_es in scores.items():
+            sc = _tie_scores(d_es["tok"], row["N"], min_val=1)
             sc["size_mode"] = row["size_mode"]
             ecount_rows[mode].append(sc)
     result["E_Count"] = {mode: _summarize_ecount(rows, args.boot) for mode, rows in ecount_rows.items()}
 
-    # 3. E-GiveN (pure_request slot 0 only, transfer_check slots 0..5)
-    egiven_rows: dict[str, list[dict]] = {"pure_request": [], "transfer_check": []}
+    # 3. E-GiveN (pure_request slot 0 only, transfer_check slots 0..5; pooled primary + tok secondary)
+    egiven_rows: dict[str, list[dict]] = {
+        "pure_request": [], "pure_request_tok": [],
+        "transfer_check": [], "transfer_check_tok": [],
+    }
+    mode_map = [
+        ("pure_request", "pure_request", "pool"),
+        ("pure_request_tok", "pure_request", "tok"),
+        ("transfer_check", "transfer_check", "pool"),
+        ("transfer_check_tok", "transfer_check", "tok"),
+    ]
     for row in egiven_items:
         d = np.load(os.path.join(args.eval_dir, row["file"]))
         scores = _score_candidates(
@@ -362,7 +379,8 @@ def evaluate_stage2(args) -> dict:
         )
         true_n = row["N"]
         opp_idxs = range(4, 8) if true_n <= 4 else range(0, 4)
-        for mode, es in scores.items():
+        for out_key, base_key, metric_key in mode_map:
+            es = scores[base_key][metric_key]
             sc = _tie_scores(es, true_n, min_val=1)
             sc["size_mode"] = row["size_mode"]
             e_true = float(es[true_n - 1])
@@ -370,7 +388,7 @@ def evaluate_stage2(args) -> dict:
                 0.5 if abs(e_true - float(es[k])) <= TIE_ATOL else float(e_true < float(es[k]))
                 for k in opp_idxs
             ]))
-            egiven_rows[mode].append(sc)
+            egiven_rows[out_key].append(sc)
     result["E_GiveN"] = {mode: _summarize_egiven(rows, args.boot) for mode, rows in egiven_rows.items()}
     result["elapsed_s"] = round(time.monotonic() - t0, 2)
     return result
@@ -404,15 +422,17 @@ def main():
         ec = res["E_Count"]
         eg = res["E_GiveN"]
         pr = eg["pure_request"]
+        prt = eg["pure_request_tok"]
         tc = eg["transfer_check"]
+        tct = eg["transfer_check_tok"]
         print(f"[stage2-eval {res['name']} step={res['step']}] "
               f"E-List={el['overall']['exact']:.3f} (2-6:{el['S_2_6']['exact']:.3f}, 7-8:{el['S_7_8']['exact']:.3f}) | "
               f"E-Count routine={ec['routine']['overall']['exact']:.3f} nohint={ec['nohint']['overall']['exact']:.3f} "
               f"static={ec['static']['overall']['exact']:.3f} | "
-              f"E-GiveN pure={pr['overall']['exact']:.3f} ({pr['wynn_knower']['level_label']}, "
-              f"pw_so={pr.get('pairwise_size_opposed', 0.0):.3f}) "
-              f"xfer={tc['overall']['exact']:.3f} ({tc['wynn_knower']['level_label']}) "
-              f"in {res['elapsed_s']:.1f}s")
+              f"E-GiveN pure_pool={pr['overall']['exact']:.3f} ({pr['wynn_knower']['level_label']}, "
+              f"pw_so={pr.get('pairwise_size_opposed', 0.0):.3f}) pure_tok={prt['overall']['exact']:.3f} | "
+              f"xfer_pool={tc['overall']['exact']:.3f} ({tc['wynn_knower']['level_label']}) "
+              f"xfer_tok={tct['overall']['exact']:.3f} in {res['elapsed_s']:.1f}s")
 
 
 if __name__ == "__main__":

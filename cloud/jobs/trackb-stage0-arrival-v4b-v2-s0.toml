@@ -40,7 +40,7 @@ min_disk_gb = 90
 min_gpu_ram_gb = 20
 min_cpu_cores = 16
 min_ram_gb = 48
-min_inet_down_mbps = 500
+min_inet_down_mbps = 2000
 
 [budget]
 max_spend = 3.0

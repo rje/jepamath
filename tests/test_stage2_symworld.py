@@ -6,14 +6,15 @@ import glob
 import os
 
 from jepagen.symworld import (  # must precede mujoco import to enforce pure-CPU Mesa EGL
-    SIGN_CENTER, SIGN_CODES, SIGN_PLAQUE_HALF, SymSceneConfig, SymWorldRenderer, _plaque_basis,
-    render_sign_candidates, sample_sym_scene, sign_token_mask, tray_token_mask,
+    SIGN_CENTER, SIGN_CODES, SIGN_NUM_FINGERS, SIGN_NUM_RAYS, SIGN_PLAQUE_HALF, SymSceneConfig,
+    SymWorldRenderer, _plaque_basis, render_sign_candidates, sample_sym_scene, sign_token_mask, tray_token_mask,
 )
 from jepagen.sampler import _project
 from jepagen.stage2 import (
     generate_train, render_given_episode, render_list_episode, render_point_count_episode,
 )
 from jepatrain.data import PossibleClips
+from jepatrain.train import sample_masks
 
 import mujoco
 import numpy as np
@@ -22,16 +23,26 @@ import torch
 
 
 def test_sign_codes_constant_weight_and_min_hamming_distance():
+    assert SIGN_NUM_RAYS == 11 and SIGN_NUM_FINGERS == 5
     vecs = []
     for k in range(1, 9):
         rays = SIGN_CODES[k]
-        assert len(rays) == 4 and len(set(rays)) == 4
-        v = np.zeros(8, dtype=int)
+        assert len(rays) == 5 and len(set(rays)) == 5
+        assert all(0 <= r < 11 for r in rays)
+        v = np.zeros(11, dtype=int)
         v[list(rays)] = 1
         vecs.append(v)
     for i in range(8):
         for j in range(i + 1, 8):
-            assert int(np.abs(vecs[i] - vecs[j]).sum()) >= 4
+            assert int(np.abs(vecs[i] - vecs[j]).sum()) == 6
+    # Verify consecutive cyclic shift deltas are all distinct (anti-rotation shortcut)
+    base = {0, 2, 3, 4, 8}
+    shifts = [
+        next(s for s in range(11) if {(r + s) % 11 for r in base} == set(SIGN_CODES[k]))
+        for k in range(1, 9)
+    ]
+    deltas = [(shifts[i + 1] - shifts[i]) % 11 for i in range(7)]
+    assert len(set(deltas)) == 7
 
 
 def test_hand_sign_equal_area_and_distinctiveness_across_cameras():
@@ -166,10 +177,47 @@ def test_list_recitation_transitions_and_possibleclips_loader(tmp_path, monkeypa
     out_ord = str(tmp_path / "ord")
     out_scr = str(tmp_path / "scr")
     manifest = generate_train(out_ord, out_scr, start=50_000, stop=50_020, workers=2)
-    assert manifest["counts"] == {"list": 3, "count": 9, "given": 8}
+    assert manifest["counts"] == {"list": 4, "count": 8, "given": 8}
 
     ds = PossibleClips(out_ord, exclude_ids=set(), res=128, buffer=8, seed=0)
     # 1 shard exists in tiny test -> test with num_workers=0/1
     loader = torch.utils.data.DataLoader(ds, batch_size=4, num_workers=1)
     batch = next(iter(loader))
     assert batch.shape == (4, 32, 128, 128, 3) and batch.dtype == torch.uint8
+
+
+@pytest.mark.parametrize("N", [1, 4, 8])
+def test_given_area_matched_exact_candidate_parity_and_flat_area(N):
+    fr, meta = render_given_episode(seed=9700 + N, N=N, size_mode="area_matched", with_candidates=True)
+    bm_px = np.kron(meta["box_tokens"], np.ones((8, 8), dtype=bool))
+    cands = meta["box_candidates"]  # [8, 8, 128, 128, 3]
+    diffs = [
+        float(np.abs(fr[28, bm_px].astype(float) - cands[k, 0, bm_px].astype(float)).mean())
+        for k in range(8)
+    ]
+    assert int(np.argmin(diffs)) + 1 == N, f"true box ending failed exact candidate match: {diffs}"
+    areas = np.array(meta["cand_areas_px"], dtype=float)
+    corr = abs(float(np.corrcoef(areas, np.arange(1, 9))[0, 1]))
+    assert corr < 0.45, f"area_matched Give-N cand areas correlate with k: {corr:.3f} ({areas.tolist()})"
+
+
+def test_train_sample_masks_and_pool_grid():
+    import random
+    rng = random.Random(0)
+    k0, ctx0, tg0 = sample_masks(rng, slots=8, grid=16, p_prefix=1.0, p_slot0=1.0, p_slot6=0.0)
+    assert k0 == "prefix" and len(ctx0) == 256 and len(tg0) == 7 * 256
+    k6, ctx6, tg6 = sample_masks(rng, slots=8, grid=16, p_prefix=1.0, p_slot0=0.0, p_slot6=1.0)
+    assert k6 == "prefix" and len(ctx6) == 6 * 256 and len(tg6) == 2 * 256
+
+    # Verify 2x2 spatial quadrant pooling isolates lower-left box tokens in quadrant (1, 0)
+    B, S_t, grid, pg, D = 2, 2, 16, 2, 4
+    cell = grid // pg
+    tok = torch.zeros(B, S_t, grid, grid, D)
+    tok[:, :, 12, 3] = 1.0  # lower-left box region
+    flat = tok.view(B, S_t * grid * grid, D)
+    quad = flat.view(B, S_t, pg, cell, pg, cell, D).mean(dim=(3, 5))
+    assert quad.shape == (B, S_t, 2, 2, D)
+    assert torch.allclose(quad[:, :, 1, 0], torch.full((B, S_t, D), 1.0 / 64.0))
+    assert float(quad[:, :, 0, 0].abs().sum()) == 0.0
+    assert float(quad[:, :, 0, 1].abs().sum()) == 0.0
+    assert float(quad[:, :, 1, 1].abs().sum()) == 0.0

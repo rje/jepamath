@@ -47,18 +47,21 @@ SEG_SIGN = 251
 SEG_BOX_FLOOR = 252
 SEG_CLAW = 254
 
-# Constant-weight (8, 4) error-correcting code for HandSignMechanic:
-# Every distinct pair S_i, S_j (1..8) differs in at least 4 of 8 compass rays (>= 2 fingers moved).
+# Permuted Paley (11, 5, 2) BIBD difference set {0, 2, 3, 4, 8} mod 11:
+# Balanced shifts (3, 6, 1, 0, 8, 9, 5, 7) have distinct consecutive deltas [3, 6, 10, 8, 1, 7, 2].
+# Every sign has weight 5, and EVERY one of the 28 pairs (S_i, S_j) has EXACT Hamming distance 6 (overlap 2).
+SIGN_NUM_RAYS = 11
+SIGN_NUM_FINGERS = 5
 SIGN_CODES: dict[int, tuple[int, ...]] = {
     0: (),
-    1: (0, 1, 2, 3),
-    2: (4, 5, 6, 7),
-    3: (0, 1, 4, 5),
-    4: (2, 3, 6, 7),
-    5: (0, 2, 4, 6),
-    6: (1, 3, 5, 7),
-    7: (0, 3, 5, 6),
-    8: (1, 2, 4, 7),
+    1: (0, 3, 5, 6, 7),
+    2: (3, 6, 8, 9, 10),
+    3: (1, 3, 4, 5, 9),
+    4: (0, 2, 3, 4, 8),
+    5: (0, 1, 5, 8, 10),
+    6: (0, 1, 2, 6, 9),
+    7: (2, 5, 7, 8, 9),
+    8: (0, 4, 7, 9, 10),
 }
 
 # Fixed 3D plaque layout in the upper-left quadrant (leaving upper-right [+0.24, +0.26, 0.34] free for Stage 3/4 glyphs).
@@ -66,9 +69,9 @@ SIGN_CENTER = (-0.24, 0.27, 0.38)
 SIGN_PLAQUE_HALF = (0.122, 0.122, 0.008)
 SIGN_TILT_RAD = math.radians(36.0)
 SIGN_PALM_RADIUS = 0.022
-SIGN_FINGER_RADIUS = 0.011
-SIGN_FINGER_HALF_LEN = 0.030
-SIGN_FINGER_ORBIT = 0.061
+SIGN_FINGER_RADIUS = 0.0095
+SIGN_FINGER_HALF_LEN = 0.031
+SIGN_FINGER_ORBIT = 0.063
 SIGN_PALM_RGBA = (0.28, 0.22, 0.18, 1.0)
 SIGN_FINGER_RGBA = (0.10, 0.12, 0.18, 1.0)
 SIGN_PLAQUE_RGBA = (0.90, 0.90, 0.92, 1.0)
@@ -118,7 +121,7 @@ def _quat_from_basis(u: np.ndarray, v: np.ndarray, n: np.ndarray) -> tuple[float
 
 
 def sign_finger_poses(sign_id: int) -> list[tuple[tuple[float, float, float], tuple[float, float, float, float]]]:
-    """World (pos, quat) for the 4 SignHand fingers in sign `sign_id` (0=rest fist, 1..8=non-iconic)."""
+    """World (pos, quat) for the 5 SignHand fingers in sign `sign_id` (0=rest fist, 1..8=non-iconic Paley)."""
     if sign_id not in SIGN_CODES:
         raise ValueError(f"unknown sign_id {sign_id!r}, expected 0..8")
     c = np.asarray(SIGN_CENTER, dtype=float)
@@ -126,9 +129,9 @@ def sign_finger_poses(sign_id: int) -> list[tuple[tuple[float, float, float], tu
     base = c + n * (SIGN_PLAQUE_HALF[2] + SIGN_FINGER_RADIUS + 0.004)
     rays = SIGN_CODES[sign_id]
     if not rays:
-        # Neutral closed fist: 4 compact forward-pointing knuckles clustered tightly around the palm
+        # Neutral closed fist: 5 compact forward-pointing knuckles clustered tightly around the palm
         q = _quat_from_z_to(n)
-        offsets = ((-0.015, 0.013), (0.015, 0.013), (-0.015, -0.013), (0.015, -0.013))
+        offsets = ((-0.016, 0.014), (0.016, 0.014), (-0.016, -0.014), (0.016, -0.014), (0.0, 0.0))
         out = []
         for dx, dy in offsets:
             p = base + u * dx + v * dy + n * 0.004
@@ -136,7 +139,7 @@ def sign_finger_poses(sign_id: int) -> list[tuple[tuple[float, float, float], tu
         return out
     out = []
     for r in rays:
-        ang = r * (math.pi / 4.0)
+        ang = r * (2.0 * math.pi / SIGN_NUM_RAYS)
         d = math.cos(ang) * u + math.sin(ang) * v
         p = base + SIGN_FINGER_ORBIT * d
         q = _quat_from_z_to(d)
@@ -439,7 +442,7 @@ def build_sym_mjcf(scene: Scene, objects: list[ObjectSpec], physics: Physics, cl
         f'<body name="sign_f{i}" mocap="true" pos="{_f(SIGN_CENTER)}">'
         f'<geom name="sign_f{i}" type="capsule" size="{SIGN_FINGER_RADIUS} {SIGN_FINGER_HALF_LEN}" '
         f'rgba="{_f(SIGN_FINGER_RGBA)}" material="flat" contype="0" conaffinity="0"/></body>'
-        for i in range(4)
+        for i in range(SIGN_NUM_FINGERS)
     )
     return f"""<mujoco model="symworld">
   <option timestep="{physics.timestep}" integrator="implicitfast" cone="elliptic"/>
@@ -521,7 +524,7 @@ class SymWorldRenderer:
         self.claw_mocap = self.m.body_mocapid[mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_BODY, "claw")]
         self.finger_mocap = [
             self.m.body_mocapid[mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_BODY, f"sign_f{i}")]
-            for i in range(4)
+            for i in range(SIGN_NUM_FINGERS)
         ]
         self.cam = mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_CAMERA, "cam")
 
@@ -530,7 +533,7 @@ class SymWorldRenderer:
             lut[mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_GEOM, f"obj{o.id}")] = o.id + 1
         for gname in ("claw_pad", "claw_rod"):
             lut[mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_GEOM, gname)] = SEG_CLAW
-        for gname in ("sign_plaque", "sign_palm", "sign_f0", "sign_f1", "sign_f2", "sign_f3"):
+        for gname in ("sign_plaque", "sign_palm", *(f"sign_f{i}" for i in range(SIGN_NUM_FINGERS))):
             lut[mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_GEOM, gname)] = SEG_SIGN
         lut[mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_GEOM, "box_floor")] = SEG_BOX_FLOOR
         self.seg_lut = lut

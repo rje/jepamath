@@ -62,11 +62,18 @@ def tube_mask(rng: random.Random, grid: int, n_blocks: int, scale: float) -> tor
     return m.flatten()
 
 
-def sample_masks(rng: random.Random, slots: int, grid: int, p_prefix: float):
+def sample_masks(rng: random.Random, slots: int, grid: int, p_prefix: float,
+                 p_slot0: float = 0.0, p_slot6: float = 0.0):
     G, N = grid * grid, slots * grid * grid
     u = rng.random()
     if u < p_prefix:
-        c = rng.randint(1, slots - 1)
+        v = rng.random()
+        if v < p_slot0:
+            c = 1
+        elif v < p_slot0 + p_slot6:
+            c = slots - 2
+        else:
+            c = rng.randint(1, slots - 1)
         return "prefix", torch.arange(c * G), torch.arange(c * G, N)
     kind, nb, sc = ("short", 8, 0.15) if u < p_prefix + (1 - p_prefix) / 2 else ("long", 2, 0.7)
     while True:
@@ -240,9 +247,15 @@ def main():
     ap.add_argument("--warmup", type=int, default=1500)
     ap.add_argument("--ema", type=float, nargs=2, default=(0.996, 1.0))
     ap.add_argument("--p-prefix", type=float, default=0.5)
+    ap.add_argument("--p-slot0", type=float, default=0.0,
+                    help="fraction of prefix masks forced to c=1 (slot 0 -> slots 1..7)")
+    ap.add_argument("--p-slot6", type=float, default=0.0,
+                    help="fraction of prefix masks forced to c=slots-2 (slots 0..5 -> slots 6..7)")
     ap.add_argument("--loss", choices=("l1", "l2"), default="l1")
     ap.add_argument("--pool-weight", type=float, default=0.0,
                     help="weight of the per-slot pooled (position-free) prediction loss")
+    ap.add_argument("--pool-grid", type=int, default=1,
+                    help="spatial pyramid grid (pg x pg) for prefix pool_weight loss (default 1 = full-slot)")
     ap.add_argument("--change-weight", type=float, default=0.0,
                     help="prefix masks: target tokens that differ from the last context frame weigh 1 + this in the "
                          "token loss (a dropped object is ~1%% of tokens and otherwise barely moves the loss)")
@@ -299,6 +312,10 @@ def main():
         raise SystemExit("--mix-data and 0 < --mix-frac < 1 go together")
     if a.mix_data and a.early_data:
         raise SystemExit("--mix-data with a curriculum is not supported")
+    if a.p_slot0 < 0 or a.p_slot6 < 0 or a.p_slot0 + a.p_slot6 > 1.0:
+        raise SystemExit("--p-slot0 and --p-slot6 must be >= 0 and sum to <= 1.0")
+    if a.pool_grid < 1 or (a.res // a.patch) % a.pool_grid != 0:
+        raise SystemExit("--pool-grid must be >= 1 and divide (res // patch)")
 
     if bool(a.placement_data) != bool(a.placement_arm) or (a.placement_data and (a.mix_data or a.early_data or a.mask_weight)):
         ap.error("placement schedule requires one arm and plain, unmixed training")
@@ -448,7 +465,7 @@ def main():
         if a.placement_data:
             kind, ctx, tg = placement_mask(batches.cutoffs[step], a.seed, step, enc.slots, enc.grid)
         else:
-            kind, ctx, tg = sample_masks(rng, enc.slots, enc.grid, a.p_prefix)
+            kind, ctx, tg = sample_masks(rng, enc.slots, enc.grid, a.p_prefix, a.p_slot0, a.p_slot6)
         B = clips.shape[0]
         ctx, tg = ctx.to(dev).unsqueeze(0).expand(B, -1), tg.to(dev).unsqueeze(0).expand(B, -1)
         for g in opt.param_groups:
@@ -479,6 +496,14 @@ def main():
                     S_t = tg.shape[1] // per_slot(tg[0], enc.tokens_per_slot)
                     pp, hp = (v.view(B, S_t, -1, v.shape[-1]).mean(2) for v in (p, ht))
                     pool_loss = dist(pp - hp).mean()
+                    if a.pool_grid > 1 and kind == "prefix":
+                        pg = a.pool_grid
+                        cell = enc.grid // pg
+                        pp_g, hp_g = (
+                            v.view(B, S_t, pg, cell, pg, cell, v.shape[-1]).mean(dim=(3, 5))
+                            for v in (p, ht)
+                        )
+                        pool_loss = 0.5 * pool_loss + 0.5 * dist(pp_g - hp_g).mean()
                     loss = tok_loss + a.pool_weight * pool_loss
                 if a.mask_weight:
                     lab = torch.gather(seglab, 1, ctx)

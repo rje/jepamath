@@ -21,8 +21,9 @@ import time
 from typing import Literal
 
 from .symworld import (  # sets CPU Mesa EGL env vars before MuJoCo
-    SIGN_CODES, SymSceneConfig, SymWorldRenderer, _hsv, enable_cpu_egl, render_box_candidates,
-    render_sign_candidates, sample_radii, sample_sym_scene, sample_tray_objects, sign_token_mask, tray_token_mask,
+    SIGN_CODES, SymSceneConfig, SymWorldRenderer, _cell_xy_grid, _hsv, _small_hopper_grid,
+    enable_cpu_egl, render_box_candidates, render_sign_candidates, sample_radii, sample_sym_scene,
+    sample_tray_objects, sign_token_mask, tray_token_mask,
 )
 from .sampler import _size_for, _volume, _z_extent  # noqa: E402
 from .shards import check_disk  # noqa: E402
@@ -107,10 +108,48 @@ def _build_mixed_hopper(rng: np.random.Generator, scene: Scene, big_r: tuple[flo
     return objs, big_ids, small_ids
 
 
+def _build_area_matched_hopper(rng: np.random.Generator, scene: Scene,
+                               start_id: int = 0) -> tuple[list[ObjectSpec], dict[str, list[int]]]:
+    """Fixed 14-object hopper (1 XL + 2 L + 3 M + 8 S) so slot-0 hopper gives ZERO N leakage for Give-N."""
+    pts = _small_hopper_grid(scene.hopper, rng, 14)
+    cols, shs = _pick_scene_colors(rng, scene.hopper.color, 14)
+    tiers = [("XL", 0.046)] * 1 + [("L", 0.033)] * 2 + [("M", 0.0265)] * 3 + [("S", 0.0175)] * 8
+    objs: list[ObjectSpec] = []
+    by_tier: dict[str, list[int]] = {"XL": [], "L": [], "M": [], "S": []}
+    oid = start_id
+    for idx, ((x, y), (tier, r0)) in enumerate(zip(pts, tiers)):
+        r = float(r0 * rng.uniform(0.96, 1.04))
+        sh = shs[idx]
+        sz = _size_for(sh, r)
+        z = scene.hopper.wall_thickness + _z_extent(sh, sz) + 0.002
+        objs.append(ObjectSpec(
+            id=oid, shape=sh, size=sz, color=cols[idx],
+            mass=max(0.02, 1200.0 * _volume(sh, sz)), start_region="hopper", start_pos=(x, y, z),
+        ))
+        by_tier[tier].append(oid)
+        oid += 1
+    return objs, by_tier
+
+
+def _area_matched_recipe(by_tier: dict[str, list[int]], k: int) -> list[int]:
+    """Pick k object IDs from the 14-object tiered pool so total box area stays nearly flat across k=1..8."""
+    recipes = {
+        1: by_tier["XL"][:1],
+        2: by_tier["L"][:2],
+        3: by_tier["M"][:3],
+        4: by_tier["M"][:2] + by_tier["S"][:2],
+        5: by_tier["M"][:1] + by_tier["S"][:4],
+        6: by_tier["S"][:6],
+        7: by_tier["S"][:7],
+        8: by_tier["S"][:8],
+    }
+    return recipes[k]
+
+
 def _episode_kind(idx: int) -> Literal["list", "count", "given"]:
-    """Deterministic 20-clip stratified cycle: 3/20 (15%) list, 9/20 (45%) count, 8/20 (40%) given."""
+    """Deterministic 20-clip stratified cycle: 4/20 (20%) list, 8/20 (40%) count, 8/20 (40%) given."""
     r = idx % 20
-    if r < 3:
+    if r < 4:
         return "list"
     if r < 12:
         return "count"
@@ -132,16 +171,21 @@ def _list_sequence(rng: np.random.Generator, seed: int, ordered: bool, target_en
             sched.append((6.0, 7.0, seq[-1]))
         return sched, {"seq": seq, "start_slot": start_slot, "target_end": target_end}
 
-    # Training mode: uniform coverage of transitions S_k -> S_{k+1} over L in 4..8 signs
+    # Training mode: uniform coverage of transitions S_k -> S_{k+1}; 50% align final sign to slots 6..7
     L = int(rng.integers(4, 9))
     start_val = ((seed + int(rng.integers(0, 8))) % (9 - L)) + 1
     if ordered:
         seq = list(range(start_val, start_val + L))
     else:
         seq = [int(x) for x in rng.permutation(np.arange(1, 9))[:L]]
-    max_start_slot = 8 - L
-    s0 = int(rng.integers(0, max_start_slot + 1)) if max_start_slot > 0 else 0
-    sched = [(float(s0 + i), float(s0 + i + 1), seq[i]) for i in range(L)]
+    if L <= 7 and rng.random() < 0.5:
+        s0 = 7 - L
+        sched = [(float(s0 + i), float(s0 + i + 1), seq[i]) for i in range(L - 1)]
+        sched.append((6.0, 8.0, seq[-1]))
+    else:
+        max_start_slot = 8 - L
+        s0 = int(rng.integers(0, max_start_slot + 1)) if max_start_slot > 0 else 0
+        sched = [(float(s0 + i), float(s0 + i + 1), seq[i]) for i in range(L)]
     return sched, {"seq": seq, "start_slot": s0, "length": L}
 
 
@@ -266,15 +310,18 @@ def render_given_episode(seed: int, N: int, size_mode: Literal["size_matched", "
                          with_candidates: bool = False) -> tuple[np.ndarray, dict]:
     """Give-N: request S_N in slot 0, claw transfers N objects hopper -> box in slots 1..5, S_0 at end.
 
-    In `balanced_pool`, `area_matched`, and `size_opposed`, hopper ALWAYS starts with 12 objects (4 BIG + 8 SMALL)
-    so slot 0 hopper object size distribution carries ZERO information about N.
+    In `area_matched`/`balanced_pool` (14 tiered objects) and `size_opposed` (12 mixed objects),
+    the slot-0 hopper is fixed and N-independent, giving ZERO size/count leakage about N.
     """
-    from .symworld import _cell_xy_grid
-
     for attempt in range(8):
         rng = np.random.default_rng(seed * 1009 + 71 + attempt * 9973)
         scene, phys = sample_sym_scene(rng, CFG)
         free_box_xys = _cell_xy_grid(scene.box, rng, 9)
+
+        big_ids: list[int] = []
+        small_ids: list[int] = []
+        by_tier: dict[str, list[int]] = {}
+        hop_ids: list[int] = []
 
         if size_mode == "size_matched":
             m_hop = int(rng.integers(max(N + 1, 5), 10))
@@ -282,24 +329,16 @@ def render_given_episode(seed: int, N: int, size_mode: Literal["size_matched", "
             hop_ids = [o.id for o in objs if o.start_region == "hopper"]
             rng.shuffle(hop_ids)
             transfer_oids = hop_ids[:N]
-        else:
+        elif size_mode == "size_opposed":
             objs, big_ids, small_ids = _build_mixed_hopper(rng, scene)
             rng.shuffle(big_ids)
             rng.shuffle(small_ids)
-            if size_mode == "size_opposed":
-                transfer_oids = big_ids[:N] if N <= 4 else small_ids[:N]
-            else:
-                # balanced_pool / area_matched: inverse size progression so box area stays flat / non-monotonic
-                if N == 1:
-                    transfer_oids = big_ids[:1]
-                elif N == 2:
-                    transfer_oids = [big_ids[0], small_ids[0]]
-                elif N == 3:
-                    transfer_oids = [big_ids[0], small_ids[0], small_ids[1]]
-                elif N == 4:
-                    transfer_oids = [big_ids[0], small_ids[0], small_ids[1], small_ids[2]]
-                else:
-                    transfer_oids = small_ids[:N]
+            transfer_oids = big_ids[:N] if N <= 4 else small_ids[:N]
+        elif size_mode in ("area_matched", "balanced_pool"):
+            objs, by_tier = _build_area_matched_hopper(rng, scene)
+            transfer_oids = _area_matched_recipe(by_tier, N)
+        else:
+            raise ValueError(f"unknown size_mode {size_mode!r}")
 
         t0 = float(rng.uniform(1.00, 1.35)) if N <= 6 else 1.00
         t1 = float(rng.uniform(4.90, 5.70)) if N <= 6 else 5.80
@@ -328,38 +367,27 @@ def render_given_episode(seed: int, N: int, size_mode: Literal["size_matched", "
             "sign_tokens": sm, "box_tokens": bm,
         }
         if with_candidates:
-            # Build k=1..8 settled candidate endings matching this scene's object colors/shapes & size_mode
+            # Build k=1..8 settled candidate endings using the EXACT same scene objects & hopper remainders
             obj_by_id = {o.id: o for o in objs}
             cand_list: list[list[ObjectSpec]] = []
             for k in range(1, 9):
                 if size_mode == "size_opposed":
                     chosen_ids = big_ids[:k] if k <= 4 else small_ids[:k]
-                    c_objs = []
-                    used = set(chosen_ids)
-                    for j, cid in enumerate(chosen_ids):
-                        o = obj_by_id[cid]
-                        x, y = free_box_xys[j]
-                        z = scene.box.wall_thickness + _z_extent(o.shape, o.size) + 0.002
-                        c_objs.append(o.model_copy(update={"start_region": "box", "start_pos": (x, y, z)}))
-                    for o in objs:
-                        if o.id not in used:
-                            c_objs.append(o)
-                    cand_list.append(c_objs)
+                elif size_mode in ("area_matched", "balanced_pool"):
+                    chosen_ids = _area_matched_recipe(by_tier, k)
                 else:
-                    # area_matched: k objects in box sized ~0.049/sqrt(k) using the scene's own hopper colors/shapes
-                    radii = sample_radii(rng, k, "area_matched")
-                    c_objs = []
-                    for j, rad in enumerate(radii):
-                        src_o = objs[j % len(objs)]
-                        sz = _size_for(src_o.shape, rad)
-                        x, y = free_box_xys[j]
-                        z = scene.box.wall_thickness + _z_extent(src_o.shape, sz) + 0.002
-                        c_objs.append(src_o.model_copy(update={
-                            "id": j, "size": sz, "start_region": "box", "start_pos": (x, y, z),
-                        }))
-                    for h_o in objs[k:]:
-                        c_objs.append(h_o.model_copy(update={"id": 100 + h_o.id}))
-                    cand_list.append(c_objs)
+                    chosen_ids = hop_ids[:k]
+                used = set(chosen_ids)
+                c_objs = []
+                for j, cid in enumerate(chosen_ids):
+                    o = obj_by_id[cid]
+                    x, y = free_box_xys[j]
+                    z = scene.box.wall_thickness + _z_extent(o.shape, o.size) + 0.002
+                    c_objs.append(o.model_copy(update={"start_region": "box", "start_pos": (x, y, z)}))
+                for o in objs:
+                    if o.id not in used:
+                        c_objs.append(o)
+                cand_list.append(c_objs)
             box_cands, cand_areas = render_box_candidates(scene, cand_list, phys, cfg=CFG, sign_id=0)
             meta["box_candidates"] = box_cands
             meta["cand_areas_px"] = cand_areas
@@ -371,6 +399,7 @@ def _worker_train(task: tuple[int, int]) -> tuple[int, bytes, bytes | None, dict
     """Render one seed for training. Retries with fallback seed offsets if physics ever rejects a seed."""
     seed, idx = task
     kind = _episode_kind(idx)
+    r_slot = idx % 20
     for salt in range(4):
         s_eff = seed if salt == 0 else seed + 1_000_000 * salt
         try:
@@ -382,15 +411,23 @@ def _worker_train(task: tuple[int, int]) -> tuple[int, bytes, bytes | None, dict
                     "kind": "list", "ord": mo["seq"], "scr": ms["seq"], "retries": salt,
                 }
             if kind == "count":
-                N = (idx // 20 * 3 + int(rng.integers(0, 6))) % 6 + 1
-                smode: Literal["size_matched", "area_matched"] = "size_matched" if (idx % 2 == 0) else "area_matched"
+                c_idx = (idx // 20) * 8 + (r_slot - 4)
+                silent = (c_idx % 2 == 1)
+                smode: Literal["size_matched", "area_matched"] = "size_matched" if ((c_idx // 2) % 2 == 0) else "area_matched"
+                N = ((c_idx // 4) + int(rng.integers(0, 6))) % 6 + 1
+                if silent:
+                    fr_nh, _ = render_point_count_episode(s_eff, ordered=True, N=N, size_mode=smode, nohint_override=True)
+                    return seed, _pack_frames(fr_nh), None, {
+                        "kind": "count", "N": N, "size_mode": smode, "silent": True, "retries": salt,
+                    }
                 fr_o, _ = render_point_count_episode(s_eff, ordered=True, N=N, size_mode=smode)
                 fr_s, _ = render_point_count_episode(s_eff, ordered=False, N=N, size_mode=smode)
                 return seed, _pack_frames(fr_o), _pack_frames(fr_s), {
-                    "kind": "count", "N": N, "size_mode": smode, "retries": salt,
+                    "kind": "count", "N": N, "size_mode": smode, "silent": False, "retries": salt,
                 }
-            N = (idx // 20 * 5 + int(rng.integers(0, 6))) % 6 + 1
-            gmode: Literal["size_matched", "balanced_pool"] = "size_matched" if (idx % 2 == 0) else "balanced_pool"
+            g_idx = (idx // 20) * 8 + (r_slot - 12)
+            N = (g_idx + int(rng.integers(0, 6))) % 6 + 1
+            gmode: Literal["size_matched", "area_matched"] = "size_matched" if (g_idx % 2 == 0) else "area_matched"
             fr_g, _ = render_given_episode(s_eff, N=N, size_mode=gmode)
             return seed, _pack_frames(fr_g), None, {
                 "kind": "given", "N": N, "size_mode": gmode, "retries": salt,

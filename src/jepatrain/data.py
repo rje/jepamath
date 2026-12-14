@@ -415,17 +415,230 @@ def track_seg_v3(
     return out
 
 
+def _find_settled_frames(rgb: np.ndarray, mot_thresh: float = 0.05) -> list[int]:
+    """Identify quiescent transition boundaries solely from inter-frame pixel motion peaks and valleys."""
+    from scipy.signal import find_peaks
+
+    T = len(rgb)
+    if T < 3:
+        return [0, T - 1]
+    d = np.array([(np.abs(rgb[t + 1] - rgb[t]).max(-1) > mot_thresh).mean() for t in range(T - 1)], dtype=np.float32)
+    m = np.zeros(T, dtype=np.float32)
+    m[0], m[-1] = d[0], d[-1]
+    m[1:-1] = 0.5 * (d[:-1] + d[1:])
+    dist = max(3, round(5 * T / 32))
+    peaks, _ = find_peaks(m, height=0.014, prominence=0.007, distance=dist)
+    if len(peaks) == 0:
+        return []
+    settled = [0]
+    for p1, p2 in zip(peaks[:-1], peaks[1:]):
+        settled.append(p1 + int(np.argmin(m[p1:p2 + 1])))
+    settled.append(T - 1)
+    return settled
+
+
+def arrival_seg(
+    frames: np.ndarray,
+    patch: int,
+    tubelet: int,
+    mot_thresh: float = 0.05,
+    ch_thresh: float = 0.045,
+    rgb_thresh: float = 0.045,
+    min_area: int = 12,
+    sat_min: float = 0.16,
+    col_tol: float = 0.075,
+    min_frac: float = 0.125,
+) -> np.ndarray:
+    """Label-free object groups from pixels only on Stage-0 sequential-arrival clips (empty box -> 1..k objects).
+
+    Zero renderer labels, metadata, or pretrained models: finds quiescent inter-transfer frames from inter-frame
+    pixel motion valleys, separates newly appearing vs disappearing foreground blobs by shadow-invariant chroma
+    ring contrast, pairs source->destination blobs by shadow-trimmed core chroma, updates nudged objects,
+    propagates masks temporally across settled and in-flight frames, and pools with token_seg majority rule.
+    """
+    from scipy import ndimage
+
+    T, H, W, _ = frames.shape
+    G = H // patch
+    if H != W or H % patch or T % tubelet:
+        raise ValueError(f"frames {frames.shape} do not tile into {T // tubelet} x {G} x {G} tokens")
+    rgb = frames.astype(np.float32) / 255.0
+    # Small denominator (+0.03) suppresses cast-shadow chroma shifts on bright floors.
+    ch = rgb / (rgb.sum(-1, keepdims=True) + 0.03)
+    cmax = rgb.max(-1)
+    sat = (cmax - rgb.min(-1)) / (cmax + 1e-4)
+
+    settled = _find_settled_frames(rgb, mot_thresh=mot_thresh)
+    if len(settled) < 2:
+        return np.zeros((T // tubelet, G, G), dtype=np.uint8)
+
+    scale = (H / 128.0) ** 2
+    min_a = max(6, round(min_area * scale))
+    r_px = max(2, round(2 * H / 128.0))
+    ring_k = np.ones((2 * r_px + 1, 2 * r_px + 1), bool)
+    cross = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], dtype=bool)
+    pix_gid = np.zeros((T, H, W), dtype=np.int32)
+    obj_info: dict[int, tuple[np.ndarray, np.ndarray, int]] = {}
+    next_id = 1
+
+    def ring_contrast(img_ch: np.ndarray, mask: np.ndarray, bg_exclude: np.ndarray) -> float:
+        ring = ndimage.binary_dilation(mask, ring_k) & ~mask & ~bg_exclude
+        if ring.sum() < 8:
+            ring = ndimage.binary_dilation(mask, ring_k) & ~mask
+        if ring.sum() == 0:
+            return 0.0
+        return float(np.abs(np.median(img_ch[mask], axis=0) - np.median(img_ch[ring], axis=0)).max())
+
+    def core_mask_and_col(img_ch: np.ndarray, ref_ch: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        diffs = np.abs(img_ch[mask] - ref_ch[mask]).max(-1)
+        thr = max(ch_thresh * 0.85, 0.5 * float(np.percentile(diffs, 80)))
+        sub_px = diffs >= thr
+        if sub_px.sum() >= max(min_a // 2, 6):
+            cols = img_ch[mask][sub_px]
+            core = np.zeros_like(mask)
+            ys, xs = np.nonzero(mask)
+            core[ys[sub_px], xs[sub_px]] = True
+            return core, np.median(cols, axis=0)
+        return mask, np.median(img_ch[mask], axis=0)
+
+    def dist_to_seg(pt: np.ndarray, p0: np.ndarray, p1: np.ndarray) -> float:
+        v = p1 - p0
+        l2 = float((v * v).sum())
+        if l2 < 1e-6:
+            return float(np.linalg.norm(pt - p0))
+        u = float(np.clip(((pt - p0) * v).sum() / l2, 0.0, 1.0))
+        return float(np.linalg.norm(pt - (p0 + u * v)))
+
+    for j in range(len(settled) - 1):
+        a, b = settled[j], settled[j + 1]
+        chg = (np.abs(ch[b] - ch[a]).max(-1) > ch_thresh) & (np.abs(rgb[b] - rgb[a]).max(-1) > rgb_thresh)
+        chg = ndimage.binary_opening(chg, structure=cross)
+        lab, n = ndimage.label(chg)
+        appeared, disappeared = [], []
+        for c in range(1, n + 1):
+            mask = lab == c
+            if int(mask.sum()) < min_a:
+                continue
+            ca, cb = ring_contrast(ch[a], mask, chg), ring_contrast(ch[b], mask, chg)
+            cm = np.argwhere(mask).mean(0)
+            if cb > ca + 0.015:
+                cmask, ccol = core_mask_and_col(ch[b], ch[a], mask)
+                if float(sat[b][cmask].mean()) < sat_min:
+                    continue
+                appeared.append((cmask, ccol, int(cmask.sum()), cm))
+            elif ca > cb + 0.015:
+                cmask, ccol = core_mask_and_col(ch[a], ch[b], mask)
+                if float(sat[a][cmask].mean()) < sat_min:
+                    continue
+                disappeared.append((cmask, ccol, int(cmask.sum()), cm))
+        if not appeared:
+            continue
+
+        used_app: set[int] = set()
+        used_dis: set[int] = set()
+        for di, (dmask, _dcol, darea, dcm) in enumerate(disappeared):
+            prev_ids = pix_gid[a][dmask]
+            nz = prev_ids[prev_ids > 0]
+            if len(nz) > 0.25 * darea:
+                gid_nudge = int(np.bincount(nz).argmax())
+                best_ai, best_d = None, 1e9
+                for ai, (_amask, acol, _aarea, acm) in enumerate(appeared):
+                    if ai in used_app:
+                        continue
+                    if np.abs(acol - obj_info[gid_nudge][1]).max() < col_tol:
+                        dist = float(np.linalg.norm(acm - dcm))
+                        if dist < best_d:
+                            best_ai, best_d = ai, dist
+                if best_ai is not None and best_d < 0.35 * H:
+                    amask, acol, aarea, _acm = appeared[best_ai]
+                    used_dis.add(di)
+                    used_app.add(best_ai)
+                    pix_gid[a:, :][pix_gid[a:, :] == gid_nudge] = 0
+                    for t in range(b, T):
+                        keep = amask & (np.abs(ch[t] - ch[b]).max(-1) < 0.06) & (np.abs(rgb[t] - rgb[b]).max(-1) < 0.08)
+                        pix_gid[t][keep] = gid_nudge
+                    obj_info[gid_nudge] = (amask, acol, aarea)
+
+        rem_app = sorted((i for i in range(len(appeared)) if i not in used_app), key=lambda i: appeared[i][2], reverse=True)
+        for idx_r, ai in enumerate(rem_app):
+            amask, acol, aarea, acm = appeared[ai]
+            rem_dis = [i for i in range(len(disappeared)) if i not in used_dis]
+            src_mask, src_col, src_cm, src_area = None, acol, None, aarea
+            if rem_dis:
+                best_di, best_score = None, 1e9
+                for di in rem_dis:
+                    dmask, dcol, darea, dcm = disappeared[di]
+                    cd = float(np.abs(dcol - acol).max())
+                    if cd < col_tol:
+                        score = cd + 0.001 * abs(darea - aarea) / max(aarea, 1)
+                        if score < best_score:
+                            best_di, best_score = di, score
+                if best_di is not None:
+                    used_dis.add(best_di)
+                    src_mask, src_col, src_area, src_cm = disappeared[best_di]
+            if idx_r > 0 and src_mask is None:
+                continue
+            if next_id > 255:
+                break
+            gid, next_id = next_id, next_id + 1
+            obj_info[gid] = (amask, acol, aarea)
+            if src_mask is not None:
+                for t in range(0, a + 1):
+                    keep = src_mask & (np.abs(ch[t] - ch[a]).max(-1) < 0.06) & (np.abs(rgb[t] - rgb[a]).max(-1) < 0.08)
+                    pix_gid[t][keep] = gid
+            for t in range(b, T):
+                keep = amask & (np.abs(ch[t] - ch[b]).max(-1) < 0.06) & (np.abs(rgb[t] - rgb[b]).max(-1) < 0.08)
+                pix_gid[t][keep] = gid
+            p0 = src_cm if src_cm is not None else acm
+            p1 = acm
+            max_a = 2.5 * max(aarea, src_area)
+            ref_col = 0.5 * (acol + src_col)
+            for t in range(a + 1, b):
+                diff_a = (np.abs(ch[t] - ch[a]).max(-1) > ch_thresh * 0.75) & (np.abs(ch[t] - ref_col).max(-1) < col_tol * 1.15)
+                diff_a = ndimage.binary_opening(diff_a, structure=cross)
+                flab, fn = ndimage.label(diff_a)
+                best_m, best_sc = None, 1e9
+                for fc in range(1, fn + 1):
+                    fm = flab == fc
+                    fa = int(fm.sum())
+                    if fa < min_a or fa > max_a:
+                        continue
+                    sc = dist_to_seg(np.argwhere(fm).mean(0), p0, p1)
+                    if sc < best_sc:
+                        best_m, best_sc = fm, sc
+                if best_m is not None:
+                    pix_gid[t][best_m] = gid
+
+    S = T // tubelet
+    b_sz = H // G
+    blk = pix_gid.reshape(S, tubelet, G, b_sz, G, b_sz).transpose(0, 2, 4, 1, 3, 5).reshape(S, G, G, -1)
+    obj = blk > 0
+    ids = np.unique(blk[obj])
+    out = np.zeros((S, G, G), dtype=np.uint8)
+    if len(ids):
+        counts = np.stack([(blk == k).sum(-1) for k in ids])
+        best = counts.argmax(0)
+        enough = obj.sum(-1) >= min_frac * blk.shape[-1]
+        out[enough] = ids[best][enough]
+    return out
+
+
 class PossibleClips(torch.utils.data.IterableDataset):
     """Endless stream of possible clips (uint8 [T, res, res, 3]) from v2 shards, minus held-out seeds.
     Shards are split across workers and reshuffled every pass; a buffer shuffles clips within a worker."""
 
     def __init__(self, data: str, exclude_ids: set[str], res: int, split: str = "train", buffer: int = 256,
-                 seed: int = 0, tokseg: bool = False, mix_data: str | None = None, mix_frac: float = 0.0):
+                 seed: int = 0, tokseg: bool = False, mix_data: str | None = None, mix_frac: float = 0.0,
+                 allow_unlabelled: bool = False, tokseg_shape: tuple[int, int, int] | None = None):
         self.shards = sorted(glob.glob(os.path.join(data, split, "possible", "*.tar")))
         if not self.shards:
             raise FileNotFoundError(f"no possible shards under {data}/{split}")
+        if allow_unlabelled and tokseg and tokseg_shape is None:
+            raise ValueError("allow_unlabelled with tokseg=True requires tokseg_shape")
         self.exclude, self.buffer, self.seed, self.res = exclude_ids, buffer, seed, res
         self.tokseg = tokseg  # also yield per-token object labels (shards from prep_cloud --tokseg)
+        self.allow_unlabelled = allow_unlabelled
+        self.tokseg_shape = tokseg_shape
         # mixing: each sample comes from mix_data with probability mix_frac. Every worker reads ALL mix shards (the
         # mix set is small), so batches mix at the sample level rather than shard by shard.
         if bool(mix_data) != (mix_frac > 0) or not 0 <= mix_frac < 1:
@@ -449,9 +662,13 @@ class PossibleClips(torch.utils.data.IterableDataset):
                 frames = np.load(io.BytesIO(s["clip.npz"]))["frames"]
                 clip = torch.from_numpy(downsample(frames, self.res))
                 if self.tokseg:
-                    if "tokseg.npy" not in s:
+                    if "tokseg.npy" in s:
+                        seg_t = torch.from_numpy(np.load(io.BytesIO(s["tokseg.npy"])))
+                    elif self.allow_unlabelled:
+                        seg_t = torch.zeros(self.tokseg_shape, dtype=torch.uint8)
+                    else:
                         raise KeyError(f"{s['__key__']}: no tokseg.npy (prepare shards with prep_cloud --tokseg)")
-                    clip = (clip, torch.from_numpy(np.load(io.BytesIO(s["tokseg.npy"]))))
+                    clip = (clip, seg_t)
                 yield clip
             if seen == 0:
                 raise RuntimeError(f"worker {wid}: a full pass over {shards} yielded no samples")

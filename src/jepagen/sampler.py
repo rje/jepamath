@@ -63,6 +63,8 @@ class Template(_Strict):
     op_weights: tuple[float, ...] = (0.4, 0.4, 0.2)
     shuffle_prob: float = 0.35     # add/remove episodes: chance of extra box -> box transfers
     max_transfers: int = 2         # transfers per episode, shuffles included
+    transfer_gap_s: float = 0.1    # settled gap between consecutive transfers
+    hopper_extra: tuple[int, int] = (0, 2)  # inclusive range of extra unmoved objects in hopper for add ops
     count_distribution: Literal["uniform", "zipf"] = "uniform"
     zipf_a: float = 1.5
     shapes: tuple[Literal["sphere", "box", "cylinder"], ...] = ("sphere", "box", "cylinder")
@@ -105,10 +107,15 @@ class Template(_Strict):
             raise ValueError("mixed alone cannot serve one-transfer episodes; add occluded or visible")
         if self.k_range[1] > self.max_transfers:
             raise ValueError("k_range exceeds max_transfers")
+        if self.transfer_gap_s < 0:
+            raise ValueError("transfer_gap_s must be >= 0")
+        if not (0 <= self.hopper_extra[0] <= self.hopper_extra[1]):
+            raise ValueError("hopper_extra must satisfy 0 <= lo <= hi")
         sm = self.screen_move_s[1]
         if self.glide_phase_s[0] > self.glide_phase_s[1] or (self.glide_phase_s[1] > 0 and self.glide_s[0] > self.glide_phase_s[0]):
             raise ValueError("glide_phase_s must be ordered and at least as long as the shortest glide")
-        worst = self.glide_phase_s[1] + 0.9 + sm + 0.4 + self.max_transfers * (self.transfer_s[1] + 0.1) + 0.7 + sm + 0.6
+        worst = (self.glide_phase_s[1] + 0.9 + sm + 0.4
+                 + self.max_transfers * (self.transfer_s[1] + self.transfer_gap_s) + 0.7 + sm + 0.6)
         if self.use_screen and worst > self.clip.duration:
             raise ValueError(f"clip of {self.clip.duration}s cannot hold worst-case timeline {worst:.2f}s")
         return self
@@ -418,7 +425,7 @@ def sample_episode(t: Template, man: Manifest, split: str, seed: int) -> Episode
         mid = (rlo + rhi) / 2
         base_r = mid * math.sqrt(t.area_ref_count / max(final, 1))
         base_r = float(np.clip(base_r, rlo, rhi))
-    n_hopper = (k + int(rng.integers(0, 3))) if op == "add" else int(rng.integers(0, 4))
+    n_hopper = (k + int(rng.integers(t.hopper_extra[0], t.hopper_extra[1] + 1))) if op == "add" else int(rng.integers(0, 4))
     n_total = n0 + n_hopper + 1  # +1 reserve
     if len(shapes) < n_total:
         shapes = shapes + shapes_for(n_total - len(shapes))
@@ -498,8 +505,8 @@ def sample_episode(t: Template, man: Manifest, split: str, seed: int) -> Episode
             src, dst = "box", "box"
         d = float(rng.uniform(*t.transfer_s))
         actions.append(Transfer(src=src, dst=dst, t_start=tt, t_end=tt + d, drop_xy=drop_xy(box if dst == "box" else hopper)))
-        tt += d + 0.1
-    last_transfer_end = tt - 0.1
+        tt += d + t.transfer_gap_s
+    last_transfer_end = tt - t.transfer_gap_s
     if vis != "visible":
         tt += float(rng.uniform(0.4, 0.7))
         sm = float(rng.uniform(*t.screen_move_s))

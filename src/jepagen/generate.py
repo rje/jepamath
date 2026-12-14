@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from .limiter import RenderLimiter, gpu_status
+from .limiter import CpuNoopLimiter, RenderLimiter, gpu_status
 from .run import run_episode, run_episodes_batched
 from .sampler import Manifest, Template, can_control, make_twin, sample_episode
 from .shards import Shards, check_disk, clip_to_sample, index_row, shard_dir
@@ -29,15 +29,21 @@ class Job:
     max_render_fps: float
     temp_ceiling_c: float
     batch: int  # scenes per GPU submission (rust only); 1 = unbatched
+    cpu_render: bool = False  # pure CPU software rendering (mujoco only)
 
 
-_LIMITER: RenderLimiter | None = None
+_LIMITER: RenderLimiter | CpuNoopLimiter | None = None
 
 
-def _limiter(job: Job) -> RenderLimiter:
+def _limiter(job: Job) -> RenderLimiter | CpuNoopLimiter:
     global _LIMITER
     if _LIMITER is None:
-        _LIMITER = RenderLimiter(job.limiter_path, job.max_render_fps, temp_ceiling_c=job.temp_ceiling_c)
+        if job.cpu_render:
+            if job.backend != "mujoco":
+                raise ValueError("cpu_render is only supported with backend='mujoco'")
+            _LIMITER = CpuNoopLimiter()
+        else:
+            _LIMITER = RenderLimiter(job.limiter_path, job.max_render_fps, temp_ceiling_c=job.temp_ceiling_c)
     return _LIMITER
 
 
@@ -136,14 +142,23 @@ def _work(args):
 
 def generate(template: Template, manifest: Manifest, split: str, seeds: range, out_dir: str, backend: str = "mujoco",
              twins: tuple[str, ...] = (), workers: int = 4, max_render_fps: float = 60.0, temp_ceiling_c: float = 83.0,
-             batch: int = 1, est_bytes_per_clip: int = 400_000) -> dict:
+             batch: int = 1, est_bytes_per_clip: int = 400_000, cpu_render: bool = False) -> dict:
     if batch < 1:
         raise ValueError("batch must be >= 1")
     if batch > 1 and backend != "rust":
         raise ValueError("batched rendering needs the rust backend")
+    if cpu_render and backend != "mujoco":
+        raise ValueError("--cpu-render is only valid with --backend mujoco")
     for k in twins:
         if k not in ("impossible", "control"):
             raise ValueError(f"unknown twin kind {k!r}")
+    if cpu_render:
+        os.environ["CUDA_VISIBLE_DEVICES"] = ""
+        os.environ["LIBGL_ALWAYS_SOFTWARE"] = "1"
+        os.environ.setdefault("MUJOCO_GL", "egl")
+        mesa_icd = "/usr/share/glvnd/egl_vendor.d/50_mesa.json"
+        if os.path.exists(mesa_icd):
+            os.environ["__EGL_VENDOR_LIBRARY_FILENAMES"] = mesa_icd
     scenes_per_seed = 1 + len(twins)   # at most; control twins are skipped for empty boxes
     if batch > 1 and batch < scenes_per_seed:
         raise ValueError(f"batch {batch} is smaller than the {scenes_per_seed} clips one seed renders")
@@ -152,10 +167,11 @@ def generate(template: Template, manifest: Manifest, split: str, seeds: range, o
     n_clips = len(seeds) * (1 + len(twins))
     check_disk(out_dir, n_clips * est_bytes_per_clip)
     job = Job(template.model_dump(mode="json"), manifest.model_dump(mode="json"), split, backend, tuple(twins),
-              os.path.join(out_dir, ".render_limiter"), max_render_fps, temp_ceiling_c, batch)
+              os.path.join(out_dir, ".render_limiter"), max_render_fps, temp_ceiling_c, batch, cpu_render)
     with open(os.path.join(out_dir, f"manifest-{split}.json"), "w") as f:
         json.dump({"template": job.template, "manifest": job.manifest, "split": split, "seeds": [seeds.start, seeds.stop],
-                   "backend": backend, "twins": list(twins), "max_render_fps": max_render_fps, "batch": batch}, f, indent=1)
+                   "backend": backend, "twins": list(twins), "max_render_fps": max_render_fps, "batch": batch,
+                   "cpu_render": cpu_render}, f, indent=1)
 
     shards = Shards(out_dir)
     rows, n_rej = [], 0
@@ -179,8 +195,9 @@ def generate(template: Template, manifest: Manifest, split: str, seeds: range, o
             if now - last_log > 30 or done == len(seeds):
                 last_log = now
                 rate = done / (now - t0)
+                status = "CPU-only" if cpu_render else f"GPU {gpu_status()}"
                 print(f"[gen] {done}/{len(seeds)} seeds, {len(rows)} clips, {n_rej} rejected, "
-                      f"{rate:.2f} seeds/s, GPU {gpu_status()}", flush=True)
+                      f"{rate:.2f} seeds/s, {status}", flush=True)
                 check_disk(out_dir, (len(seeds) - done) * est_bytes_per_clip * scenes_per_seed)
     shards.close()
     idx_path = os.path.join(out_dir, f"index-{split}.parquet")

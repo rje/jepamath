@@ -75,3 +75,10 @@ def gpu_temperature_c() -> float:
 def gpu_status() -> str:
     return subprocess.run(["nvidia-smi", "--query-gpu=temperature.gpu,power.draw,utilization.gpu,memory.used",
                            "--format=csv,noheader"], check=True, capture_output=True, text=True).stdout.strip()
+
+
+class CpuNoopLimiter:
+    """No-op limiter for pure-CPU software rendering paths (never skips GPU thermal protection on GPU jobs)."""
+
+    def acquire(self) -> None:
+        return None

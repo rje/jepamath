@@ -34,7 +34,7 @@ import webdataset as wds
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "src"))
 from jepagen.shards import load_sample  # noqa: E402
-from jepatrain.data import downsample, motion_seg, token_seg, track_seg  # noqa: E402
+from jepatrain.data import arrival_seg, downsample, motion_seg, token_seg, track_seg, track_seg_v3  # noqa: E402
 from jepatrain.train import corrupt_labels  # noqa: E402
 
 
@@ -66,8 +66,36 @@ def pair_counts(g: np.ndarray, t: np.ndarray) -> np.ndarray:
     fn = (obj * (T[None, 1:] - obj)).sum()
     fp = (Cg * (Gk[:, None] - Cg)).sum()        # every anchor's positives that are a different true label
     fn_lab = (obj * (obj.sum(0)[None] - obj)).sum()   # same-object negatives among labelled tokens only
+    bg_ghost = ((g > 0) & (t == 0)).sum()             # labelled tokens on true background (invisible to fp_share if isolated)
+    fg_tot = (g > 0).sum()
     return np.array([tp, fn, fp, obj.sum(), T[1:].sum(), fn_lab, fn_same_slot(g_sh, t_sh),
-                     fn_same_slot(g_sh, t_sh, unlabelled=True)], dtype=float)
+                     fn_same_slot(g_sh, t_sh, unlabelled=True), bg_ghost, fg_tot], dtype=float)
+
+
+def fg_sample_counts(g: np.ndarray, t: np.ndarray, k: int = 384, seed: int = 0) -> tuple[float, float]:
+    """Post-sampling cross-time genuine positive pairs vs same-slot pairs under sample_mode='fg'."""
+    S, G, _ = g.shape
+    N = S * G * G
+    slot = np.repeat(np.arange(S), G * G)
+    gf, tf = g.ravel().astype(np.int64), t.ravel().astype(np.int64)
+    rng = np.random.default_rng(seed)
+    fg_i = np.flatnonzero(gf > 0)
+    bg_i = np.flatnonzero(gf == 0)
+    max_fg = k // 2
+    if len(fg_i) > max_fg:
+        fg_i = rng.choice(fg_i, max_fg, replace=False)
+    n_bg = k - len(fg_i)
+    if len(bg_i) >= n_bg:
+        bg_i = rng.choice(bg_i, n_bg, replace=False)
+    else:
+        bg_i = np.concatenate([bg_i, rng.choice(N, n_bg - len(bg_i), replace=False)])
+    idx = np.concatenate([fg_i, bg_i])
+    gs, ts, ss = gf[idx], tf[idx], slot[idx]
+    same_g = (gs[:, None] == gs[None, :]) & (gs[:, None] > 0)
+    eye = np.eye(len(idx), dtype=bool)
+    pos = same_g & ~eye
+    genuine_cross_time = pos & (ts[:, None] == ts[None, :]) & (ts[:, None] > 0) & (ss[:, None] != ss[None, :])
+    return float(genuine_cross_time.sum()), float(pos.sum())
 
 
 def main():
@@ -77,11 +105,14 @@ def main():
     ap.add_argument("--res", type=int, default=128); ap.add_argument("--patch", type=int, default=8)
     ap.add_argument("--tubelet", type=int, default=4)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--sources", default="all", help="comma-separated subset of sources or 'all'")
     a = ap.parse_args()
     shards = sorted(glob.glob(os.path.join(a.data, "train", "possible", "*.tar")))
     if not shards:
         raise FileNotFoundError(f"no shards under {a.data}/train/possible")
+    want = None if a.sources == "all" else {s.strip() for s in a.sources.split(",") if s.strip()}
     tot: dict[str, np.ndarray] = {}
+    fg_tot_yield: dict[str, list[float]] = {}
     n = 0
     for s in wds.WebDataset(shards, shardshuffle=False, empty_check=False):
         ep, frames, seg, state = load_sample(s)
@@ -92,25 +123,41 @@ def main():
                "render+flip30": corrupt_labels(tl, 0.3, False).numpy().reshape(t.shape),
                "render+merge": corrupt_labels(tl, 0.0, True).numpy().reshape(t.shape),
                "motion": motion_seg(fr, a.patch, a.tubelet),
-               "track": track_seg(fr, a.patch, a.tubelet)}
+               "track": track_seg(fr, a.patch, a.tubelet),
+               "trackv3": track_seg_v3(fr, a.patch, a.tubelet),
+               "arrival": arrival_seg(fr, a.patch, a.tubelet)}
         src["render@track"] = np.where(src["track"] > 0, t, 0).astype(t.dtype)   # S3-recall control labels
+        if want is not None:
+            src = {k: v for k, v in src.items() if k in want}
         for k, g in src.items():
             tot[k] = tot.get(k, 0) + pair_counts(g, t)
+            gc, pt = fg_sample_counts(g, t, seed=n)
+            prev = fg_tot_yield.get(k, [0.0, 0.0])
+            fg_tot_yield[k] = [prev[0] + gc, prev[1] + pt]
         n += 1
         if n == a.n:
             break
     if n < a.n:
         raise ValueError(f"only {n} clips, need {a.n}")
     res = {"data": a.data, "n": n}
-    for k, (tp, fn, fp, anc, objt, fn_lab, fn_slot, fn_slot_all) in tot.items():
-        res[k] = {"fn_share": fn / (tp + fn), "fp_share": fp / (tp + fp) if tp + fp else None,
-                  "anchors": anc / objt, "fn_share_ignore_unlabelled": fn_lab / (tp + fn_lab),
-                  "fn_share_clean": fn_slot / (tp + fn_slot),
-                  "fn_share_slot": fn_slot_all / (tp + fn_slot_all)}
-        print(f"{k:14s} fn_share {res[k]['fn_share']:.3f}  fp_share {res[k]['fp_share']:.3f}  "
-              f"anchors {res[k]['anchors']:.3f}  fn_share if unlabelled ignored {res[k]['fn_share_ignore_unlabelled']:.3f}  "
-              f"clean (also same-slot negatives only) {res[k]['fn_share_clean']:.3f}  "
-              f"slot (own slot, unlabelled included) {res[k]['fn_share_slot']:.3f}")
+    for k, (tp, fn, fp, anc, objt, fn_lab, fn_slot, fn_slot_all, bg_ghost, fg_tot) in tot.items():
+        fp_share = fp / (tp + fp) if tp + fp else None
+        gc, pt = fg_tot_yield[k]
+        res[k] = {"coverage": anc / objt if objt else None,
+                  "purity": 1.0 - fp_share if fp_share is not None else None,
+                  "fn_share": fn / (tp + fn) if tp + fn else None,
+                  "fp_share": fp_share,
+                  "anchors": anc / objt if objt else None,
+                  "bg_ghost_share": bg_ghost / fg_tot if fg_tot else None,
+                  "fn_share_ignore_unlabelled": fn_lab / (tp + fn_lab) if tp + fn_lab else None,
+                  "fn_share_clean": fn_slot / (tp + fn_slot) if tp + fn_slot else None,
+                  "fn_share_slot": fn_slot_all / (tp + fn_slot_all) if tp + fn_slot_all else None,
+                  "fg_cross_time_pairs_per_clip": gc / n,
+                  "fg_pos_pairs_per_clip": pt / n}
+        r = res[k]
+        print(f"{k:14s} cov {r['coverage']:.3f}  pur {r['purity']:.3f}  fn {r['fn_share']:.3f}  "
+              f"bg_ghost {r['bg_ghost_share']:.3f}  fn_slot {r['fn_share_slot']:.3f}  "
+              f"fg_xtime/clip {r['fg_cross_time_pairs_per_clip']:.1f}")
     json.dump(res, open(a.out, "w"), indent=1)
 
 

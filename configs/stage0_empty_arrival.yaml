@@ -1,0 +1,28 @@
+# Stage 0: empty-box sequential arrival curriculum matching v4b_small geometry & nuisance ranges.
+# Box starts empty (n0 = 0); 1-3 objects transfer one by one from hopper -> box with a 0.6s settled gap
+# between transfers so pixels-only sequential frame differencing isolates each object with near-zero ghosts.
+visibility_modes: [visible]
+visibility_weights: [1.0]
+use_screen: false
+count_range: [0, 0]
+final_range: [1, 3]
+k_range: [1, 3]
+ops: [add]
+op_weights: [1.0]
+shuffle_prob: 0.0
+max_transfers: 3
+transfer_s: [1.2, 1.4]
+transfer_gap_s: 0.6
+hopper_extra: [0, 0]
+radius_range: [0.035, 0.065]
+area_ref_count: 2
+pile_h: 0.14
+clip:
+  n_frames: 32
+  fps: 4
+  width: 128
+  height: 128
+scene:
+  box_inner: [0.28, 0.32]
+  hopper_inner: [0.25, 0.28]
+  cam_distance: [0.85, 1.25]

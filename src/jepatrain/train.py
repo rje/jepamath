@@ -263,6 +263,8 @@ def main():
     ap.add_argument("--mask-tokens", type=int, default=384, help="tokens per clip in the contrastive loss")
     ap.add_argument("--mask-sample", choices=("uniform", "fg"), default="uniform",
                     help="uniform: draw --mask-tokens uniformly; fg: include all labelled tokens (up to k//2) + random bg fill")
+    ap.add_argument("--allow-unlabelled", action="store_true",
+                    help="treat clips missing tokseg.npy as all-zero unlabelled when --mask-weight > 0 (e.g. mixing labelled Stage-0 with unlabelled v4b)")
     ap.add_argument("--dim", type=int, default=384)
     ap.add_argument("--depth", type=int, default=8)
     ap.add_argument("--pred-dim", type=int, default=256)
@@ -285,6 +287,10 @@ def main():
     a = ap.parse_args()
     if (a.label_flip or a.label_merge) and not a.mask_weight:
         raise SystemExit("--label-flip/--label-merge corrupt the object labels: they need --mask-weight > 0")
+    if a.allow_unlabelled and not a.mask_weight:
+        raise SystemExit("--allow-unlabelled needs --mask-weight > 0")
+    if a.allow_unlabelled and a.mask_negatives == "clean":
+        raise SystemExit("--allow-unlabelled cannot be combined with --mask-negatives clean (cross-clip contrast)")
     if bool(a.early_data) != bool(a.early_steps) or not 0 <= a.early_steps < a.steps:
         raise SystemExit("--early-data and --early-steps go together, with 0 < --early-steps < --steps")
     if bool(a.mix_data) != (a.mix_frac > 0) or not 0 <= a.mix_frac < 1:
@@ -340,9 +346,10 @@ def main():
     def make_loader(data, ctx=None):
         return torch.utils.data.DataLoader(PossibleClips(data, exclude, a.res, seed=a.seed + step,
                                                          tokseg=bool(a.mask_weight), mix_data=a.mix_data,
-                                                         mix_frac=a.mix_frac), batch_size=a.batch,
-                                           num_workers=a.workers, pin_memory=True, persistent_workers=True,
-                                           prefetch_factor=4, multiprocessing_context=ctx)
+                                                         mix_frac=a.mix_frac, allow_unlabelled=a.allow_unlabelled,
+                                                         tokseg_shape=(enc.slots, enc.grid, enc.grid)),
+                                           batch_size=a.batch, num_workers=a.workers, pin_memory=True,
+                                           persistent_workers=True, prefetch_factor=4, multiprocessing_context=ctx)
     early = a.early_data is not None and step < a.early_steps
     if a.placement_data:
         from .placement import PlacementBatches, placement_mask

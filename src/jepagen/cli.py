@@ -39,6 +39,8 @@ def main(argv=None):
     g.add_argument("--temp-ceiling", type=float, default=83.0)
     g.add_argument("--batch", type=int, default=1,
                    help="scenes rendered per GPU submission (rust backend; max 64). Each submission takes one --max-render-fps slot")
+    g.add_argument("--cpu-render", action="store_true",
+                   help="force pure-CPU software rendering via Mesa EGL (mujoco backend only; bypasses GPU/nvidia-smi)")
 
     pv = sub.add_parser("preview")
     _common(pv)
@@ -64,7 +66,8 @@ def main(argv=None):
         t, m = _load(args)
         print(json.dumps(generate(t, m, args.split, range(*args.seeds), args.out, args.backend,
                                   (("impossible",) if args.twins else ()) + (("control",) if args.controls else ()),
-                                  args.workers, args.max_render_fps, args.temp_ceiling, batch=args.batch)))
+                                  args.workers, args.max_render_fps, args.temp_ceiling, batch=args.batch,
+                                  cpu_render=args.cpu_render)))
     elif args.cmd == "preview":
         from .preview import preview
         t, m = _load(args)

@@ -15,9 +15,13 @@ import colorsys
 import math
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
+import matplotlib
 import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+from scipy import ndimage
 
 from .backends.base import (
     CLAW_PAD_HALF, CLAW_ROD_RADIUS, ClawController, RESERVE_Z,
@@ -46,6 +50,17 @@ SEG_BG = 0
 SEG_SIGN = 251
 SEG_BOX_FLOOR = 252
 SEG_CLAW = 254
+SEG_GLYPH = 255  # outside 1..250 so token_seg never treats the glyph plaque as an object ID
+
+# Fixed 3D glyph plaque layout in the upper-right quadrant (exact X-mirror of SIGN_CENTER).
+GLYPH_CENTER = (0.24, 0.27, 0.38)
+GLYPH_PLAQUE_HALF = (0.122, 0.122, 0.008)
+GLYPH_TEX_SIZE = 64
+GLYPH_TARGET_INK = 0.24
+GLYPH_BG_RGBA = (0.94, 0.94, 0.96, 1.0)
+GLYPH_INK_RGB = (0.04, 0.05, 0.08)
+
+from .glyph_fonts import FONT_A_FILES, FONT_B_FILES
 
 # Permuted Paley (11, 5, 2) BIBD difference set {0, 2, 3, 4, 8} mod 11:
 # Balanced shifts (3, 6, 1, 0, 8, 9, 5, 7) have distinct consecutive deltas [3, 6, 10, 8, 1, 7, 2].
@@ -147,15 +162,134 @@ def sign_finger_poses(sign_id: int) -> list[tuple[tuple[float, float, float], tu
     return out
 
 
-def sign_token_mask(cam: Camera, width: int = 128, height: int = 128, patch: int = 8) -> np.ndarray:
-    """Bool [grid, grid] token mask covering the entire HandSignMechanic plaque face."""
+def _resolve_font_path(font_file: str) -> str:
+    p = Path(font_file)
+    if p.is_file():
+        return str(p)
+    ttf_dir = Path(matplotlib.get_data_path()) / "fonts" / "ttf"
+    cand = ttf_dir / font_file
+    if not cand.is_file():
+        raise FileNotFoundError(f"font file {font_file!r} not found in {ttf_dir}")
+    return str(cand)
+
+
+def render_glyph_texture(
+    digit: int,
+    font_file: str = FONT_A_FILES[0],
+    size: int = GLYPH_TEX_SIZE,
+    target_ink: float = GLYPH_TARGET_INK,
+    rot_deg: float = 0.0,
+    scale: float = 1.0,
+    shift_xy: tuple[float, float] = (0.0, 0.0),
+    ink_rgb: tuple[float, float, float] = GLYPH_INK_RGB,
+    bg_rgb: tuple[float, float, float] = GLYPH_BG_RGBA[:3],
+) -> np.ndarray:
+    """Render an equal-ink uint8 [size, size, 3] RGB card texture for digit 0 (blank) or 1..8 via SDF."""
+    if not 0 <= digit <= 8:
+        raise ValueError(f"digit must be in 0..8, got {digit}")
+    bg_u8 = np.clip(np.asarray(bg_rgb, dtype=np.float32) * 255.0, 0.0, 255.0)
+    if digit == 0:
+        return np.broadcast_to(bg_u8.round().astype(np.uint8)[None, None], (size, size, 3)).copy()
+
+    fpath = _resolve_font_path(font_file)
+    ov = size * 4
+    img = Image.new("L", (ov, ov), 0)
+    draw = ImageDraw.Draw(img)
+    font = ImageFont.truetype(fpath, max(16, int(round(ov * 0.75))))
+    draw.text((ov // 2, ov // 2), str(digit), fill=255, font=font, anchor="mm")
+    bbox = img.getbbox()
+    if bbox is None:
+        raise RuntimeError(f"empty glyph raster for digit={digit} font={font_file}")
+    crop = img.crop(bbox)
+    cw, ch = crop.size
+    target_dim = max(8, int(round(size * 0.82 * scale)))
+    ratio = target_dim / max(cw, ch)
+    nw = max(4, int(round(cw * ratio)))
+    nh = max(4, int(round(ch * ratio)))
+    scaled = crop.resize((nw, nh), Image.Resampling.BILINEAR)
+    if abs(rot_deg) > 1e-4:
+        scaled = scaled.rotate(-rot_deg, resample=Image.Resampling.BILINEAR, expand=True)
+
+    canvas = Image.new("L", (size, size), 0)
+    ox = int(round((size - scaled.size[0]) / 2.0 + shift_xy[0]))
+    oy = int(round((size - scaled.size[1]) / 2.0 + shift_xy[1]))
+    canvas.paste(scaled, (ox, oy))
+    fg = np.asarray(canvas, dtype=np.float32) > 127.0
+    if not np.any(fg):
+        fg = np.asarray(canvas, dtype=np.float32) > 0.0
+
+    # Exact 28-step bisection on SDF threshold tau so continuous ink fraction alpha.mean() == target_ink.
+    sdf = ndimage.distance_transform_edt(~fg) - ndimage.distance_transform_edt(fg)
+    aa = 0.75
+    lo, hi = float(sdf.min()) - 2.0, float(sdf.max()) + 2.0
+    for _ in range(28):
+        mid = 0.5 * (lo + hi)
+        if float(np.clip(0.5 - (sdf - mid) / aa, 0.0, 1.0).mean()) < target_ink:
+            lo = mid
+        else:
+            hi = mid
+    tau = 0.5 * (lo + hi)
+    alpha = np.clip(0.5 - (sdf - tau) / aa, 0.0, 1.0).astype(np.float32)[..., None]
+    ink_f = np.asarray(ink_rgb, dtype=np.float32).reshape(1, 1, 3)
+    bg_f = np.asarray(bg_rgb, dtype=np.float32).reshape(1, 1, 3)
+    rgb = np.clip((ink_f * alpha + bg_f * (1.0 - alpha)) * 255.0, 0.0, 255.0)
+    return rgb.round().astype(np.uint8)
+
+
+def sample_glyph_style(rng: np.random.Generator, font_split: Literal["A", "B"] = "A",
+                       jitter: bool = True) -> dict:
+    """Sample a glyph font and subtle typographic/affine perturbation from disjoint split A or B."""
+    pool = FONT_A_FILES if font_split == "A" else FONT_B_FILES
+    font_file = str(pool[int(rng.integers(0, len(pool)))])
+    if not jitter:
+        return {
+            "font_split": font_split,
+            "font_file": font_file,
+            "rot_deg": 0.0,
+            "scale": 1.0,
+            "shift_xy": (0.0, 0.0),
+            "ink_rgb": GLYPH_INK_RGB,
+        }
+    v_ink = float(rng.uniform(0.03, 0.12))
+    ink_rgb = tuple(float(np.clip(v_ink + rng.uniform(-0.015, 0.02), 0.02, 0.16)) for _ in range(3))
+    return {
+        "font_split": font_split,
+        "font_file": font_file,
+        "rot_deg": float(rng.uniform(-6.0, 6.0)),
+        "scale": float(rng.uniform(0.90, 1.08)),
+        "shift_xy": (float(rng.uniform(-3.0, 3.0)), float(rng.uniform(-3.0, 3.0))),
+        "ink_rgb": ink_rgb,
+    }
+
+
+def make_glyph_textures(style: dict, size: int = GLYPH_TEX_SIZE,
+                        target_ink: float = GLYPH_TARGET_INK) -> dict[int, np.ndarray]:
+    """Build 0..8 textures sharing one glyph style so all 8 digits in a scene have matched stroke/font."""
+    return {
+        k: render_glyph_texture(
+            digit=k,
+            font_file=style["font_file"],
+            size=size,
+            target_ink=target_ink,
+            rot_deg=style.get("rot_deg", 0.0),
+            scale=style.get("scale", 1.0),
+            shift_xy=tuple(style.get("shift_xy", (0.0, 0.0))),
+            ink_rgb=tuple(style.get("ink_rgb", GLYPH_INK_RGB)),
+        )
+        for k in range(9)
+    }
+
+
+def _plaque_token_mask(cam: Camera, center: tuple[float, float, float],
+                       plaque_half: tuple[float, float, float],
+                       width: int = 128, height: int = 128, patch: int = 8) -> np.ndarray:
     from matplotlib.path import Path
     from scipy.spatial import ConvexHull
 
     grid = width // patch
-    c = np.asarray(SIGN_CENTER, dtype=float)
+    c = np.asarray(center, dtype=float)
     u, v, n = _plaque_basis()
-    hx, hy, hz = SIGN_PLAQUE_HALF
+    hx, hy, hz = plaque_half
     pts = np.array([
         c + sx * (hx + 0.01) * u + sy * (hy + 0.01) * v + sz * (hz + 0.02) * n
         for sx in (-1, 1) for sy in (-1, 1) for sz in (0, 1)
@@ -166,6 +300,16 @@ def sign_token_mask(cam: Camera, width: int = 128, height: int = 128, patch: int
     yy, xx = np.mgrid[0:height, 0:width]
     inside = hull.contains_points(np.stack([xx.ravel() + 0.5, yy.ravel() + 0.5], 1)).reshape(height, width)
     return inside.reshape(grid, patch, grid, patch).mean((1, 3)) >= 0.125
+
+
+def sign_token_mask(cam: Camera, width: int = 128, height: int = 128, patch: int = 8) -> np.ndarray:
+    """Bool [grid, grid] token mask covering the entire HandSignMechanic plaque face."""
+    return _plaque_token_mask(cam, SIGN_CENTER, SIGN_PLAQUE_HALF, width=width, height=height, patch=patch)
+
+
+def glyph_token_mask(cam: Camera, width: int = 128, height: int = 128, patch: int = 8) -> np.ndarray:
+    """Bool [grid, grid] token mask covering the entire right-quadrant GlyphCard plaque face."""
+    return _plaque_token_mask(cam, GLYPH_CENTER, GLYPH_PLAQUE_HALF, width=width, height=height, patch=patch)
 
 
 def tray_token_mask(cam: Camera, tray: Tray, pile_h: float = 0.10, width: int = 128, height: int = 128,
@@ -212,8 +356,9 @@ def _muted(rng: np.random.Generator, lo: float, hi: float):
     return (float(rgb[0]), float(rgb[1]), float(rgb[2]), 1.0)
 
 
-def sample_sym_scene(rng: np.random.Generator, cfg: SymSceneConfig = SymSceneConfig()) -> tuple[Scene, Physics]:
-    """Sample a v4b-style tabletop scene where box, hopper, claw_home, and HandSignMechanic never overlap."""
+def sample_sym_scene(rng: np.random.Generator, cfg: SymSceneConfig = SymSceneConfig(),
+                     include_glyph: bool = False) -> tuple[Scene, Physics]:
+    """Sample a v4b-style tabletop scene where box, hopper, claw_home, and plaque(s) never overlap."""
     wt = 0.008
     box_floor = _hsv(rng, (0.0, 0.35), (0.18, 0.52))
     hop_floor = _hsv(rng, (0.0, 0.35), (0.18, 0.52))
@@ -228,6 +373,11 @@ def sample_sym_scene(rng: np.random.Generator, cfg: SymSceneConfig = SymSceneCon
     u, v, n = _plaque_basis()
     plaque_pts = np.array([
         c + sx * (SIGN_PLAQUE_HALF[0] + 0.015) * u + sy * (SIGN_PLAQUE_HALF[1] + 0.015) * v + SIGN_PLAQUE_HALF[2] * n
+        for sx in (-1, 1) for sy in (-1, 1)
+    ])
+    gc = np.asarray(GLYPH_CENTER, dtype=float)
+    glyph_pts = np.array([
+        gc + sx * (GLYPH_PLAQUE_HALF[0] + 0.015) * u + sy * (GLYPH_PLAQUE_HALF[1] + 0.015) * v + GLYPH_PLAQUE_HALF[2] * n
         for sx in (-1, 1) for sy in (-1, 1)
     ])
     box_pts = np.array([
@@ -258,13 +408,19 @@ def sample_sym_scene(rng: np.random.Generator, cfg: SymSceneConfig = SymSceneCon
         p_ndc = _project(cand, 1.0, plaque_pts)
         b_ndc = _project(cand, 1.0, box_pts)
         h_ndc = _project(cand, 1.0, hop_pts)
-        all_ndc = np.concatenate([p_ndc, b_ndc, h_ndc], 0)
+        pts_check = [p_ndc, b_ndc, h_ndc]
+        top_min_y = p_ndc[:, 1].min()
+        if include_glyph:
+            g_ndc = _project(cand, 1.0, glyph_pts)
+            pts_check.append(g_ndc)
+            top_min_y = min(top_min_y, float(g_ndc[:, 1].min()))
+        all_ndc = np.concatenate(pts_check, 0)
         if np.max(np.abs(all_ndc)) > 0.94:
             continue
-        # Ensure strict 2D separation between SignHand plaque (upper-left) and trays/claw rod
-        if p_ndc[:, 1].min() <= max(b_ndc[:, 1].max(), h_ndc[:, 1].max()) + 0.08:
+        # Ensure strict 2D separation between top plaque(s) and trays/claw rod
+        if top_min_y <= max(b_ndc[:, 1].max(), h_ndc[:, 1].max()) + 0.08:
             continue
-        if _project(cand, 1.0, claw_top_pts)[:, 1].max() > p_ndc[:, 1].min() - 0.02:
+        if _project(cand, 1.0, claw_top_pts)[:, 1].max() > top_min_y - 0.02:
             continue
         cam = cand
         break
@@ -410,7 +566,8 @@ def _tray_xml(tr: Tray) -> str:
     return "\n".join(parts)
 
 
-def build_sym_mjcf(scene: Scene, objects: list[ObjectSpec], physics: Physics, clip: Clip) -> str:
+def build_sym_mjcf(scene: Scene, objects: list[ObjectSpec], physics: Physics, clip: Clip,
+                   show_glyph_plaque: bool = False) -> str:
     lights = "\n".join(
         f'<light directional="true" pos="{_f(l.pos)}" dir="{_f(l.dir)}" diffuse="{_f(l.diffuse)}" '
         f'specular="0 0 0" castshadow="{"true" if l.castshadow else "false"}"/>' for l in scene.lights
@@ -444,6 +601,26 @@ def build_sym_mjcf(scene: Scene, objects: list[ObjectSpec], physics: Physics, cl
         f'rgba="{_f(SIGN_FINGER_RGBA)}" material="flat" contype="0" conaffinity="0"/></body>'
         for i in range(SIGN_NUM_FINGERS)
     )
+    glyph_assets_xml = ""
+    glyph_bodies_xml = ""
+    if show_glyph_plaque:
+        gx, gy, gz = GLYPH_PLAQUE_HALF
+        glyph_assets_xml = "\n".join(
+            f'<texture name="glyph_tex_{k}" type="2d" builtin="flat" rgb1="0.94 0.94 0.96" width="{GLYPH_TEX_SIZE}" height="{GLYPH_TEX_SIZE}"/>\n'
+            f'<material name="glyph_mat_{k}" texture="glyph_tex_{k}" texuniform="false" rgba="1 1 1 1" specular="0" shininess="0" reflectance="0"/>'
+            for k in range(9)
+        )
+        glyph_faces = "\n".join(
+            f'<body name="glyph_face_{k}" mocap="true" pos="0 0 {RESERVE_Z - 0.5}" quat="{_f(plaque_q)}">'
+            f'<geom name="glyph_face_{k}" type="box" size="{gx * 0.94} {gy * 0.94} 0.001" '
+            f'material="glyph_mat_{k}" contype="0" conaffinity="0"/></body>'
+            for k in range(9)
+        )
+        glyph_bodies_xml = (
+            f'<body name="glyph_plaque" pos="{_f(GLYPH_CENTER)}" quat="{_f(plaque_q)}">\n'
+            f'  <geom name="glyph_plaque" type="box" size="{_f(GLYPH_PLAQUE_HALF)}" rgba="{_f(GLYPH_BG_RGBA)}" material="flat" contype="0" conaffinity="0"/>\n'
+            f'</body>\n{glyph_faces}'
+        )
     return f"""<mujoco model="symworld">
   <option timestep="{physics.timestep}" integrator="implicitfast" cone="elliptic"/>
   <visual>
@@ -455,6 +632,7 @@ def build_sym_mjcf(scene: Scene, objects: list[ObjectSpec], physics: Physics, cl
   <asset>
     <texture name="sky" type="skybox" builtin="flat" rgb1="{_f(scene.background)}" rgb2="{_f(scene.background)}" width="16" height="16"/>
     <material name="flat" specular="0" shininess="0" reflectance="0"/>
+    {glyph_assets_xml}
   </asset>
   <default>
     <geom friction="0.9 0.02 0.01" condim="6" solref="0.004 1"/>
@@ -474,6 +652,7 @@ def build_sym_mjcf(scene: Scene, objects: list[ObjectSpec], physics: Physics, cl
       <geom name="sign_palm" type="sphere" size="{SIGN_PALM_RADIUS}" rgba="{_f(SIGN_PALM_RGBA)}" material="flat" contype="0" conaffinity="0"/>
     </body>
     {fingers_xml}
+    {glyph_bodies_xml}
     <body name="claw" mocap="true" pos="{_f(physics.claw_home)}">
       <geom name="claw_pad" type="box" size="{hx} {hy} {hz}" rgba="0.15 0.15 0.17 1" material="flat" contype="0" conaffinity="0"/>
       <geom name="claw_rod" type="cylinder" pos="0 0 {hz + CLAW_ROD_LEN_SYM / 2}" size="{CLAW_ROD_RADIUS} {CLAW_ROD_LEN_SYM / 2}" rgba="0.15 0.15 0.17 1" material="flat" contype="0" conaffinity="0"/>
@@ -502,12 +681,15 @@ class _SymClawController(ClawController):
 
 
 class SymWorldRenderer:
-    """Renders 32-frame Stage-2 clips and static candidate blocks on CPU MuJoCo."""
+    """Renders 32-frame Stage-2/3/4 clips and static candidate blocks on CPU MuJoCo."""
 
     def __init__(self, scene: Scene, objects: list[ObjectSpec], physics: Physics, cfg: SymSceneConfig = SymSceneConfig(),
                  transfers: list[Transfer] | None = None, sign_schedule: list[tuple[float, float, int]] | None = None,
                  point_schedule: list[tuple[int, float, float]] | None = None,
-                 transfer_oids: list[int] | None = None):
+                 transfer_oids: list[int] | None = None,
+                 show_glyph_plaque: bool = False,
+                 glyph_schedule: list[tuple[float, float, int]] | None = None,
+                 glyph_textures: dict[int, np.ndarray] | None = None):
         self.scene = scene
         self.objects = objects
         self.physics = physics
@@ -516,8 +698,12 @@ class SymWorldRenderer:
         self.transfers = sorted(transfers or [], key=lambda t: t.t_start)
         self.sign_schedule = sorted(sign_schedule or [], key=lambda x: x[0])
         self.point_schedule = sorted(point_schedule or [], key=lambda x: x[1])
+        self.show_glyph_plaque = bool(show_glyph_plaque or glyph_schedule is not None)
+        self.glyph_schedule = sorted(glyph_schedule or [], key=lambda x: x[0])
 
-        self.m = mujoco.MjModel.from_xml_string(build_sym_mjcf(scene, objects, physics, self.clip))
+        self.m = mujoco.MjModel.from_xml_string(
+            build_sym_mjcf(scene, objects, physics, self.clip, show_glyph_plaque=self.show_glyph_plaque)
+        )
         self.d = mujoco.MjData(self.m)
         self.obj_body = {o.id: mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_BODY, f"obj{o.id}") for o in objects}
         self.weld = {o.id: mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_EQUALITY, f"grip{o.id}") for o in objects}
@@ -536,6 +722,34 @@ class SymWorldRenderer:
         for gname in ("sign_plaque", "sign_palm", *(f"sign_f{i}" for i in range(SIGN_NUM_FINGERS))):
             lut[mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_GEOM, gname)] = SEG_SIGN
         lut[mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_GEOM, "box_floor")] = SEG_BOX_FLOOR
+
+        self.glyph_mocap: list[int] = []
+        if self.show_glyph_plaque:
+            u_g, v_g, n_g = _plaque_basis()
+            self._glyph_active_pos = np.asarray(GLYPH_CENTER, dtype=float) + n_g * (GLYPH_PLAQUE_HALF[2] + 0.0012)
+            self._glyph_active_quat = _quat_from_basis(u_g, v_g, n_g)
+            self._glyph_hide_pos = np.array([0.0, 0.0, RESERVE_Z - 0.5], dtype=float)
+            textures = glyph_textures if glyph_textures is not None else make_glyph_textures(
+                {"font_file": FONT_A_FILES[0]}
+            )
+            lut[mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_GEOM, "glyph_plaque")] = SEG_GLYPH
+            for k in range(9):
+                self.glyph_mocap.append(
+                    self.m.body_mocapid[mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_BODY, f"glyph_face_{k}")]
+                )
+                lut[mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_GEOM, f"glyph_face_{k}")] = SEG_GLYPH
+                tid = mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_TEXTURE, f"glyph_tex_{k}")
+                th, tw = int(self.m.tex_height[tid]), int(self.m.tex_width[tid])
+                nc = int(self.m.tex_nchannel[tid])
+                adr = int(self.m.tex_adr[tid])
+                img = textures[k]
+                if img.shape[:2] != (th, tw):
+                    img = np.asarray(Image.fromarray(img).resize((tw, th), Image.Resampling.BILINEAR))
+                if nc == 4:
+                    rgba = np.concatenate([img, np.full((th, tw, 1), 255, dtype=np.uint8)], axis=-1)
+                    self.m.tex_data[adr:adr + th * tw * nc] = rgba.reshape(-1)
+                else:
+                    self.m.tex_data[adr:adr + th * tw * nc] = img[..., :nc].reshape(-1)
         self.seg_lut = lut
 
         self.ep_stub = Episode(
@@ -630,8 +844,28 @@ class SymWorldRenderer:
         s = smoothstep((t - last_t1) / 0.45)
         return lerp3(prev, home, s)
 
+    def set_glyph(self, glyph_id: int) -> None:
+        if not self.show_glyph_plaque:
+            return
+        if not 0 <= glyph_id <= 8:
+            raise ValueError(f"glyph_id must be in 0..8, got {glyph_id}")
+        for k, mid in enumerate(self.glyph_mocap):
+            if k == glyph_id:
+                self.d.mocap_pos[mid] = self._glyph_active_pos
+                self.d.mocap_quat[mid] = self._glyph_active_quat
+            else:
+                self.d.mocap_pos[mid] = self._glyph_hide_pos
+
+    def _glyph_at(self, t: float) -> int:
+        for a, b, g in self.glyph_schedule:
+            if a - 1e-6 <= t < b - 1e-6:
+                return g
+        return 0
+
     def _apply_mechanics(self, t: float) -> None:
         self.set_sign(self._sign_at(t))
+        if self.show_glyph_plaque:
+            self.set_glyph(self._glyph_at(t))
         if self.transfers:
             self.d.mocap_pos[self.claw_mocap] = self.claw.update(t)
         else:
@@ -693,6 +927,43 @@ def render_sign_candidates(scene: Scene, objects: list[ObjectSpec], physics: Phy
         r.close()
 
 
+def measure_glyph_ink_and_l2(
+    cands_0_to_8: np.ndarray,
+    plaque_mask: np.ndarray,
+    token_px_mask: np.ndarray,
+) -> tuple[list[float], float, float]:
+    """Measure normalized continuous ink fraction per digit 1..8 and min pairwise L2 (token & plaque regions).
+
+    `cands_0_to_8` accepts [9, H, W, 3] (index 0 = blank card G_0, 1..8 = digits) or 5D [9, T, H, W, 3].
+    Dividing continuous darkness by `plaque_mask.sum()` removes camera-distance scaling across scenes.
+    """
+    imgs = cands_0_to_8[:, 0] if cands_0_to_8.ndim == 5 else cands_0_to_8
+    if imgs.shape[0] != 9:
+        raise ValueError(f"expected 9 cards (G_0..G_8), got shape {imgs.shape}")
+    bg_lum = float(imgs[0, plaque_mask].mean())
+    fg_min = float(min(np.percentile(imgs[k, plaque_mask].mean(-1), 2) for k in range(1, 9)))
+    denom = max(1.0, bg_lum - fg_min)
+    plq_area = float(max(1, int(plaque_mask.sum())))
+
+    ink_fracs: list[float] = []
+    for k in range(1, 9):
+        lum = imgs[k, plaque_mask].mean(-1)
+        darkness = np.clip((bg_lum - lum) / denom, 0.0, 1.0).sum()
+        ink_fracs.append(float(darkness) / plq_area)
+
+    ft = imgs[1:, token_px_mask].astype(np.float32) / 255.0
+    fp = imgs[1:, plaque_mask].astype(np.float32) / 255.0
+    min_l2_tok = min(
+        float(np.sqrt(np.mean((ft[i] - ft[j]) ** 2)))
+        for i in range(8) for j in range(i + 1, 8)
+    )
+    min_l2_plq = min(
+        float(np.sqrt(np.mean((fp[i] - fp[j]) ** 2)))
+        for i in range(8) for j in range(i + 1, 8)
+    )
+    return ink_fracs, min_l2_tok, min_l2_plq
+
+
 def render_box_candidates(scene: Scene, candidate_objects_list: list[list[ObjectSpec]], physics: Physics,
                           cfg: SymSceneConfig = SymSceneConfig(), sign_id: int = 0) -> tuple[np.ndarray, list[int]]:
     """Fast static rendering of settled k=1..8 candidate endings in slots 6..7 ([K, 8, H, W, 3], area_px list)."""
@@ -711,3 +982,123 @@ def render_box_candidates(scene: Scene, candidate_objects_list: list[list[Object
         finally:
             r.close()
     return np.stack(out), areas
+
+
+def render_glyph_candidates(scene: Scene, objects: list[ObjectSpec], physics: Physics,
+                            glyph_textures: dict[int, np.ndarray],
+                            cfg: SymSceneConfig = SymSceneConfig(),
+                            glyph_ids: tuple[int, ...] = tuple(range(1, 9)),
+                            sign_id: int = 0) -> np.ndarray:
+    """Fast static rendering of candidate glyph cards G_1..G_8 in slots 6..7 ([len(glyph_ids), 8, H, W, 3])."""
+    r = SymWorldRenderer(
+        scene, objects, physics, cfg=cfg,
+        show_glyph_plaque=True, glyph_textures=glyph_textures,
+    )
+    try:
+        out = []
+        for gid in glyph_ids:
+            r.set_sign(sign_id)
+            r.set_glyph(gid)
+            r.d.mocap_pos[r.claw_mocap] = physics.claw_home
+            mujoco.mj_forward(r.m, r.d)
+            rgb, _ = r.render_frame()
+            out.append(np.broadcast_to(rgb[None], (8, cfg.height, cfg.width, 3)).copy())
+        return np.stack(out)
+    finally:
+        r.close()
+
+
+def measure_glyph_ink_and_l2(
+    cands_0_to_8: np.ndarray,
+    plaque_mask: np.ndarray,
+    token_px_mask: np.ndarray,
+) -> tuple[list[float], float, float]:
+    """Measure normalized continuous ink fraction per digit 1..8 and min pairwise L2 (token & plaque regions).
+
+    `cands_0_to_8` accepts [9, H, W, 3] (index 0 = blank card G_0, 1..8 = digits) or 5D [9, T, H, W, 3].
+    Dividing continuous darkness by `plaque_mask.sum()` removes camera-distance scaling across scenes.
+    """
+    imgs = cands_0_to_8[:, 0] if cands_0_to_8.ndim == 5 else cands_0_to_8
+    if imgs.shape[0] != 9:
+        raise ValueError(f"expected 9 cards (G_0..G_8), got shape {imgs.shape}")
+    bg_lum = float(imgs[0, plaque_mask].mean())
+    fg_min = float(min(np.percentile(imgs[k, plaque_mask].mean(-1), 2) for k in range(1, 9)))
+    denom = max(1.0, bg_lum - fg_min)
+    plq_area = float(max(1, int(plaque_mask.sum())))
+
+    ink_fracs: list[float] = []
+    for k in range(1, 9):
+        lum = imgs[k, plaque_mask].mean(-1)
+        darkness = np.clip((bg_lum - lum) / denom, 0.0, 1.0).sum()
+        ink_fracs.append(float(darkness) / plq_area)
+
+    ft = imgs[1:, token_px_mask].astype(np.float32) / 255.0
+    fp = imgs[1:, plaque_mask].astype(np.float32) / 255.0
+    min_l2_tok = min(
+        float(np.sqrt(np.mean((ft[i] - ft[j]) ** 2)))
+        for i in range(8) for j in range(i + 1, 8)
+    )
+    min_l2_plq = min(
+        float(np.sqrt(np.mean((fp[i] - fp[j]) ** 2)))
+        for i in range(8) for j in range(i + 1, 8)
+    )
+    return ink_fracs, min_l2_tok, min_l2_plq
+
+
+def render_glyph_ctx_clips(scene: Scene, physics: Physics, glyph_textures: dict[int, np.ndarray],
+                           cfg: SymSceneConfig = SymSceneConfig(),
+                           glyph_ids: tuple[int, ...] = tuple(range(1, 9))) -> np.ndarray:
+    """Render empty-table slots 0..3 context clips ([len(glyph_ids), 16, H, W, 3]) showing G_1..G_8 on right plaque."""
+    r = SymWorldRenderer(
+        scene, [], physics, cfg=cfg,
+        show_glyph_plaque=True, glyph_textures=glyph_textures,
+    )
+    try:
+        out = []
+        for gid in glyph_ids:
+            r.set_sign(0)
+            r.set_glyph(gid)
+            r.d.mocap_pos[r.claw_mocap] = physics.claw_home
+            mujoco.mj_forward(r.m, r.d)
+            rgb, _ = r.render_frame()
+            out.append(np.broadcast_to(rgb[None], (16, cfg.height, cfg.width, 3)).copy())
+        return np.stack(out)
+    finally:
+        r.close()
+
+
+def measure_glyph_ink_and_l2(
+    cands_0_to_8: np.ndarray,
+    plaque_mask: np.ndarray,
+    token_px_mask: np.ndarray,
+) -> tuple[list[float], float, float]:
+    """Measure normalized continuous ink fraction per digit 1..8 and min pairwise L2 (token & plaque regions).
+
+    `cands_0_to_8` accepts [9, H, W, 3] (index 0 = blank card G_0, 1..8 = digits) or 5D [9, T, H, W, 3].
+    Dividing continuous darkness by `plaque_mask.sum()` removes camera-distance scaling across scenes.
+    """
+    imgs = cands_0_to_8[:, 0] if cands_0_to_8.ndim == 5 else cands_0_to_8
+    if imgs.shape[0] != 9:
+        raise ValueError(f"expected 9 cards (G_0..G_8), got shape {imgs.shape}")
+    bg_lum = float(imgs[0, plaque_mask].mean())
+    fg_min = float(min(np.percentile(imgs[k, plaque_mask].mean(-1), 2) for k in range(1, 9)))
+    denom = max(1.0, bg_lum - fg_min)
+    plq_area = float(max(1, int(plaque_mask.sum())))
+
+    ink_fracs: list[float] = []
+    for k in range(1, 9):
+        lum = imgs[k, plaque_mask].mean(-1)
+        darkness = np.clip((bg_lum - lum) / denom, 0.0, 1.0).sum()
+        ink_fracs.append(float(darkness) / plq_area)
+
+    ft = imgs[1:, token_px_mask].astype(np.float32) / 255.0
+    fp = imgs[1:, plaque_mask].astype(np.float32) / 255.0
+    min_l2_tok = min(
+        float(np.sqrt(np.mean((ft[i] - ft[j]) ** 2)))
+        for i in range(8) for j in range(i + 1, 8)
+    )
+    min_l2_plq = min(
+        float(np.sqrt(np.mean((fp[i] - fp[j]) ** 2)))
+        for i in range(8) for j in range(i + 1, 8)
+    )
+    return ink_fracs, min_l2_tok, min_l2_plq

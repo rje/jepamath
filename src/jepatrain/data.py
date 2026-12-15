@@ -623,12 +623,44 @@ def arrival_seg(
     return out
 
 
+def parse_mix_specs(mix_data: str | list[str] | tuple[str, ...] | None,
+                    mix_frac: float | str | list[float] | tuple[float, ...]) -> list[tuple[str, float]]:
+    """Parse --mix-data / --mix-frac into [(dir, frac), ...]; supports single values or comma-separated lists."""
+    if isinstance(mix_data, (list, tuple)):
+        dirs = [str(d).strip() for d in mix_data if str(d).strip()]
+    elif isinstance(mix_data, str):
+        dirs = [d.strip() for d in mix_data.split(",") if d.strip()]
+    elif mix_data is None:
+        dirs = []
+    else:
+        raise ValueError(f"unsupported mix_data type: {type(mix_data)}")
+
+    if isinstance(mix_frac, (int, float)):
+        fracs = [float(mix_frac)]
+    elif isinstance(mix_frac, str):
+        parts = [p.strip() for p in mix_frac.split(",") if p.strip()]
+        fracs = [float(p) for p in parts] if parts else [0.0]
+    else:
+        fracs = [float(x) for x in mix_frac]
+
+    if not dirs:
+        if any(f != 0.0 for f in fracs):
+            raise ValueError("mix_data and 0 < mix_frac < 1 go together")
+        return []
+    if len(dirs) != len(fracs):
+        raise ValueError(f"mix_data ({len(dirs)}) and mix_frac ({len(fracs)}) must have the same length")
+    if any(not 0.0 < f < 1.0 for f in fracs) or sum(fracs) >= 1.0:
+        raise ValueError("mix_frac values must satisfy 0 < f < 1 and sum(mix_frac) < 1")
+    return list(zip(dirs, fracs))
+
+
 class PossibleClips(torch.utils.data.IterableDataset):
     """Endless stream of possible clips (uint8 [T, res, res, 3]) from v2 shards, minus held-out seeds.
     Shards are split across workers and reshuffled every pass; a buffer shuffles clips within a worker."""
 
     def __init__(self, data: str, exclude_ids: set[str], res: int, split: str = "train", buffer: int = 256,
-                 seed: int = 0, tokseg: bool = False, mix_data: str | None = None, mix_frac: float = 0.0,
+                 seed: int = 0, tokseg: bool = False, mix_data: str | list[str] | tuple[str, ...] | None = None,
+                 mix_frac: float | str | list[float] | tuple[float, ...] = 0.0,
                  allow_unlabelled: bool = False, tokseg_shape: tuple[int, int, int] | None = None):
         self.shards = sorted(glob.glob(os.path.join(data, split, "possible", "*.tar")))
         if not self.shards:
@@ -639,13 +671,16 @@ class PossibleClips(torch.utils.data.IterableDataset):
         self.tokseg = tokseg  # also yield per-token object labels (shards from prep_cloud --tokseg)
         self.allow_unlabelled = allow_unlabelled
         self.tokseg_shape = tokseg_shape
-        # mixing: each sample comes from mix_data with probability mix_frac. Every worker reads ALL mix shards (the
-        # mix set is small), so batches mix at the sample level rather than shard by shard.
-        if bool(mix_data) != (mix_frac > 0) or not 0 <= mix_frac < 1:
-            raise ValueError("mix_data and 0 < mix_frac < 1 go together")
-        self.mix_shards = sorted(glob.glob(os.path.join(mix_data, split, "possible", "*.tar"))) if mix_data else []
-        if mix_data and not self.mix_shards:
-            raise FileNotFoundError(f"no possible shards under {mix_data}/{split}")
+        # mixing: each sample comes from mix_data[i] with probability mix_frac[i]. Every worker reads ALL mix
+        # shards (the mix sets are small), so batches mix at the sample level rather than shard by shard.
+        specs = parse_mix_specs(mix_data, mix_frac)
+        self.mix_specs: list[tuple[list[str], float]] = []
+        for md, mf in specs:
+            mshards = sorted(glob.glob(os.path.join(md, split, "possible", "*.tar")))
+            if not mshards:
+                raise FileNotFoundError(f"no possible shards under {md}/{split}")
+            self.mix_specs.append((mshards, mf))
+        self.mix_shards = self.mix_specs[0][0] if len(self.mix_specs) == 1 else []
         self.mix_frac = mix_frac
 
     def _stream(self, shards: list[str], rng: random.Random, wid: int):
@@ -682,10 +717,21 @@ class PossibleClips(torch.utils.data.IterableDataset):
         if not mine:
             raise RuntimeError(f"worker {wid} has no shards ({len(self.shards)} shards, {nw} workers)")
         main = self._stream(mine, rng, wid)
-        mix = self._stream(self.mix_shards, random.Random(self.seed * 1000 + wid + 500), wid) if self.mix_shards else None
+        mix_iters = [
+            (self._stream(sh, random.Random(self.seed * 1000 + wid + 500 * (i + 1)), wid), fr)
+            for i, (sh, fr) in enumerate(self.mix_specs)
+        ]
         buf = []
         while True:
-            src = mix if (mix is not None and rng.random() < self.mix_frac) else main
+            src = main
+            if mix_iters:
+                u = rng.random()
+                cum = 0.0
+                for it_m, fr in mix_iters:
+                    cum += fr
+                    if u < cum:
+                        src = it_m
+                        break
             buf.append(next(src))
             if len(buf) >= self.buffer:
                 yield buf.pop(rng.randrange(len(buf)))

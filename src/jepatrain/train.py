@@ -28,7 +28,7 @@ import torch.nn.functional as F
 from jepaeval.guard import ComputeGuard
 from jepaeval.vjepa import IMAGENET_MEAN, IMAGENET_STD
 
-from .data import PossibleClips, heldout_res
+from .data import PossibleClips, heldout_res, parse_mix_specs
 from .evaluate import TrainedSurprise, evaluate_all
 from .model import Encoder, Predictor
 
@@ -230,9 +230,10 @@ def main():
     ap.add_argument("--early-data", default=None,
                     help="curriculum: train on this data for the first --early-steps steps, then on --data")
     ap.add_argument("--early-steps", type=int, default=0)
-    ap.add_argument("--mix-data", default=None, help="also draw training clips from this dataset (small; every loader "
-                    "worker reads all of it)")
-    ap.add_argument("--mix-frac", type=float, default=0.0, help="share of clips drawn from --mix-data, per sample")
+    ap.add_argument("--mix-data", default=None, help="also draw training clips from this dataset or comma-separated "
+                    "datasets (small; every loader worker reads all of it)")
+    ap.add_argument("--mix-frac", type=str, default="0", help="share(s) of clips drawn from --mix-data (float or "
+                    "comma-separated list matching --mix-data)")
     ap.add_argument("--init-ckpt", default=None,
                     help="fine-tune: start enc/pred/tgt (and the mask head) from this full ckpt_*.pt, with a fresh "
                          "optimizer and schedule from step 0 (ignored once the run has its own checkpoint)")
@@ -308,8 +309,16 @@ def main():
         raise SystemExit("--allow-unlabelled cannot be combined with --mask-negatives clean (cross-clip contrast)")
     if bool(a.early_data) != bool(a.early_steps) or not 0 <= a.early_steps < a.steps:
         raise SystemExit("--early-data and --early-steps go together, with 0 < --early-steps < --steps")
-    if bool(a.mix_data) != (a.mix_frac > 0) or not 0 <= a.mix_frac < 1:
-        raise SystemExit("--mix-data and 0 < --mix-frac < 1 go together")
+    try:
+        mix_specs = parse_mix_specs(a.mix_data, a.mix_frac)
+    except ValueError as e:
+        raise SystemExit(f"invalid --mix-data/--mix-frac: {e}") from e
+    if len(mix_specs) == 0:
+        a.mix_frac = 0.0
+    elif len(mix_specs) == 1:
+        a.mix_frac = mix_specs[0][1]
+    else:
+        a.mix_frac = [f for _, f in mix_specs]
     if a.mix_data and a.early_data:
         raise SystemExit("--mix-data with a curriculum is not supported")
     if a.p_slot0 < 0 or a.p_slot6 < 0 or a.p_slot0 + a.p_slot6 > 1.0:

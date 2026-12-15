@@ -132,6 +132,9 @@ def test_stage4_phys_and_sym_invariants():
 
     s2p = render_sym2phys_eval(41, "-", 5, 3, size_mode="size_opposed", font_split="B")
     assert s2p["eq_ctx"].shape == (8, 4, 128, 128, 3) and s2p["box_candidates"].shape == (8, 128, 128, 3)
+    assert s2p["s0_frame"].shape == (128, 128, 3)
+    assert s2p["digit_1_frame"].shape == (128, 128, 3) and s2p["digit_2_frame"].shape == (128, 128, 3)
+    assert s2p["sign_candidates"].shape == (8, 128, 128, 3)
 
 
 def test_stage4_train_datasets_invariants(tmp_path, monkeypatch):
@@ -140,14 +143,14 @@ def test_stage4_train_datasets_invariants(tmp_path, monkeypatch):
     font_a_set = set(FONT_A_FILES)
     for arm_kind, base_seed in (("grounded_ordered", 900_000), ("homesign", 910_000), ("direct_eq", 920_000)):
         out_dir = str(tmp_path / arm_kind)
-        man = _generate_train_wds(out_dir, arm_kind, base_seed, base_seed + 24, workers=4)
-        assert man["total"] == 24
+        man = _generate_train_wds(out_dir, arm_kind, base_seed, base_seed + 40, workers=4)
+        assert man["total"] == 40
         shards = sorted(glob.glob(os.path.join(out_dir, "train", "possible", "shard-*.tar")))
         assert shards
-        seen = []
+        metas = []
         for s in wds.WebDataset(shards, shardshuffle=False):
             meta = json.loads(s["meta.json"])
-            seen.append(meta["kind"])
+            metas.append(meta)
             with np.load(io.BytesIO(s["clip.npz"])) as z:
                 assert z["frames"].shape == (32, 128, 128, 3)
             if meta["kind"] in ("phys_arith", "sym_arith", "direct_eq"):
@@ -155,8 +158,22 @@ def test_stage4_train_datasets_invariants(tmp_path, monkeypatch):
                 assert meta["a"] <= 6 and meta["b"] <= 6 and meta["c"] <= 6
             if arm_kind == "direct_eq":
                 assert meta["kind"] == "direct_eq" and meta["n_objects"] == 0 and meta["sign_always_zero"] is True
-        if arm_kind != "direct_eq":
-            assert set(seen) == {"phys_arith", "sym_arith", "list_bwd"}
+        seen = {m["kind"] for m in metas}
+        if arm_kind == "direct_eq":
+            assert sum(1 for m in metas if m["op"] == "+") == 20
+            assert sum(1 for m in metas if m["op"] == "-") == 20
+        else:
+            assert seen == {"phys_arith", "sym_arith", "list_bwd", "list_fwd"}
+            pa = [m for m in metas if m["kind"] == "phys_arith"]
+            sa = [m for m in metas if m["kind"] == "sym_arith"]
+            assert sum(1 for m in pa if m["op"] == "+") == 7 and sum(1 for m in pa if m["op"] == "-") == 7
+            for op in ("+", "-"):
+                assert {m["with_glyph"] for m in pa if m["op"] == op} == {True, False}
+            assert sum(1 for m in sa if m["op"] == "+") == 9 and sum(1 for m in sa if m["op"] == "-") == 9
+            for op in ("+", "-"):
+                assert {m["mode"] for m in sa if m["op"] == op} == {"pure", "counton"}
+            assert sum(1 for m in metas if m["kind"] == "list_bwd") == 6
+            assert sum(1 for m in metas if m["kind"] == "list_fwd") == 2
 
 
 def test_stage4_eval_tar_audit_and_smoke(tmp_path):
@@ -184,7 +201,13 @@ def test_stage4_eval_tar_audit_and_smoke(tmp_path):
     assert set(sb) == {"oneshot_direct", "oneshot_chain", "counton_trace_direct", "counton_trace_chain", "self_rollout"}
     assert "unseen_add_78_core" in sb["self_rollout"]
     assert set(smoke["E_PhysArith"]) == {"phys2sign", "phys2sym_chain"}
-    assert set(smoke["E_Sym2Phys"]) == {"sym2phys_static_bayes_centered", "sym2phys_static_bayes_margin"}
+    for gk in ("trained_add", "trained_sub", "heldout_add", "heldout_sub"):
+        assert gk in smoke["E_PhysArith"]["phys2sign"]["routine"]
+    assert set(smoke["E_Sym2Phys"]) == {
+        "sym2phys_static_bayes_centered", "sym2phys_static_bayes_margin",
+        "sym2phys_rollout_bayes_centered", "sym2phys_rollout_bayes_margin",
+        "sym2phys_rollout_eq_exact",
+    }
     assert set(smoke["E_Retention"]) == {"list_fwd", "list_bwd", "S2G_B", "G2S_B"}
 
 

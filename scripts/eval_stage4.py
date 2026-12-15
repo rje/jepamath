@@ -294,7 +294,11 @@ def evaluate_stage4(args) -> dict:
                 phys_buckets["phys2sym_chain"][mode_name].append(sc_c)
 
         phys_groups = [
+            ("trained_add", lambda r: r["group"] == "trained_add"),
+            ("trained_sub", lambda r: r["group"] == "trained_sub"),
             ("trained", lambda r: r["group"] in ("trained_add", "trained_sub")),
+            ("heldout_add", lambda r: r["group"] == "heldout_add"),
+            ("heldout_sub", lambda r: r["group"] == "heldout_sub"),
             ("heldout", lambda r: r["group"] in ("heldout_add", "heldout_sub")),
             ("unseen_add_78", lambda r: r["group"] == "unseen_add_78"),
             ("unseen_sub_78", lambda r: r["group"] == "unseen_sub_78"),
@@ -311,6 +315,7 @@ def evaluate_stage4(args) -> dict:
 
         # 3. E_Sym2Phys (Font_B)
         s2p_bc, s2p_bm = [], []
+        s2p_rbc, s2p_rbm, s2p_roll_eq_hits = [], [], []
         for row in s2p_items:
             d = reader.load(row["file"])
             true_c = int(row["c"])
@@ -324,10 +329,57 @@ def evaluate_stage4(args) -> dict:
             c_cent, c_marg = bayes_given_energies(M_s2p, true_c)
             s2p_bc.append(_record_egiven_row(c_cent, true_c, row["size_mode"], opp_idxs))
             s2p_bm.append(_record_egiven_row(c_marg, true_c, row["size_mode"], opp_idxs))
-        result["E_Sym2Phys"] = {
+
+            if "sign_candidates" in d and "digit_1_frame" in d:
+                s_cands = _expand_cands(d["sign_candidates"], 8)
+                s0_fr, s_cands_raw = d["s0_frame"], d["sign_candidates"]
+                d1, d2 = d["digit_1_frame"], d["digit_2_frame"]
+                P_roll_list = []
+                for j in range(8):
+                    eq_j = d["eq_ctx"][j]
+                    es_a = _score_candidates([("a", _tile_frame(eq_j[0], 16), 4)], s_cands, sm, enc, tgt, pred, mean, std, args.device)["a"]["tok"]
+                    es_b = _score_candidates([("b", _tile_frame(eq_j[2], 16), 4)], s_cands, sm, enc, tgt, pred, mean, std, args.device)["b"]["tok"]
+                    a_hat = int(np.argmin(es_a)) + 1
+                    b_hat = int(np.argmin(es_b)) + 1
+                    op_probe_j = np.concatenate([
+                        _tile_frame(d2, 4), _tile_frame(eq_j[1], 4), _tile_frame(d1, 4), _tile_frame(eq_j[3], 12),
+                    ], axis=0)
+                    es_op = _score_candidates([("op", op_probe_j, 6)], s_cands, sm, enc, tgt, pred, mean, std, args.device)["op"]["tok"]
+                    op_hat = "+" if float(es_op[2]) < float(es_op[0]) else "-"
+                    if op_hat == "+":
+                        hist = [a_hat - 1, a_hat] if a_hat > 1 else [a_hat]
+                    else:
+                        hist = [a_hat + 1, a_hat] if a_hat < 8 else [a_hat]
+                    P_last_tok = None
+                    for step_i in range(b_hat):
+                        tail = hist[-6:]
+                        pad = [s0_fr] * (6 - len(tail)) + [s_cands_raw[k - 1] for k in tail]
+                        roll_clip = np.concatenate([_tile_frame(f, 4) for f in pad], axis=0)
+                        es_step = _score_candidates([("st", roll_clip, 6)], s_cands, sm, enc, tgt, pred, mean, std, args.device)["st"]["tok"]
+                        if step_i == b_hat - 1:
+                            P_last_tok, _ = _predict_slots67(roll_clip, 6, sm, enc, pred, mean, std, args.device)
+                        hist.append(int(np.argmin(es_step)) + 1)
+                    P_roll_list.append(P_last_tok)
+                    if j == true_c - 1:
+                        s2p_roll_eq_hits.append(1.0 if int(hist[-1]) == true_c else 0.0)
+                P_roll_tok = torch.cat(P_roll_list, dim=0)
+                assert P_roll_tok.shape == P_box_tok.shape, (P_roll_tok.shape, P_box_tok.shape)
+                M_roll = (P_box_tok.unsqueeze(1) - P_roll_tok.unsqueeze(0)).pow(2).mean(dim=(2, 3)).cpu().numpy().astype(np.float64)
+                rc_cent, rc_marg = bayes_given_energies(M_roll, true_c)
+                s2p_rbc.append(_record_egiven_row(rc_cent, true_c, row["size_mode"], opp_idxs))
+                s2p_rbm.append(_record_egiven_row(rc_marg, true_c, row["size_mode"], opp_idxs))
+
+        s2p_out: dict = {
             "sym2phys_static_bayes_centered": _summarize_egiven(s2p_bc, args.boot),
             "sym2phys_static_bayes_margin": _summarize_egiven(s2p_bm, args.boot),
         }
+        if s2p_rbc:
+            s2p_out.update({
+                "sym2phys_rollout_bayes_centered": _summarize_egiven(s2p_rbc, args.boot),
+                "sym2phys_rollout_bayes_margin": _summarize_egiven(s2p_rbm, args.boot),
+                "sym2phys_rollout_eq_exact": float(np.mean(s2p_roll_eq_hits)),
+            })
+        result["E_Sym2Phys"] = s2p_out
 
         # 4. E_Retention
         ret_buckets: dict[str, list[dict]] = {"list_fwd": [], "list_bwd": [], "S2G_B": [], "G2S_B": []}
@@ -411,9 +463,10 @@ def main():
         r_ug = sb["self_rollout"]["unseen_add_78_core"]["glyph_exact"]
         pa = res["E_PhysArith"]["phys2sym_chain"]["routine"]["overall"]["exact"]
         s2p = res["E_Sym2Phys"]["sym2phys_static_bayes_centered"]["N_1_6"]["exact"]
+        s2p_r = res["E_Sym2Phys"].get("sym2phys_rollout_bayes_centered", {}).get("N_1_6", {}).get("exact", float("nan"))
         print(f"[stage4-eval {res['name']} step={res['step']}] "
               f"Sym(B held_ch={ha_ch:.3f},u78_ch={u78_ch:.3f},roll_held={r_ha:.3f},roll_u78_s={r_u78:.3f}/g={r_ug:.3f}) | "
-              f"Phys2Sym={pa:.3f} Sym2Phys(1-6)={s2p:.3f} in {res['elapsed_s']:.1f}s")
+              f"Phys2Sym={pa:.3f} Sym2Phys(1-6)={s2p:.3f} Sym2Phys_roll(1-6)={s2p_r:.3f} in {res['elapsed_s']:.1f}s")
 
 
 if __name__ == "__main__":

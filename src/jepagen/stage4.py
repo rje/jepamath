@@ -114,6 +114,11 @@ def _list_sequence_bwd(
         sched.append((6.0, 8.0 if force_tail_slots67 else 7.0, seq[-1]))
         return sched, {"seq": seq, "start_slot": start_slot, "target_end": target_end}
 
+    # Training mode: uniform coverage of transitions S_k -> S_{k-1}; 15% reinforce ordered 8 -> 7 boundary
+    if ordered and rng.random() < 0.15:
+        seq = [8, 7]
+        sched = [(5.0, 6.0, 8), (6.0, 8.0, 7)]
+        return sched, {"seq": seq, "start_slot": 5, "length": 2, "boundary_87": True}
     L = int(rng.integers(2, 9))
     start_val = ((seed + int(rng.integers(0, 8))) % (9 - L)) + L
     if ordered:
@@ -144,7 +149,7 @@ def render_list_bwd_episode(
     scene, phys = sample_sym_scene(rng, CFG)
     sched, info = _list_sequence_bwd(rng, seed, ordered, target_end=target_end, force_tail_slots67=force_tail_slots67)
 
-    use_bg = (target_end is None) and allow_bg_objects and (rng.random() < 0.5)
+    use_bg = (target_end is None) and allow_bg_objects and (not info.get("boundary_87")) and (rng.random() < 0.5)
     if use_bg and sched and sched[0][0] > 0.0:
         sched = [(0.0, sched[0][1], sched[0][2]), *sched[1:]]
         info = {**info, "start_slot": 0}
@@ -469,27 +474,29 @@ def render_sym_arith_episode(
 
 
 def _render_eq_ctx_slots(scene, phys, tex: dict[int, np.ndarray],
-                         oct_eqs: list[tuple[Literal["+", "-"], int, int]]) -> np.ndarray:
-    """Render compact [8, 4, H, W, 3] slot frames (a, op, b, =) for 8 equations on one empty scene."""
+                         oct_eqs: list[tuple[Literal["+", "-"], int, int]]) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Render compact [8, 4, H, W, 3] slot frames (a, op, b, =) plus neutral/1/2 frames for 8 equations."""
     r = SymWorldRenderer(scene, [], phys, cfg=CFG, show_glyph_plaque=True, glyph_textures=tex)
     try:
         r.set_sign(0)
         r.d.mocap_pos[r.claw_mocap] = phys.claw_home
-        # Pre-render the 12 glyphs (1..11) on this empty scene once and index per equation
+        # Pre-render G_0/1/2 plus every glyph used by oct_eqs (1..11) on this empty scene once
         glyph_imgs: dict[int, np.ndarray] = {}
+        needed = [0, 1, 2]
         for op_i, a_i, b_i in oct_eqs:
             op_gid = GLYPH_PLUS if op_i == "+" else GLYPH_MINUS
-            for gid in (a_i, op_gid, b_i, GLYPH_EQ):
-                if gid not in glyph_imgs:
-                    r.set_glyph(gid)
-                    mujoco.mj_forward(r.m, r.d)
-                    rgb, _ = r.render_frame()
-                    glyph_imgs[gid] = rgb
+            needed.extend((a_i, op_gid, b_i, GLYPH_EQ))
+        for gid in needed:
+            if gid not in glyph_imgs:
+                r.set_glyph(gid)
+                mujoco.mj_forward(r.m, r.d)
+                rgb, _ = r.render_frame()
+                glyph_imgs[gid] = rgb
         out = []
         for op_i, a_i, b_i in oct_eqs:
             op_gid = GLYPH_PLUS if op_i == "+" else GLYPH_MINUS
             out.append(np.stack([glyph_imgs[a_i], glyph_imgs[op_gid], glyph_imgs[b_i], glyph_imgs[GLYPH_EQ]], axis=0))
-        return np.stack(out)
+        return np.stack(out), glyph_imgs[0], glyph_imgs[1], glyph_imgs[2]
     finally:
         r.close()
 
@@ -536,7 +543,8 @@ def render_sym2phys_eval(
 
         oct_eqs = list(EQ_OCTUPLE_BASE)
         oct_eqs[c - 1] = (op, a, b)
-        eq_ctx = _render_eq_ctx_slots(scene, phys, tex, oct_eqs)
+        eq_ctx, s0_frame, digit_1_frame, digit_2_frame = _render_eq_ctx_slots(scene, phys, tex, oct_eqs)
+        sign_cands = render_sign_candidates(scene, [], phys, cfg=CFG)[:, 0]
 
         obj_by_id = {o.id: o for o in objs}
         cand_list: list[list[ObjectSpec]] = []
@@ -554,7 +562,8 @@ def render_sym2phys_eval(
             "seed": seed, "op": op, "a": a, "b": b, "c": c, "size_mode": size_mode,
             "font_split": font_split, "font_file": style["font_file"],
             "frames_eq": fr_eq[:24], "eq_ctx": eq_ctx,
-            "box_candidates": box_cands[:, 0],
+            "s0_frame": s0_frame, "digit_1_frame": digit_1_frame, "digit_2_frame": digit_2_frame,
+            "sign_candidates": sign_cands, "box_candidates": box_cands[:, 0],
             "box_tokens": tray_token_mask(scene.camera, scene.box),
             "sign_tokens": sign_token_mask(scene.camera),
             "glyph_tokens": glyph_token_mask(scene.camera),
@@ -583,13 +592,14 @@ def _worker_train(task: tuple[str, int, int]) -> tuple[int, bytes, dict]:
                 }
 
             ordered = arm_kind == "grounded_ordered"
-            # Stratified 20-clip mix: 7/20 (35%) phys_arith, 9/20 (45%) sym_arith, 4/20 (20%) list_bwd
-            slot = idx % 20
+            # Stratified 20-clip mix: 7/20 (35%) phys_arith, 9/20 (45%) sym_arith, 3/20 (15%) list_bwd, 1/20 (5%) list_fwd
+            block, slot = idx // 20, idx % 20
             if slot < 7:
-                op = "+" if (idx + slot) % 2 == 0 else "-"
+                p_idx = block * 7 + slot
+                op = "+" if (p_idx % 2 == 0) else "-"
                 pairs = TRAIN_ADD if op == "+" else TRAIN_SUB
                 a, b = pairs[int(rng.integers(0, len(pairs)))]
-                with_glyph = bool((idx // 20) % 2 == 0)
+                with_glyph = bool((p_idx // 2) % 2 == 0)
                 nohint = rng.random() < 0.30
                 u_sz = rng.random()
                 smode: Literal["area_matched", "size_opposed", "size_matched"] = (
@@ -605,10 +615,11 @@ def _worker_train(task: tuple[str, int, int]) -> tuple[int, bytes, dict]:
                     "ordered": ordered, "font_split": "A", "font_file": meta["font_file"], "retries": salt,
                 }
             if slot < 16:
-                op = "+" if (idx + slot) % 2 == 0 else "-"
+                s_idx = block * 9 + (slot - 7)
+                op = "+" if (s_idx % 2 == 0) else "-"
                 pairs = TRAIN_ADD if op == "+" else TRAIN_SUB
                 a, b = pairs[int(rng.integers(0, len(pairs)))]
-                sym_mode: Literal["pure", "counton"] = "pure" if (idx // 20) % 2 == 0 else "counton"
+                sym_mode: Literal["pure", "counton"] = "pure" if ((s_idx // 2) % 2 == 0) else "counton"
                 fr, meta = render_sym_arith_episode(
                     s_eff, op=op, a=a, b=b, ordered=ordered, font_split="A", mode=sym_mode, direct_no_sign=False,
                 )
@@ -617,9 +628,14 @@ def _worker_train(task: tuple[str, int, int]) -> tuple[int, bytes, dict]:
                     "mode": sym_mode, "ordered": ordered, "n_objects": 0,
                     "font_split": "A", "font_file": meta["font_file"], "retries": salt,
                 }
-            fr, meta = render_list_bwd_episode(s_eff, ordered=ordered, allow_bg_objects=True)
+            if slot < 19:
+                fr, meta = render_list_bwd_episode(s_eff, ordered=ordered, allow_bg_objects=True)
+                return seed, _pack_frames(fr), {
+                    "kind": "list_bwd", "ordered": ordered, "seq": meta["seq"], "retries": salt,
+                }
+            fr, meta = render_list_episode(s_eff, ordered=ordered, allow_bg_objects=True)
             return seed, _pack_frames(fr), {
-                "kind": "list_bwd", "ordered": ordered, "seq": meta["seq"], "retries": salt,
+                "kind": "list_fwd", "ordered": ordered, "seq": meta["seq"], "retries": salt,
             }
         except RuntimeError:
             continue
@@ -892,8 +908,11 @@ def generate_eval(out_eval: str, eval_seed_start: int, workers: int, eval_scale:
                 })
             elif sub == "esym2phys":
                 np.savez_compressed(
-                    buf, frames_eq=data["frames_eq"], eq_ctx=data["eq_ctx"], box_candidates=data["box_candidates"],
-                    box_tokens=data["box_tokens"], sign_tokens=data["sign_tokens"], glyph_tokens=data["glyph_tokens"],
+                    buf, frames_eq=data["frames_eq"], eq_ctx=data["eq_ctx"],
+                    s0_frame=data["s0_frame"], digit_1_frame=data["digit_1_frame"],
+                    digit_2_frame=data["digit_2_frame"], sign_candidates=data["sign_candidates"],
+                    box_candidates=data["box_candidates"], box_tokens=data["box_tokens"],
+                    sign_tokens=data["sign_tokens"], glyph_tokens=data["glyph_tokens"],
                 )
                 meta_row.update({
                     "group": data["group"], "op": data["op"], "a": int(data["a"]), "b": int(data["b"]), "c": int(data["c"]),

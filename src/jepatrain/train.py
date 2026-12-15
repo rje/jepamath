@@ -450,7 +450,7 @@ def main():
 
     if a.placement_data and (step == 0 or step in placement_steps):
         placement_eval()
-    if step == 0 or (a.placement_data and step == a.steps and not os.path.exists(os.path.join(a.out, f"weights_{step:06d}.pt"))):
+    if (step == 0 or step % a.eval_every == 0 or step == a.steps) and not os.path.exists(os.path.join(a.out, f"weights_{step:06d}.pt")):
         do_eval()
     enc.train(); pred.train()
     while step < a.steps:
@@ -552,12 +552,12 @@ def main():
             t_last, acc = now, {}
             logf.write(json.dumps(rec) + "\n"); logf.flush()
             print(f"[train] {json.dumps(rec)}", flush=True)  # every log: cloudrun reads progress from stdout
-        if step % a.ckpt_every == 0 or step % a.eval_every == 0 or step == a.steps:
-            save_ckpt()
         if a.placement_data and step in placement_steps:
             placement_eval()
         if step % a.eval_every == 0 or step == a.steps:
             do_eval()
+        if step % a.ckpt_every == 0 or step % a.eval_every == 0 or step == a.steps:
+            save_ckpt()
     faulthandler.cancel_dump_traceback_later()
     print(f"[train] finished at step {step}", flush=True)
 

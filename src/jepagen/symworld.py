@@ -59,6 +59,15 @@ GLYPH_TEX_SIZE = 64
 GLYPH_TARGET_INK = 0.24
 GLYPH_BG_RGBA = (0.94, 0.94, 0.96, 1.0)
 GLYPH_INK_RGB = (0.04, 0.05, 0.08)
+GLYPH_PLUS = 9
+GLYPH_MINUS = 10
+GLYPH_EQ = 11
+GLYPH_CHAR_MAP: dict[int, str] = {
+    **{k: str(k) for k in range(1, 9)},
+    GLYPH_PLUS: "+",
+    GLYPH_MINUS: "-",  # ASCII '-' only; cmss10/cmtt10/cmr10 render '\u2212' as tofu
+    GLYPH_EQ: "=",
+}
 
 from .glyph_fonts import FONT_A_FILES, FONT_B_FILES
 
@@ -184,19 +193,20 @@ def render_glyph_texture(
     ink_rgb: tuple[float, float, float] = GLYPH_INK_RGB,
     bg_rgb: tuple[float, float, float] = GLYPH_BG_RGBA[:3],
 ) -> np.ndarray:
-    """Render an equal-ink uint8 [size, size, 3] RGB card texture for digit 0 (blank) or 1..8 via SDF."""
-    if not 0 <= digit <= 8:
-        raise ValueError(f"digit must be in 0..8, got {digit}")
+    """Render an equal-ink uint8 [size, size, 3] RGB card texture for 0 (blank) or 1..11 (digits & ops) via SDF."""
+    if not 0 <= digit <= 11:
+        raise ValueError(f"digit must be in 0..11, got {digit}")
     bg_u8 = np.clip(np.asarray(bg_rgb, dtype=np.float32) * 255.0, 0.0, 255.0)
     if digit == 0:
         return np.broadcast_to(bg_u8.round().astype(np.uint8)[None, None], (size, size, 3)).copy()
 
+    glyph_str = GLYPH_CHAR_MAP[digit]
     fpath = _resolve_font_path(font_file)
     ov = size * 4
     img = Image.new("L", (ov, ov), 0)
     draw = ImageDraw.Draw(img)
     font = ImageFont.truetype(fpath, max(16, int(round(ov * 0.75))))
-    draw.text((ov // 2, ov // 2), str(digit), fill=255, font=font, anchor="mm")
+    draw.text((ov // 2, ov // 2), glyph_str, fill=255, font=font, anchor="mm")
     bbox = img.getbbox()
     if bbox is None:
         raise RuntimeError(f"empty glyph raster for digit={digit} font={font_file}")
@@ -263,8 +273,10 @@ def sample_glyph_style(rng: np.random.Generator, font_split: Literal["A", "B"] =
 
 
 def make_glyph_textures(style: dict, size: int = GLYPH_TEX_SIZE,
-                        target_ink: float = GLYPH_TARGET_INK) -> dict[int, np.ndarray]:
-    """Build 0..8 textures sharing one glyph style so all 8 digits in a scene have matched stroke/font."""
+                        target_ink: float = GLYPH_TARGET_INK,
+                        include_ops: bool = False) -> dict[int, np.ndarray]:
+    """Build 0..8 (or 0..11 with +, -, =) textures sharing one glyph style so all symbols match stroke/font."""
+    n_syms = 12 if include_ops else 9
     return {
         k: render_glyph_texture(
             digit=k,
@@ -276,7 +288,7 @@ def make_glyph_textures(style: dict, size: int = GLYPH_TEX_SIZE,
             shift_xy=tuple(style.get("shift_xy", (0.0, 0.0))),
             ink_rgb=tuple(style.get("ink_rgb", GLYPH_INK_RGB)),
         )
-        for k in range(9)
+        for k in range(n_syms)
     }
 
 
@@ -567,7 +579,7 @@ def _tray_xml(tr: Tray) -> str:
 
 
 def build_sym_mjcf(scene: Scene, objects: list[ObjectSpec], physics: Physics, clip: Clip,
-                   show_glyph_plaque: bool = False) -> str:
+                   show_glyph_plaque: bool = False, n_glyph_faces: int = 9) -> str:
     lights = "\n".join(
         f'<light directional="true" pos="{_f(l.pos)}" dir="{_f(l.dir)}" diffuse="{_f(l.diffuse)}" '
         f'specular="0 0 0" castshadow="{"true" if l.castshadow else "false"}"/>' for l in scene.lights
@@ -608,13 +620,13 @@ def build_sym_mjcf(scene: Scene, objects: list[ObjectSpec], physics: Physics, cl
         glyph_assets_xml = "\n".join(
             f'<texture name="glyph_tex_{k}" type="2d" builtin="flat" rgb1="0.94 0.94 0.96" width="{GLYPH_TEX_SIZE}" height="{GLYPH_TEX_SIZE}"/>\n'
             f'<material name="glyph_mat_{k}" texture="glyph_tex_{k}" texuniform="false" rgba="1 1 1 1" specular="0" shininess="0" reflectance="0"/>'
-            for k in range(9)
+            for k in range(n_glyph_faces)
         )
         glyph_faces = "\n".join(
             f'<body name="glyph_face_{k}" mocap="true" pos="0 0 {RESERVE_Z - 0.5}" quat="{_f(plaque_q)}">'
             f'<geom name="glyph_face_{k}" type="box" size="{gx * 0.94} {gy * 0.94} 0.001" '
             f'material="glyph_mat_{k}" contype="0" conaffinity="0"/></body>'
-            for k in range(9)
+            for k in range(n_glyph_faces)
         )
         glyph_bodies_xml = (
             f'<body name="glyph_plaque" pos="{_f(GLYPH_CENTER)}" quat="{_f(plaque_q)}">\n'
@@ -701,8 +713,11 @@ class SymWorldRenderer:
         self.show_glyph_plaque = bool(show_glyph_plaque or glyph_schedule is not None)
         self.glyph_schedule = sorted(glyph_schedule or [], key=lambda x: x[0])
 
+        self.n_glyph_faces = max(9, max(glyph_textures) + 1) if glyph_textures else 9
+
         self.m = mujoco.MjModel.from_xml_string(
-            build_sym_mjcf(scene, objects, physics, self.clip, show_glyph_plaque=self.show_glyph_plaque)
+            build_sym_mjcf(scene, objects, physics, self.clip,
+                           show_glyph_plaque=self.show_glyph_plaque, n_glyph_faces=self.n_glyph_faces)
         )
         self.d = mujoco.MjData(self.m)
         self.obj_body = {o.id: mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_BODY, f"obj{o.id}") for o in objects}
@@ -733,7 +748,7 @@ class SymWorldRenderer:
                 {"font_file": FONT_A_FILES[0]}
             )
             lut[mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_GEOM, "glyph_plaque")] = SEG_GLYPH
-            for k in range(9):
+            for k in range(self.n_glyph_faces):
                 self.glyph_mocap.append(
                     self.m.body_mocapid[mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_BODY, f"glyph_face_{k}")]
                 )
@@ -847,8 +862,8 @@ class SymWorldRenderer:
     def set_glyph(self, glyph_id: int) -> None:
         if not self.show_glyph_plaque:
             return
-        if not 0 <= glyph_id <= 8:
-            raise ValueError(f"glyph_id must be in 0..8, got {glyph_id}")
+        if not 0 <= glyph_id < len(self.glyph_mocap):
+            raise ValueError(f"glyph_id must be in 0..{len(self.glyph_mocap) - 1}, got {glyph_id}")
         for k, mid in enumerate(self.glyph_mocap):
             if k == glyph_id:
                 self.d.mocap_pos[mid] = self._glyph_active_pos
@@ -928,38 +943,40 @@ def render_sign_candidates(scene: Scene, objects: list[ObjectSpec], physics: Phy
 
 
 def measure_glyph_ink_and_l2(
-    cands_0_to_8: np.ndarray,
+    cands_0_to_n: np.ndarray,
     plaque_mask: np.ndarray,
     token_px_mask: np.ndarray,
 ) -> tuple[list[float], float, float]:
-    """Measure normalized continuous ink fraction per digit 1..8 and min pairwise L2 (token & plaque regions).
+    """Measure normalized continuous ink fraction per symbol 1..n-1 and min pairwise L2 (token & plaque regions).
 
-    `cands_0_to_8` accepts [9, H, W, 3] (index 0 = blank card G_0, 1..8 = digits) or 5D [9, T, H, W, 3].
+    `cands_0_to_n` accepts [n, H, W, 3] (n >= 9; index 0 = blank card G_0, 1..n-1 = symbols) or 5D [n, T, H, W, 3].
     Dividing continuous darkness by `plaque_mask.sum()` removes camera-distance scaling across scenes.
     """
-    imgs = cands_0_to_8[:, 0] if cands_0_to_8.ndim == 5 else cands_0_to_8
-    if imgs.shape[0] != 9:
-        raise ValueError(f"expected 9 cards (G_0..G_8), got shape {imgs.shape}")
+    imgs = cands_0_to_n[:, 0] if cands_0_to_n.ndim == 5 else cands_0_to_n
+    n = int(imgs.shape[0])
+    if n < 9:
+        raise ValueError(f"expected at least 9 cards (G_0..G_8), got shape {imgs.shape}")
     bg_lum = float(imgs[0, plaque_mask].mean())
-    fg_min = float(min(np.percentile(imgs[k, plaque_mask].mean(-1), 2) for k in range(1, 9)))
+    fg_min = float(min(np.percentile(imgs[k, plaque_mask].mean(-1), 2) for k in range(1, n)))
     denom = max(1.0, bg_lum - fg_min)
     plq_area = float(max(1, int(plaque_mask.sum())))
 
     ink_fracs: list[float] = []
-    for k in range(1, 9):
+    for k in range(1, n):
         lum = imgs[k, plaque_mask].mean(-1)
         darkness = np.clip((bg_lum - lum) / denom, 0.0, 1.0).sum()
         ink_fracs.append(float(darkness) / plq_area)
 
     ft = imgs[1:, token_px_mask].astype(np.float32) / 255.0
     fp = imgs[1:, plaque_mask].astype(np.float32) / 255.0
+    n_fg = n - 1
     min_l2_tok = min(
         float(np.sqrt(np.mean((ft[i] - ft[j]) ** 2)))
-        for i in range(8) for j in range(i + 1, 8)
+        for i in range(n_fg) for j in range(i + 1, n_fg)
     )
     min_l2_plq = min(
         float(np.sqrt(np.mean((fp[i] - fp[j]) ** 2)))
-        for i in range(8) for j in range(i + 1, 8)
+        for i in range(n_fg) for j in range(i + 1, n_fg)
     )
     return ink_fracs, min_l2_tok, min_l2_plq
 
@@ -1009,38 +1026,40 @@ def render_glyph_candidates(scene: Scene, objects: list[ObjectSpec], physics: Ph
 
 
 def measure_glyph_ink_and_l2(
-    cands_0_to_8: np.ndarray,
+    cands_0_to_n: np.ndarray,
     plaque_mask: np.ndarray,
     token_px_mask: np.ndarray,
 ) -> tuple[list[float], float, float]:
-    """Measure normalized continuous ink fraction per digit 1..8 and min pairwise L2 (token & plaque regions).
+    """Measure normalized continuous ink fraction per symbol 1..n-1 and min pairwise L2 (token & plaque regions).
 
-    `cands_0_to_8` accepts [9, H, W, 3] (index 0 = blank card G_0, 1..8 = digits) or 5D [9, T, H, W, 3].
+    `cands_0_to_n` accepts [n, H, W, 3] (n >= 9; index 0 = blank card G_0, 1..n-1 = symbols) or 5D [n, T, H, W, 3].
     Dividing continuous darkness by `plaque_mask.sum()` removes camera-distance scaling across scenes.
     """
-    imgs = cands_0_to_8[:, 0] if cands_0_to_8.ndim == 5 else cands_0_to_8
-    if imgs.shape[0] != 9:
-        raise ValueError(f"expected 9 cards (G_0..G_8), got shape {imgs.shape}")
+    imgs = cands_0_to_n[:, 0] if cands_0_to_n.ndim == 5 else cands_0_to_n
+    n = int(imgs.shape[0])
+    if n < 9:
+        raise ValueError(f"expected at least 9 cards (G_0..G_8), got shape {imgs.shape}")
     bg_lum = float(imgs[0, plaque_mask].mean())
-    fg_min = float(min(np.percentile(imgs[k, plaque_mask].mean(-1), 2) for k in range(1, 9)))
+    fg_min = float(min(np.percentile(imgs[k, plaque_mask].mean(-1), 2) for k in range(1, n)))
     denom = max(1.0, bg_lum - fg_min)
     plq_area = float(max(1, int(plaque_mask.sum())))
 
     ink_fracs: list[float] = []
-    for k in range(1, 9):
+    for k in range(1, n):
         lum = imgs[k, plaque_mask].mean(-1)
         darkness = np.clip((bg_lum - lum) / denom, 0.0, 1.0).sum()
         ink_fracs.append(float(darkness) / plq_area)
 
     ft = imgs[1:, token_px_mask].astype(np.float32) / 255.0
     fp = imgs[1:, plaque_mask].astype(np.float32) / 255.0
+    n_fg = n - 1
     min_l2_tok = min(
         float(np.sqrt(np.mean((ft[i] - ft[j]) ** 2)))
-        for i in range(8) for j in range(i + 1, 8)
+        for i in range(n_fg) for j in range(i + 1, n_fg)
     )
     min_l2_plq = min(
         float(np.sqrt(np.mean((fp[i] - fp[j]) ** 2)))
-        for i in range(8) for j in range(i + 1, 8)
+        for i in range(n_fg) for j in range(i + 1, n_fg)
     )
     return ink_fracs, min_l2_tok, min_l2_plq
 
@@ -1068,37 +1087,39 @@ def render_glyph_ctx_clips(scene: Scene, physics: Physics, glyph_textures: dict[
 
 
 def measure_glyph_ink_and_l2(
-    cands_0_to_8: np.ndarray,
+    cands_0_to_n: np.ndarray,
     plaque_mask: np.ndarray,
     token_px_mask: np.ndarray,
 ) -> tuple[list[float], float, float]:
-    """Measure normalized continuous ink fraction per digit 1..8 and min pairwise L2 (token & plaque regions).
+    """Measure normalized continuous ink fraction per symbol 1..n-1 and min pairwise L2 (token & plaque regions).
 
-    `cands_0_to_8` accepts [9, H, W, 3] (index 0 = blank card G_0, 1..8 = digits) or 5D [9, T, H, W, 3].
+    `cands_0_to_n` accepts [n, H, W, 3] (n >= 9; index 0 = blank card G_0, 1..n-1 = symbols) or 5D [n, T, H, W, 3].
     Dividing continuous darkness by `plaque_mask.sum()` removes camera-distance scaling across scenes.
     """
-    imgs = cands_0_to_8[:, 0] if cands_0_to_8.ndim == 5 else cands_0_to_8
-    if imgs.shape[0] != 9:
-        raise ValueError(f"expected 9 cards (G_0..G_8), got shape {imgs.shape}")
+    imgs = cands_0_to_n[:, 0] if cands_0_to_n.ndim == 5 else cands_0_to_n
+    n = int(imgs.shape[0])
+    if n < 9:
+        raise ValueError(f"expected at least 9 cards (G_0..G_8), got shape {imgs.shape}")
     bg_lum = float(imgs[0, plaque_mask].mean())
-    fg_min = float(min(np.percentile(imgs[k, plaque_mask].mean(-1), 2) for k in range(1, 9)))
+    fg_min = float(min(np.percentile(imgs[k, plaque_mask].mean(-1), 2) for k in range(1, n)))
     denom = max(1.0, bg_lum - fg_min)
     plq_area = float(max(1, int(plaque_mask.sum())))
 
     ink_fracs: list[float] = []
-    for k in range(1, 9):
+    for k in range(1, n):
         lum = imgs[k, plaque_mask].mean(-1)
         darkness = np.clip((bg_lum - lum) / denom, 0.0, 1.0).sum()
         ink_fracs.append(float(darkness) / plq_area)
 
     ft = imgs[1:, token_px_mask].astype(np.float32) / 255.0
     fp = imgs[1:, plaque_mask].astype(np.float32) / 255.0
+    n_fg = n - 1
     min_l2_tok = min(
         float(np.sqrt(np.mean((ft[i] - ft[j]) ** 2)))
-        for i in range(8) for j in range(i + 1, 8)
+        for i in range(n_fg) for j in range(i + 1, n_fg)
     )
     min_l2_plq = min(
         float(np.sqrt(np.mean((fp[i] - fp[j]) ** 2)))
-        for i in range(8) for j in range(i + 1, 8)
+        for i in range(n_fg) for j in range(i + 1, n_fg)
     )
     return ink_fracs, min_l2_tok, min_l2_plq

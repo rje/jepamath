@@ -211,6 +211,8 @@ def test_stage3_eval_tar_audit_and_smoke(tmp_path):
     assert set(smoke["E_WrittenCount"]["Font_B"]) == {"latent_chain", "direct_1hop", "stage2_retain"}
     assert "latent_chain_bayes_centered" in smoke["E_WrittenGiveN"]["Font_B"]
     assert "latent_chain_counted_bayes_centered" in smoke["E_WrittenGiveN"]["Font_B"]
+    assert "latent_chain_counted_bayes_margin" in smoke["E_WrittenGiveN"]["Font_B"]
+    assert "latent_chain_counted_raw" not in smoke["E_WrittenGiveN"]["Font_B"]
     assert set(smoke["E_GlyphList"]) == {"latent_chain_list2glyph", "direct_1hop_glyph_list", "stage2_elist_retain"}
 
 

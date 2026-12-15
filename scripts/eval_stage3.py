@@ -205,9 +205,9 @@ def evaluate_stage3(args) -> dict:
         result["E_Sign2Glyph"] = _summarize_by_font(s2g_rows, args.boot, 100)
         result["E_Glyph2Sign"] = _summarize_by_font(g2s_rows, args.boot, 200)
 
-        # 2. E_WrittenCount (latent_chain, direct_1hop, stage2_retain) + cache Font-B pools for counted Give-N
+        # 2. E_WrittenCount (latent_chain, direct_1hop, stage2_retain) + cache Font-B chains for counted Give-N
         wc_res: dict[str, dict] = {}
-        fontb_count_cache: dict[tuple[str, int], list[tuple[torch.Tensor, torch.Tensor]]] = {}
+        fontb_count_cache: dict[tuple[str, int], list[np.ndarray]] = {}
         for fs in ("B", "A"):
             sub_items = [r for r in wc_items if r["font_split"] == fs]
             if not sub_items:
@@ -220,17 +220,16 @@ def evaluate_stage3(args) -> dict:
             for row in sub_items:
                 d = reader.load(row["file"])
                 sm, gm = d["sign_tokens"], d["glyph_tokens"]
-                P_g_tok, P_g_pool = _predict_slots67(_expand_cands(d["glyph_ctx"], 16), 4, sm, enc, pred, mean, std, args.device)
+                P_g_tok, _ = _predict_slots67(_expand_cands(d["glyph_ctx"], 16), 4, sm, enc, pred, mean, std, args.device)
 
-                P_rt_tok, P_rt_pool = _predict_slots67(d["frames"][:24], 6, sm, enc, pred, mean, std, args.device)
+                P_rt_tok, _ = _predict_slots67(d["frames"][:24], 6, sm, enc, pred, mean, std, args.device)
                 P_nh_tok, _ = _predict_slots67(d["frames_nohint"][:24], 6, sm, enc, pred, mean, std, args.device)
                 P_st_tok, _ = _predict_slots67(d["frames"][:4], 1, sm, enc, pred, mean, std, args.device)
 
-                if fs == "B":
-                    fontb_count_cache.setdefault((row["size_mode"], row["N"]), []).append((P_rt_pool, P_g_pool))
-
                 for m_name, P_x in (("routine", P_rt_tok), ("nohint", P_nh_tok), ("static", P_st_tok)):
                     es_chain = (P_x - P_g_tok).pow(2).mean(dim=(1, 2)).cpu().numpy()
+                    if fs == "B" and m_name == "routine":
+                        fontb_count_cache.setdefault((row["size_mode"], row["N"]), []).append(es_chain.astype(np.float64))
                     sc = _tie_scores(es_chain, row["N"], min_val=1)
                     sc["size_mode"] = row["size_mode"]
                     buckets["latent_chain"][m_name].append(sc)
@@ -300,23 +299,22 @@ def evaluate_stage3(args) -> dict:
 
             fs_out = {k: _summarize_egiven(v, args.boot) for k, v in rows_map.items()}
             if fs == "B":
-                c_raw_rows, c_bc_rows = [], []
+                c_bc_rows, c_bm_rows = [], []
                 for smode in ("area_matched", "size_opposed"):
                     counts_by_k = [fontb_count_cache.get((smode, k), []) for k in range(1, 9)]
                     n_oct = min((len(lst) for lst in counts_by_k), default=0)
                     for oct_i in range(n_oct):
-                        C_mat = torch.cat([counts_by_k[k][oct_i][0] for k in range(8)], dim=0)  # [8, 2, D]
+                        # Within-scene token-aligned 8x8 matrix: row i is counted video N=i+1 vs its own 8 glyph cards.
+                        M_cnt = np.stack([counts_by_k[k][oct_i] for k in range(8)], axis=0)
                         for q_idx in range(8):
                             true_n = q_idx + 1
                             opp_idxs = range(4, 8) if true_n <= 4 else range(0, 4)
-                            G_mat = counts_by_k[q_idx][oct_i][1]  # [8, 2, D]
-                            M_cnt = (C_mat.unsqueeze(1) - G_mat.unsqueeze(0)).pow(2).mean(dim=(2, 3)).cpu().numpy().astype(np.float64)
-                            c_raw_rows.append(_record_egiven_row(M_cnt[:, true_n - 1], true_n, smode, opp_idxs))
-                            c_cent, _ = bayes_given_energies(M_cnt, true_n)
+                            c_cent, c_marg = bayes_given_energies(M_cnt, true_n)
                             c_bc_rows.append(_record_egiven_row(c_cent, true_n, smode, opp_idxs))
-                if c_raw_rows:
-                    fs_out["latent_chain_counted_raw"] = _summarize_egiven(c_raw_rows, args.boot)
+                            c_bm_rows.append(_record_egiven_row(c_marg, true_n, smode, opp_idxs))
+                if c_bc_rows:
                     fs_out["latent_chain_counted_bayes_centered"] = _summarize_egiven(c_bc_rows, args.boot)
+                    fs_out["latent_chain_counted_bayes_margin"] = _summarize_egiven(c_bm_rows, args.boot)
             wg_res[f"Font_{fs}"] = fs_out
         result["E_WrittenGiveN"] = wg_res
 

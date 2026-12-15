@@ -146,6 +146,16 @@ def test_point_count_physics_and_zero_ctx_leak(N):
         d_min_other = min(float(np.abs(cur - oc).mean()) for oc in other_crops)
         assert d_true < d_min_other, f"final frame {fidx} failed to match S_{N}"
 
+    # Slot 5 (frames 20..23) must match S_{N-1} cleanly for N >= 2 (tubelet-aligned)
+    if N >= 2:
+        prev_crop = cands[N - 2, 0, y0:y1, x0:x1].astype(float)
+        prev_others = [cands[k, 0, y0:y1, x0:x1].astype(float) for k in range(8) if k != N - 2]
+        for fidx in range(20, 24):
+            cur = fr[fidx, y0:y1, x0:x1].astype(float)
+            d_prev = float(np.abs(cur - prev_crop).mean())
+            d_other = min(float(np.abs(cur - oc).mean()) for oc in prev_others)
+            assert d_prev < d_other, f"slot 5 frame {fidx} failed to match S_{N - 1}"
+
     # No-hint variant keeps slots 0..5 constant (equal to slot 0 sign S_0)
     nh = meta["frames_nohint"]
     s0_crop = nh[0, y0:y1, x0:x1].astype(float)
@@ -174,6 +184,8 @@ def test_list_recitation_transitions_and_possibleclips_loader(tmp_path, monkeypa
     for s in range(30):
         _, m = render_list_episode(2000 + s, ordered=True)
         bg_counts.append(m["bg_box_n"])
+        if m["bg_box_n"] > 0:
+            assert m["start_slot"] == 0
         lengths.append(len(m["seq"]))
         for a, b in zip(m["seq"][:-1], m["seq"][1:]):
             seen_pairs.add((a, b))

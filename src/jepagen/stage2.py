@@ -197,6 +197,9 @@ def render_list_episode(seed: int, ordered: bool, target_end: int | None = None,
     sched, info = _list_sequence(rng, seed, ordered, target_end=target_end, force_tail_slots67=force_tail_slots67)
 
     use_bg = (target_end is None) and allow_bg_objects and (rng.random() < 0.5)
+    if use_bg and sched and sched[0][0] > 0.0:
+        sched = [(0.0, sched[0][1], sched[0][2]), *sched[1:]]
+        info = {**info, "start_slot": 0}
     frames = None
     sm = bm = None
     n_box = n_hop = 0
@@ -254,7 +257,7 @@ def render_point_count_episode(seed: int, ordered: bool, N: int, size_mode: Lite
             n_hop = int(rng.integers(0, 4))
             hmode: Literal["size_matched", "area_matched"] = "size_matched"
         else:
-            n_hop = int(rng.integers(0, 4)) if rng.random() < 0.5 else int(rng.integers(4, 13))
+            n_hop = int(rng.integers(0, 4)) if rng.random() < 0.5 else int(rng.integers(4, 11))
             hmode = "area_matched" if n_hop >= 5 else "size_matched"
         objs, _ = sample_tray_objects(rng, scene, N, n_hop, size_mode, hopper_size_mode=hmode)
         box_ids = [o.id for o in objs if o.start_region == "box"]
@@ -277,24 +280,23 @@ def render_point_count_episode(seed: int, ordered: bool, N: int, size_mode: Lite
                     point_sched.append((box_ids[i], t_a + i * step, t_a + (i + 1) * step))
                 point_sched.append((box_ids[-1], t_b, 6.0))
         else:
-            if ordered:
-                inter_signs = list(range(1, N))  # empty if N == 1
-            else:
-                pool = [s for s in range(1, 9) if s != N]
-                inter_signs = [int(x) for x in rng.choice(pool, size=max(0, N - 1), replace=False)]
-
             if N == 1:
                 point_sched.append((-1, t_a, 5.0))
                 point_sched.append((box_ids[0], 5.0, 6.0))
             else:
                 step = (t_b - t_a) / (N - 1)
-                for i in range(N - 1):
-                    ts, te = t_a + i * step, t_a + (i + 1) * step
-                    point_sched.append((box_ids[i], ts, te))
-                    # Hold the (N-1)-th sign through t = 6.0 so S_N never leaks into Slot 5
-                    sign_end = 6.0 if i == N - 2 else te
-                    sign_sched.append((ts, sign_end, inter_signs[i]))
+                point_sched = [(box_ids[i], t_a + i * step, t_a + (i + 1) * step) for i in range(N - 1)]
                 point_sched.append((box_ids[-1], t_b, 6.0))
+                # Tubelet-aligned 1.0s signs across slots 1..5 ending cleanly on S_{N-1} in slot 5
+                k_vis = min(5, N - 1)
+                if ordered:
+                    tail = list(range(N - k_vis, N))
+                else:
+                    pool = [s for s in range(1, 9) if s != N]
+                    tail = [int(x) for x in rng.choice(pool, size=k_vis, replace=False)]
+                slot_signs = [tail[0]] * (5 - k_vis) + tail
+                for slot_i, s_val in enumerate(slot_signs):
+                    sign_sched.append((float(1 + slot_i), float(2 + slot_i), s_val))
 
         sign_sched.append((6.0, 8.0, N))
         # Verify strict non-leak in slots 0..5
@@ -444,13 +446,14 @@ def _worker_train(task: tuple[int, int]) -> tuple[int, bytes, bytes | None, dict
                 fr_s, ms = render_list_episode(s_eff, ordered=False)
                 return seed, _pack_frames(fr_o), _pack_frames(fr_s), {
                     "kind": "list", "ord": mo["seq"], "scr": ms["seq"],
+                    "start_slot": mo["start_slot"], "scr_start_slot": ms["start_slot"],
                     "bg_box_n": mo["bg_box_n"], "bg_hop_n": mo["bg_hop_n"],
                     "scr_bg_box_n": ms["bg_box_n"], "scr_bg_hop_n": ms["bg_hop_n"],
                     "retries": salt,
                 }
             if kind == "count":
                 c_idx = (idx // 20) * 8 + (r_slot - 4)
-                silent = (c_idx % 4 == 3)
+                silent = (c_idx % 2 == 1)
                 smode: Literal["size_matched", "area_matched"] = "size_matched" if (int(rng.integers(0, 2)) == 0) else "area_matched"
                 N = ((c_idx // 2) + int(rng.integers(0, 6))) % 6 + 1
                 if silent:

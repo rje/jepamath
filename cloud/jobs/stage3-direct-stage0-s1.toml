@@ -44,12 +44,12 @@ min_ram_gb = 48
 min_inet_down_mbps = 2500
 
 [budget]
-max_spend = 1.6
+max_spend = 1.8
 max_hours = 3.5
 
 [watch]
 setup_grace_min = 25
-stall_min = 20
+stall_min = 40
 poll_s = 60
 max_failures = 6
 min_steps_per_min = 200

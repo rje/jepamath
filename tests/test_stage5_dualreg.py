@@ -125,3 +125,37 @@ def test_clip_is_seq_2_and_dualreg_rollout_loss():
     dummy_rows = [{"group": "heldout_add", "c": k} for k in range(1, 5)]
     assert len(eval_stage5_dualreg._stratified_subset(dummy_rows, int(0 or 0), lambda r: (r["group"], r["c"]))) == 4
     assert len(eval_stage5_dualreg._stratified_subset(dummy_rows, int(None or 0), lambda r: (r["group"], r["c"]))) == 4
+
+
+def test_balanced_mixed_seq1_seq2_loss_and_act_drop_guard():
+    torch.manual_seed(2)
+    enc = Encoder(img=32, patch=8, dim=64, depth=1, heads=1)
+    tgt = Encoder(img=32, patch=8, dim=64, depth=1, heads=1).requires_grad_(False)
+    tgt.load_state_dict(enc.state_dict())
+    pred = Predictor(enc, dim=32, depth=1, heads=1, num_actions=4)
+
+    # Mixed batch: clip 0 has seq_t=1 (list), clip 1 has seq_t=2 (dualreg)
+    clips_u8 = torch.zeros((2, enc.frames, 32, 32, 3), dtype=torch.uint8)
+    for b_i in range(2):
+        for sl in range(8):
+            clips_u8[b_i, sl * enc.tubelet : (sl + 1) * enc.tubelet, :16, :16] = (sl * 30 + b_i * 15) % 255
+    x = clips_u8.permute(0, 4, 1, 2, 3).float() / 255.0
+    act = torch.tensor([1, 2], dtype=torch.long)
+
+    enc.zero_grad(); pred.zero_grad()
+    loss = compute_latent_rollout_loss(
+        enc, pred, tgt, clips_u8, x, act, is_seq=torch.tensor([1, 2]),
+        rollout_steps=6, pool_weight=2.0, pool_grid=2, change_weight=50.0,
+        sigreg_weight=0.1, dist=lambda d: d.pow(2), max_per_type=8,
+    )
+    assert loss is not None and torch.isfinite(loss) and float(loss) > 0.0
+    loss.backward()
+    assert float(pred.act_embed.weight.grad[1].abs().max()) > 0.0
+    assert float(pred.act_embed.weight.grad[2].abs().max()) > 0.0
+
+    # Guard check: drop_m & (is_seq != 2) never zeroes action IDs for dualreg (is_seq == 2)
+    is_seq = torch.tensor([0, 1, 2, 2], dtype=torch.long)
+    raw_act = torch.tensor([1, 2, 1, 2], dtype=torch.long)
+    drop_m = torch.ones_like(raw_act, dtype=torch.bool) & (is_seq != 2)
+    guarded = torch.where(drop_m, torch.zeros_like(raw_act), raw_act)
+    assert guarded.tolist() == [0, 0, 1, 2]

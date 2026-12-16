@@ -165,6 +165,7 @@ def compute_latent_rollout_loss(
     sigreg_weight: float,
     dist,
     k_override: int | None = None,
+    max_per_type: int = 8,
 ) -> torch.Tensor | None:
     """Sequential-only change-weighted sliding-window continuous latent rollout + moment matching."""
     B = x.shape[0]
@@ -176,10 +177,14 @@ def compute_latent_rollout_loss(
     ctx_0_5 = torch.arange(6 * G, device=x.device).unsqueeze(0)
     tgt_s6 = torch.arange(6 * G, 7 * G, device=x.device).unsqueeze(0)
 
-    clip_losses = []
+    seq1_losses: list[torch.Tensor] = []
+    seq2_losses: list[torch.Tensor] = []
+    n_seq1 = n_seq2 = 0
     for b in range(B):
         seq_t = int(is_seq[b].item()) if is_seq is not None else 1
         if seq_t == 0:
+            continue
+        if (seq_t == 1 and n_seq1 >= max_per_type) or (seq_t == 2 and n_seq2 >= max_per_type):
             continue
         clip_ch = None
         if seq_t == 2:
@@ -226,6 +231,7 @@ def compute_latent_rollout_loss(
             h_s6 = F.layer_norm(h_all, (h_all.size(-1),))[:, :G]
 
         act_b = act[b : b + 1] if act is not None else None
+        per_step_losses: list[torch.Tensor] = []
         for i, s_t in enumerate(range(s_start, s_end + 1)):
             p_s = pred(z_cur, ctx_0_5, tgt_s6, act=act_b).float()
             ht_s = h_s6[i : i + 1]
@@ -244,15 +250,26 @@ def compute_latent_rollout_loss(
                 step_l = step_l + pool_weight * compute_pool_loss(p_s, ht_s, 1, 1, pool_grid, enc.grid, dist)
             if sigreg_weight:
                 step_l = step_l + sigreg_weight * moment_match_loss(p_s[0], ht_s[0])
-            clip_losses.append(step_l)
+            per_step_losses.append(step_l)
             if i < K - 1:
                 p_norm = F.layer_norm(p_s, (p_s.size(-1),))
                 z_next = (p_norm * enc.norm.weight.detach() + enc.norm.bias.detach()).to(z_cur.dtype)
                 z_cur = torch.cat([z_cur[:, G:], z_next], dim=1)
+        clip_mean = torch.stack(per_step_losses).mean()
+        if seq_t == 2:
+            seq2_losses.append(clip_mean)
+            n_seq2 += 1
+        else:
+            seq1_losses.append(clip_mean)
+            n_seq1 += 1
 
-    if not clip_losses:
-        return None
-    return torch.stack(clip_losses).mean()
+    if seq1_losses and seq2_losses:
+        return 0.5 * torch.stack(seq1_losses).mean() + 0.5 * torch.stack(seq2_losses).mean()
+    if seq1_losses:
+        return torch.stack(seq1_losses).mean()
+    if seq2_losses:
+        return torch.stack(seq2_losses).mean()
+    return None
 
 
 def corrupt_labels(lab: torch.Tensor, flip: float, merge: bool) -> torch.Tensor:
@@ -645,6 +662,8 @@ def main():
                 seglab = corrupt_labels(seglab, a.label_flip, a.label_merge)
         if act is not None and a.act_drop > 0:
             drop_m = torch.rand(act.shape, device=dev) < a.act_drop
+            if is_seq is not None:
+                drop_m = drop_m & (is_seq != 2)
             act = torch.where(drop_m, torch.zeros_like(act), act)
         if a.placement_data:
             kind, ctx, tg = placement_mask(batches.cutoffs[step], a.seed, step, enc.slots, enc.grid)

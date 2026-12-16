@@ -506,6 +506,13 @@ EQ_OCTUPLE_BASE: tuple[tuple[Literal["+", "-"], int, int], ...] = (
     ("+", 2, 3), ("+", 3, 3), ("+", 3, 4), ("+", 4, 4),
 )
 
+# Operator-balanced octuple for Program v3: '-' at {1, 4, 6, 7} (mean=4.5), '+' at {2, 3, 5, 8} (mean=4.5).
+# Exact 0.000 Spearman correlation between operator polarity and target cardinality.
+EQ_OCTUPLE_V3: tuple[tuple[Literal["+", "-"], int, int], ...] = (
+    ("-", 5, 4), ("+", 1, 1), ("+", 1, 2), ("-", 6, 2),
+    ("+", 2, 3), ("-", 7, 1), ("-", 8, 1), ("+", 4, 4),
+)
+
 
 def render_sym2phys_eval(
     seed: int,
@@ -514,6 +521,7 @@ def render_sym2phys_eval(
     b: int,
     size_mode: Literal["area_matched", "size_opposed"],
     font_split: Literal["A", "B"] = "B",
+    octuple_version: Literal["v2", "v3"] = "v2",
 ) -> dict:
     """Render static symbolic equation + same-scene 8-equation bank + 8 settled candidate trays for E_Sym2Phys."""
     c = _arith_result(op, a, b)
@@ -541,7 +549,8 @@ def render_sym2phys_eval(
         finally:
             r_eq.close()
 
-        oct_eqs = list(EQ_OCTUPLE_BASE)
+        oct_base = EQ_OCTUPLE_V3 if octuple_version == "v3" else EQ_OCTUPLE_BASE
+        oct_eqs = list(oct_base)
         oct_eqs[c - 1] = (op, a, b)
         eq_ctx, s0_frame, digit_1_frame, digit_2_frame = _render_eq_ctx_slots(scene, phys, tex, oct_eqs)
         sign_cands = render_sign_candidates(scene, [], phys, cfg=CFG)[:, 0]
@@ -568,6 +577,7 @@ def render_sym2phys_eval(
             "sign_tokens": sign_token_mask(scene.camera),
             "glyph_tokens": glyph_token_mask(scene.camera),
             "cand_areas_px": cand_areas,
+            "oct_ops": [eq[0] for eq in oct_eqs],
         }
     raise RuntimeError(f"E_Sym2Phys failed physics (seed={seed}, {a}{op}{b})")
 
@@ -697,6 +707,7 @@ def _worker_eval(task: tuple[str, int, dict]) -> tuple[str, int, dict]:
         out = render_sym2phys_eval(
             seed, op=spec["op"], a=spec["a"], b=spec["b"],
             size_mode=spec["size_mode"], font_split=spec["font_split"],
+            octuple_version=spec.get("octuple_version", "v2"),
         )
         return sub, idx, {**out, "group": spec["group"]}
     if sub == "eretention":
@@ -917,6 +928,7 @@ def generate_eval(out_eval: str, eval_seed_start: int, workers: int, eval_scale:
                 meta_row.update({
                     "group": data["group"], "op": data["op"], "a": int(data["a"]), "b": int(data["b"]), "c": int(data["c"]),
                     "size_mode": data["size_mode"], "cand_areas_px": [int(x) for x in data["cand_areas_px"]],
+                    "oct_ops": list(data["oct_ops"]),
                 })
             else:
                 save_kw = dict(frames=data["frames"], sign_tokens=data["sign_tokens"])
@@ -948,20 +960,77 @@ def generate_eval(out_eval: str, eval_seed_start: int, workers: int, eval_scale:
     return summary
 
 
+def generate_sym2phys_v3_eval(out_eval: str, eval_seed_start: int = 580_000, workers: int = 24, reps: int = 4) -> dict:
+    """Generate operator-balanced E_Sym2Phys v3 eval set (exact 0.000 polarity corr with c=1..8)."""
+    enable_cpu_egl()
+    os.makedirs(out_eval, exist_ok=True)
+    s2p_groups = {
+        ("-", 5, 4): "heldout_sub", ("+", 1, 1): "trained_add", ("+", 1, 2): "trained_add", ("-", 6, 2): "heldout_sub",
+        ("+", 2, 3): "heldout_add", ("-", 7, 1): "unseen_sub_78", ("-", 8, 1): "unseen_sub_78", ("+", 4, 4): "unseen_add_78",
+    }
+    tasks: list[tuple[str, int, dict]] = []
+    s = eval_seed_start
+    idx = 0
+    for smode in ("area_matched", "size_opposed"):
+        for _ in range(reps):
+            for op, a, b in EQ_OCTUPLE_V3:
+                tasks.append(("esym2phys", idx, {
+                    "seed": s, "op": op, "a": a, "b": b, "size_mode": smode,
+                    "font_split": "B", "group": s2p_groups[(op, a, b)], "octuple_version": "v3",
+                }))
+                idx += 1; s += 1
+
+    records: dict[str, list[dict]] = {"esymarith": [], "ephysarith": [], "esym2phys": [], "eretention": []}
+    ctx = mp.get_context("spawn")
+    tar_path = os.path.join(out_eval, "stage4_eval_128.tar")
+    t0 = time.monotonic()
+    with ctx.Pool(workers) as pool, tarfile.open(tar_path, "w") as tf:
+        for sub, ridx, data in pool.imap(_worker_eval, tasks, chunksize=4):
+            rel = os.path.join("items", f"{sub}_{ridx:04d}.npz")
+            buf = io.BytesIO()
+            np.savez_compressed(
+                buf, frames_eq=data["frames_eq"], eq_ctx=data["eq_ctx"],
+                s0_frame=data["s0_frame"], digit_1_frame=data["digit_1_frame"],
+                digit_2_frame=data["digit_2_frame"], sign_candidates=data["sign_candidates"],
+                box_candidates=data["box_candidates"], box_tokens=data["box_tokens"],
+                sign_tokens=data["sign_tokens"], glyph_tokens=data["glyph_tokens"],
+            )
+            raw_bytes = buf.getvalue()
+            ti = tarfile.TarInfo(name=rel)
+            ti.size = len(raw_bytes)
+            tf.addfile(ti, io.BytesIO(raw_bytes))
+            records[sub].append({
+                "id": f"{sub}_{ridx:04d}", "file": rel, "seed": int(data["seed"]),
+                "font_split": data["font_split"], "font_file": data["font_file"],
+                "group": data["group"], "op": data["op"], "a": int(data["a"]), "b": int(data["b"]), "c": int(data["c"]),
+                "size_mode": data["size_mode"], "cand_areas_px": [int(x) for x in data["cand_areas_px"]],
+                "oct_ops": list(data["oct_ops"]),
+            })
+    records["esym2phys"].sort(key=lambda r: r["id"])
+    summary = {"eval_seed_start": eval_seed_start, "octuple_version": "v3", "archive": "stage4_eval_128.tar", **records}
+    with open(os.path.join(out_eval, "manifest.json"), "w") as f:
+        json.dump(summary, f, indent=1)
+    print(f"[stage4-sym2phys-v3] packed {len(records['esym2phys'])} items into {tar_path} in {time.monotonic() - t0:.1f}s", flush=True)
+    return summary
+
+
 def main():
     ap = argparse.ArgumentParser(prog="jepagen.stage4")
     ap.add_argument("--out-ordered", default="/mnt/data/jepamath/stage4_grounded_ordered_128")
     ap.add_argument("--out-homesign", default="/mnt/data/jepamath/stage4_homesign_128")
     ap.add_argument("--out-direct", default="/mnt/data/jepamath/stage4_direct_eq_128")
     ap.add_argument("--out-eval", default="/mnt/data/jepamath/stage4_eval_128")
+    ap.add_argument("--out-sym2phys-v3", default="/mnt/data/jepamath/stage4v3_sym2phys_eval_128")
     ap.add_argument("--eval-seed-start", type=int, default=560_000)
     ap.add_argument("--eval-scale", type=float, default=1.0)
     ap.add_argument("--workers", type=int, default=24)
-    ap.add_argument("--only", choices=("ordered", "homesign", "direct", "eval"), default=None)
+    ap.add_argument("--only", choices=("ordered", "homesign", "direct", "eval", "sym2phys_v3"), default=None)
     a = ap.parse_args()
 
     if a.only in (None, "eval"):
         generate_eval(a.out_eval, a.eval_seed_start, a.workers, eval_scale=a.eval_scale)
+    if a.only == "sym2phys_v3":
+        generate_sym2phys_v3_eval(a.out_sym2phys_v3, workers=a.workers)
     if a.only in (None, "ordered"):
         _generate_train_wds(a.out_ordered, "grounded_ordered", 500_000, 512_000, a.workers)
     if a.only in (None, "homesign"):

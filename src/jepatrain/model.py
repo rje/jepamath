@@ -102,21 +102,33 @@ class Encoder(nn.Module):
 
 
 class Predictor(nn.Module):
-    def __init__(self, enc: Encoder, dim=256, depth=4, heads=8):
+    def __init__(self, enc: Encoder, dim=256, depth=4, heads=8, num_actions: int = 0):
         super().__init__()
+        self.num_actions = int(num_actions)
         self.inp = nn.Linear(enc.dim, dim)
         self.mask_token = nn.Parameter(torch.zeros(1, 1, dim))
+        if self.num_actions > 0:
+            self.act_embed = nn.Embedding(self.num_actions, dim)
         self.register_buffer("pos", sincos_3d(enc.slots, enc.grid, enc.grid, dim), persistent=False)
         self.blocks = nn.ModuleList(Block(dim, heads) for _ in range(depth))
         self.norm = nn.LayerNorm(dim)
         self.out = nn.Linear(dim, enc.dim)
         self.apply(_init)
         nn.init.trunc_normal_(self.mask_token, std=0.02)
+        if self.num_actions > 0:
+            # Zero-init preserves step-0 predictions when warm-starting from num_actions=0 checkpoints
+            nn.init.zeros_(self.act_embed.weight)
 
-    def forward(self, z, ctx_idx, tgt_idx):
+    def forward(self, z, ctx_idx, tgt_idx, act: torch.Tensor | None = None):
         """z [B, Nc, enc_dim] encodings of tokens ctx_idx [B, Nc]; returns predictions [B, Nt, enc_dim] for tgt_idx."""
         x = self.inp(z) + self.pos[ctx_idx]
         m = self.mask_token + self.pos[tgt_idx]
+        if self.num_actions > 0:
+            if act is None:
+                act = torch.zeros(z.shape[0], dtype=torch.long, device=z.device)
+            a_emb = self.act_embed(act).unsqueeze(1)  # [B, 1, dim]
+            x = x + a_emb
+            m = m + a_emb
         h = torch.cat([x, m.expand(z.shape[0], -1, -1)], 1)
         for b in self.blocks:
             h = b(h)

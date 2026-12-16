@@ -50,8 +50,8 @@
           <span class="lbl">Curriculum modeled on how children learn numbers</span>
         </div>
         <div class="stat-pill">
-          <span class="num">70.0% / 83.8%</span>
-          <span class="lbl">Unseen Font B arithmetic (count-on / add rollout)</span>
+          <span class="num">51.9% / 70.0%</span>
+          <span class="lbl">Unseen Font B arithmetic (autonomous / trace; 83.8% add-only)</span>
         </div>
         <div class="stat-pill">
           <span class="num">$51.10 total</span>
@@ -384,6 +384,11 @@
           These are <strong>actual rendered <code>Font B</code> test digits and 3D Paley hand signs</strong> extracted from our Stage-4 evaluation set.
           Select an equation below, switch between <strong>1-Shot Guessing</strong> vs. <strong>Mental Counting Rollout</strong>, and step through
           how the predictor actually rolls its mental hand-sign buffer forward (including an honest failure mode!).
+        </p>
+        <p style="font-size:0.9rem; color:var(--ink-soft);">
+          <strong>Architecture note:</strong> While the JEPA itself decodes <code>a</code>, <code>b</code>, and operator from pixels and predicts each next sign transition,
+          in v2 an external Python loop manages the <code>b</code>-step counter and snaps each predicted sign back to a clean sign template. Eliminating both in favor
+          of action-conditioned continuous latent rollout is Workstream B of Program v3.
         </p>
       </div>
 

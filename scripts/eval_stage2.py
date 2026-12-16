@@ -79,6 +79,7 @@ def _score_candidates(
     mean: torch.Tensor,
     std: torch.Tensor,
     device: str,
+    act: int | torch.Tensor | None = None,
 ) -> dict[str, dict[str, np.ndarray]]:
     """Compute [8] L2 latent prediction energies (per-token 'tok' & per-slot pooled 'pool') over slots 6..7."""
     G = enc.grid * enc.grid
@@ -99,13 +100,17 @@ def _score_candidates(
     T_raw = T.view(cands.shape[0], 2, M_sp, -1)
     T_pool = T_raw.mean(dim=2)  # [8, 2, D]
 
+    act_t = None
+    if act is not None:
+        act_t = torch.tensor([int(act)], device=device, dtype=torch.long) if isinstance(act, int) else act
+
     out: dict[str, dict[str, np.ndarray]] = {}
     for label, ctx_fr, n_ctx_slots in ctx_frames_list:
         n_ctx = n_ctx_slots * G
         z = enc(_prep(ctx_fr, mean, std, device))
         ctx_idx = torch.arange(n_ctx, device=device).unsqueeze(0)
         tgt_idx = torch.arange(n_ctx, N_TOK, device=device).unsqueeze(0)
-        P_all = pred(z, ctx_idx, tgt_idx).float()
+        P_all = pred(z, ctx_idx, tgt_idx, act=act_t).float()
         off = 6 * G - n_ctx
         P = P_all[0, off + rel_idx]  # [2*M_sp, D]
         P_raw = P.view(2, M_sp, -1)

@@ -76,6 +76,7 @@ def _predict_slots67(
     mean: torch.Tensor,
     std: torch.Tensor,
     device: str,
+    act: int | torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Run ctx_frames ([T, H, W, 3] or [B, T, H, W, 3]) -> (tok [B, 2*M_sp, D], pool [B, 2, D]) in slots 6..7."""
     G = enc.grid * enc.grid
@@ -91,8 +92,11 @@ def _predict_slots67(
     z = enc(_prep(arr, mean, std, device))
     ctx_idx = torch.arange(n_ctx, device=device).unsqueeze(0).expand(B, -1)
     tgt_idx = torch.arange(n_ctx, N_TOK, device=device).unsqueeze(0).expand(B, -1)
+    act_t = None
+    if act is not None:
+        act_t = torch.full((B,), int(act), device=device, dtype=torch.long) if isinstance(act, int) else act
     off = 6 * G - n_ctx
-    P_tok = pred(z, ctx_idx, tgt_idx).float()[:, off + rel_idx]  # [B, 2*M_sp, D]
+    P_tok = pred(z, ctx_idx, tgt_idx, act=act_t).float()[:, off + rel_idx]  # [B, 2*M_sp, D]
     P_pool = P_tok.view(B, 2, M_sp, -1).mean(dim=2)  # [B, 2, D]
     return P_tok, P_pool
 

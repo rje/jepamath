@@ -112,6 +112,68 @@ def per_slot(tgt_idx: torch.Tensor, tokens_per_slot: int) -> int:
     return int(counts[0])
 
 
+def sigreg_cov_loss(x: torch.Tensor) -> torch.Tensor:
+    """Variance hinge + normalized off-diagonal covariance loss against rollout drift/collapse."""
+    x = x.float()
+    x_c = x - x.mean(dim=0, keepdim=True)
+    std = torch.sqrt(x_c.var(dim=0, unbiased=False) + 1e-4)
+    var_loss = F.relu(1.0 - std).mean()
+    m, d = x_c.shape
+    cov = (x_c.T @ x_c) / max(1, m - 1)
+    off = cov - torch.diag(cov.diag())
+    return var_loss + off.pow(2).sum() / d
+
+
+def compute_pool_loss(p: torch.Tensor, ht: torch.Tensor, B: int, S_t: int, pg: int, grid: int, dist) -> torch.Tensor:
+    pp, hp = (v.view(B, S_t, -1, v.shape[-1]).mean(2) for v in (p, ht))
+    pool_loss = dist(pp - hp).mean()
+    if pg > 1:
+        cell = grid // pg
+        pp_g, hp_g = (
+            v.view(B, S_t, pg, cell, pg, cell, v.shape[-1]).mean(dim=(3, 5))
+            for v in (p, ht)
+        )
+        pool_loss = 0.5 * pool_loss + 0.5 * dist(pp_g - hp_g).mean()
+    return pool_loss
+
+
+def compute_latent_rollout_loss(
+    enc: Encoder,
+    pred: Predictor,
+    x: torch.Tensor,
+    h: torch.Tensor,
+    act: torch.Tensor | None,
+    rollout_steps: int,
+    pool_weight: float,
+    pool_grid: int,
+    sigreg_weight: float,
+    dist,
+) -> torch.Tensor:
+    """Unroll K continuous predictor steps without re-encoding pixels, supervising against target EMA slots."""
+    B = x.shape[0]
+    G = enc.tokens_per_slot
+    K = min(int(rollout_steps), enc.slots - 2)
+    c_roll = enc.slots - K
+    ctx_cur = torch.arange(c_roll * G, device=x.device).unsqueeze(0).expand(B, -1)
+    z_cur = enc(x, keep=ctx_cur)
+    losses = []
+    for s_t in range(c_roll, enc.slots):
+        tgt_s = torch.arange(s_t * G, (s_t + 1) * G, device=x.device).unsqueeze(0).expand(B, -1)
+        p_s = pred(z_cur, ctx_cur, tgt_s, act=act).float()
+        ht_s = h[:, s_t * G : (s_t + 1) * G]
+        step_loss = dist(p_s - ht_s).mean()
+        if pool_weight:
+            step_loss = step_loss + pool_weight * compute_pool_loss(p_s, ht_s, B, 1, pool_grid, enc.grid, dist)
+        if sigreg_weight:
+            step_loss = step_loss + sigreg_weight * sigreg_cov_loss(p_s.reshape(-1, p_s.shape[-1]))
+        losses.append(step_loss)
+        p_norm = F.layer_norm(p_s, (p_s.size(-1),))
+        z_next = (p_norm * enc.norm.weight.detach() + enc.norm.bias.detach()).to(z_cur.dtype)
+        z_cur = torch.cat([z_cur, z_next], dim=1)
+        ctx_cur = torch.cat([ctx_cur, tgt_s], dim=1)
+    return torch.stack(losses).mean()
+
+
 def corrupt_labels(lab: torch.Tensor, flip: float, merge: bool) -> torch.Tensor:
     """Object-label branch, tolerance test: degrade the per-token object labels lab [B, N] (0 = no object) the
     way an imperfect unsupervised grouper might. merge: in each clip, the objects present are paired at random
@@ -285,6 +347,16 @@ def main():
     ap.add_argument("--depth", type=int, default=8)
     ap.add_argument("--pred-dim", type=int, default=256)
     ap.add_argument("--pred-depth", type=int, default=4)
+    ap.add_argument("--num-actions", type=int, default=0,
+                    help="action-conditioned predictor classes (0 = disabled, 4 = passive/+1/-1/halt)")
+    ap.add_argument("--act-drop", type=float, default=0.0,
+                    help="per-clip dropout probability replacing action with 0 during training")
+    ap.add_argument("--rollout-prob", type=float, default=0.0,
+                    help="fraction of prefix steps that also unroll multi-step continuous latent rollout loss")
+    ap.add_argument("--rollout-steps", type=int, default=3,
+                    help="number of trailing slots unrolled continuously during latent rollout loss")
+    ap.add_argument("--sigreg-weight", type=float, default=0.0,
+                    help="variance + off-diagonal covariance penalty on unrolled latent tokens")
     ap.add_argument("--eval-every", type=int, default=2500)
     ap.add_argument("--log-every", type=int, default=50)
     ap.add_argument("--workers", type=int, default=12)
@@ -336,7 +408,8 @@ def main():
     guard = ComputeGuard(duty=a.duty, temp_ceiling_c=a.temp_ceiling, power_ceiling_w=a.power_ceiling)
 
     enc = Encoder(img=a.res, patch=a.patch, dim=a.dim, depth=a.depth, heads=a.dim // 64).to(dev)
-    pred = Predictor(enc, dim=a.pred_dim, depth=a.pred_depth, heads=a.pred_dim // 32).to(dev)
+    pred = Predictor(enc, dim=a.pred_dim, depth=a.pred_depth, heads=a.pred_dim // 32,
+                     num_actions=a.num_actions).to(dev)
     tgt = copy.deepcopy(enc).requires_grad_(False)
     if a.mask_head == "mlp":
         head = torch.nn.Sequential(torch.nn.Linear(a.dim, a.dim), torch.nn.GELU(), torch.nn.Linear(a.dim, 64)).to(dev)
@@ -363,7 +436,13 @@ def main():
         print(f"[train] resumed from {ck_path} at step {step}", flush=True)
     elif a.init_ckpt:
         ck = torch.load(a.init_ckpt, map_location=dev, weights_only=False)
-        enc.load_state_dict(ck["enc"]); pred.load_state_dict(ck["pred"]); tgt.load_state_dict(ck["tgt"])
+        enc.load_state_dict(ck["enc"]); tgt.load_state_dict(ck["tgt"])
+        if a.num_actions > 0 and "act_embed.weight" not in ck["pred"]:
+            incompat = pred.load_state_dict(ck["pred"], strict=False)
+            if set(incompat.missing_keys) != {"act_embed.weight"} or incompat.unexpected_keys:
+                raise RuntimeError(f"unexpected init_ckpt pred keys: {incompat}")
+        else:
+            pred.load_state_dict(ck["pred"])
         if has_head:
             if "head" not in ck:
                 raise KeyError(f"{a.init_ckpt} has no mask head but --mask-weight > 0")
@@ -381,7 +460,8 @@ def main():
         return torch.utils.data.DataLoader(PossibleClips(data, exclude, a.res, seed=a.seed + step,
                                                          tokseg=bool(a.mask_weight), mix_data=a.mix_data,
                                                          mix_frac=a.mix_frac, allow_unlabelled=a.allow_unlabelled,
-                                                         tokseg_shape=(enc.slots, enc.grid, enc.grid)),
+                                                         tokseg_shape=(enc.slots, enc.grid, enc.grid),
+                                                         return_action=bool(a.num_actions > 0)),
                                            batch_size=a.batch, num_workers=a.workers, pin_memory=True,
                                            persistent_workers=True, prefetch_factor=4, multiprocessing_context=ctx)
     early = a.early_data is not None and step < a.early_steps
@@ -414,7 +494,7 @@ def main():
 
     def save_ckpt():
         state = {"enc": enc.state_dict(), "pred": pred.state_dict(), "tgt": tgt.state_dict(),
-                 "opt": opt.state_dict(), "step": step, "rng": rng.getstate()}
+                 "opt": opt.state_dict(), "step": step, "rng": rng.getstate(), "num_actions": a.num_actions}
         if has_head:
             state["head"] = head.state_dict()
         write_ckpt(a.out, step, state, a.keep_ckpts)
@@ -433,7 +513,8 @@ def main():
         rv = r["reveal"]["post_reveal"]
         print(f"[eval {step}] imp>ctl {rv['imp>ctl']['acc']:.1f} add {rv['by']['imp=add']['imp>ctl']['acc']:.1f} "
               f"delete {rv['by']['imp=delete']['imp>ctl']['acc']:.1f} | probes {r['probes']}", flush=True)
-        torch.save({"enc": enc.state_dict(), "pred": pred.state_dict(), "tgt": tgt.state_dict(), "step": step},
+        torch.save({"enc": enc.state_dict(), "pred": pred.state_dict(), "tgt": tgt.state_dict(),
+                    "step": step, "num_actions": a.num_actions},
                    os.path.join(a.out, f"weights_{step:06d}.pt"))
 
     placement_steps = {5000, 10000, 30000, 60000, a.steps}
@@ -461,16 +542,25 @@ def main():
             loader = make_loader(a.data, ctx="spawn"); it = iter(loader); early = False
             print(f"[train] curriculum: step {step}, switched to {a.data}", flush=True)
         batch = next(it)
-        if a.mask_weight:
+        act = None
+        if a.mask_weight and a.num_actions > 0:
+            clips, tokseg, act = batch[0].to(dev, non_blocking=True), batch[1].to(dev, non_blocking=True), batch[2].to(dev, non_blocking=True)
+        elif a.mask_weight:
             clips, tokseg = batch[0].to(dev, non_blocking=True), batch[1].to(dev, non_blocking=True)
+        elif a.num_actions > 0:
+            clips, act = batch[0].to(dev, non_blocking=True), batch[1].to(dev, non_blocking=True)
+        else:
+            clips = batch.to(dev, non_blocking=True)
+        if a.mask_weight:
             if tuple(tokseg.shape[1:]) != (enc.slots, enc.grid, enc.grid):
                 raise ValueError(f"tokseg {tuple(tokseg.shape)} does not match the encoder's tokens "
                                  f"({enc.slots}, {enc.grid}, {enc.grid})")
             seglab = tokseg.flatten(1).long()
             if a.label_flip or a.label_merge:
                 seglab = corrupt_labels(seglab, a.label_flip, a.label_merge)
-        else:
-            clips = batch.to(dev, non_blocking=True)
+        if act is not None and a.act_drop > 0:
+            drop_m = torch.rand(act.shape, device=dev) < a.act_drop
+            act = torch.where(drop_m, torch.zeros_like(act), act)
         if a.placement_data:
             kind, ctx, tg = placement_mask(batches.cutoffs[step], a.seed, step, enc.slots, enc.grid)
         else:
@@ -487,7 +577,7 @@ def main():
                     h = F.layer_norm(h, (h.size(-1),))
                     ht = torch.gather(h, 1, tg[..., None].expand(-1, -1, h.shape[-1]))
                 z = enc(x, keep=ctx)
-                p = pred(z, ctx, tg).float()
+                p = pred(z, ctx, tg, act=act).float()
                 dist = (lambda d: d.abs()) if a.loss == "l1" else (lambda d: d.pow(2))
                 if a.change_weight and kind == "prefix":
                     ch = change_mask(clips, int(ctx.shape[1]) // enc.tokens_per_slot * enc.tubelet, enc.tubelet,
@@ -503,17 +593,14 @@ def main():
                     # target tokens are slot-major with the same count per slot (prefix: whole slots;
                     # tubes: the same spatial cells in every slot), so a reshape groups them by slot
                     S_t = tg.shape[1] // per_slot(tg[0], enc.tokens_per_slot)
-                    pp, hp = (v.view(B, S_t, -1, v.shape[-1]).mean(2) for v in (p, ht))
-                    pool_loss = dist(pp - hp).mean()
-                    if a.pool_grid > 1 and kind == "prefix":
-                        pg = a.pool_grid
-                        cell = enc.grid // pg
-                        pp_g, hp_g = (
-                            v.view(B, S_t, pg, cell, pg, cell, v.shape[-1]).mean(dim=(3, 5))
-                            for v in (p, ht)
-                        )
-                        pool_loss = 0.5 * pool_loss + 0.5 * dist(pp_g - hp_g).mean()
+                    pool_loss = compute_pool_loss(p, ht, B, S_t, a.pool_grid if kind == "prefix" else 1, enc.grid, dist)
                     loss = tok_loss + a.pool_weight * pool_loss
+                roll_loss = None
+                if a.rollout_prob > 0 and kind == "prefix" and rng.random() < a.rollout_prob:
+                    roll_loss = compute_latent_rollout_loss(
+                        enc, pred, x, h, act, a.rollout_steps, a.pool_weight, a.pool_grid, a.sigreg_weight, dist,
+                    )
+                    loss = 0.5 * loss + 0.5 * roll_loss
                 if a.mask_weight:
                     lab = torch.gather(seglab, 1, ctx)
                     e = F.normalize(head(z.float()), dim=-1)
@@ -535,6 +622,8 @@ def main():
                 torch._foreach_add_(list(tgt.parameters()), list(enc.parameters()), alpha=1 - m)
         step += 1
         extra = ((f"pool_{kind}", float(pool_loss)),) if a.pool_weight else ()
+        if roll_loss is not None:
+            extra += (("roll_loss", float(roll_loss)),)
         if changed_frac is not None:
             extra += (("changed_frac", changed_frac),)
         if a.mask_weight:

@@ -654,6 +654,22 @@ def parse_mix_specs(mix_data: str | list[str] | tuple[str, ...] | None,
     return list(zip(dirs, fracs))
 
 
+def clip_action_id(meta: dict) -> int:
+    """Map clip metadata to discrete action ID: 0=passive/neutral, 1=step +1, 2=step -1."""
+    kind = meta.get("kind")
+    if kind in ("list_fwd", "list", "count"):
+        return 1
+    if kind == "list_bwd":
+        return 2
+    if kind in ("phys_arith", "sym_arith"):
+        op = meta.get("op")
+        if op == "+":
+            return 1
+        if op == "-":
+            return 2
+    return 0
+
+
 class PossibleClips(torch.utils.data.IterableDataset):
     """Endless stream of possible clips (uint8 [T, res, res, 3]) from v2 shards, minus held-out seeds.
     Shards are split across workers and reshuffled every pass; a buffer shuffles clips within a worker."""
@@ -661,7 +677,8 @@ class PossibleClips(torch.utils.data.IterableDataset):
     def __init__(self, data: str, exclude_ids: set[str], res: int, split: str = "train", buffer: int = 256,
                  seed: int = 0, tokseg: bool = False, mix_data: str | list[str] | tuple[str, ...] | None = None,
                  mix_frac: float | str | list[float] | tuple[float, ...] = 0.0,
-                 allow_unlabelled: bool = False, tokseg_shape: tuple[int, int, int] | None = None):
+                 allow_unlabelled: bool = False, tokseg_shape: tuple[int, int, int] | None = None,
+                 return_action: bool = False):
         self.shards = sorted(glob.glob(os.path.join(data, split, "possible", "*.tar")))
         if not self.shards:
             raise FileNotFoundError(f"no possible shards under {data}/{split}")
@@ -671,6 +688,7 @@ class PossibleClips(torch.utils.data.IterableDataset):
         self.tokseg = tokseg  # also yield per-token object labels (shards from prep_cloud --tokseg)
         self.allow_unlabelled = allow_unlabelled
         self.tokseg_shape = tokseg_shape
+        self.return_action = return_action
         # mixing: each sample comes from mix_data[i] with probability mix_frac[i]. Every worker reads ALL mix
         # shards (the mix sets are small), so batches mix at the sample level rather than shard by shard.
         specs = parse_mix_specs(mix_data, mix_frac)
@@ -696,6 +714,7 @@ class PossibleClips(torch.utils.data.IterableDataset):
                     continue
                 frames = np.load(io.BytesIO(s["clip.npz"]))["frames"]
                 clip = torch.from_numpy(downsample(frames, self.res))
+                parts: list[torch.Tensor] = [clip]
                 if self.tokseg:
                     if "tokseg.npy" in s:
                         seg_t = torch.from_numpy(np.load(io.BytesIO(s["tokseg.npy"])))
@@ -703,8 +722,12 @@ class PossibleClips(torch.utils.data.IterableDataset):
                         seg_t = torch.zeros(self.tokseg_shape, dtype=torch.uint8)
                     else:
                         raise KeyError(f"{s['__key__']}: no tokseg.npy (prepare shards with prep_cloud --tokseg)")
-                    clip = (clip, seg_t)
-                yield clip
+                    parts.append(seg_t)
+                if self.return_action:
+                    raw_meta = s.get("meta.json")
+                    meta = json.loads(raw_meta) if raw_meta is not None else {}
+                    parts.append(torch.tensor(clip_action_id(meta), dtype=torch.long))
+                yield parts[0] if len(parts) == 1 else tuple(parts)
             if seen == 0:
                 raise RuntimeError(f"worker {wid}: a full pass over {shards} yielded no samples")
 

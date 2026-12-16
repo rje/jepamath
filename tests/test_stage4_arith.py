@@ -198,15 +198,22 @@ def test_stage4_eval_tar_audit_and_smoke(tmp_path):
     ))
     assert smoke["shortcut_audit"]["passed"] is True
     sb = smoke["E_SymArith"]["Font_B"]
-    assert set(sb) == {"oneshot_direct", "oneshot_chain", "counton_trace_direct", "counton_trace_chain", "self_rollout"}
+    assert set(sb) == {
+        "oneshot_direct", "oneshot_chain", "counton_trace_direct", "counton_trace_chain",
+        "self_rollout", "self_rollout_pure_latent",
+    }
     assert "unseen_add_78_core" in sb["self_rollout"]
+    assert "unseen_add_78_core" in sb["self_rollout_pure_latent"]
     assert set(smoke["E_PhysArith"]) == {"phys2sign", "phys2sym_chain"}
     for gk in ("trained_add", "trained_sub", "heldout_add", "heldout_sub"):
         assert gk in smoke["E_PhysArith"]["phys2sign"]["routine"]
     assert set(smoke["E_Sym2Phys"]) == {
         "sym2phys_static_bayes_centered", "sym2phys_static_bayes_margin",
+        "sym2phys_static_within_op_4way",
         "sym2phys_rollout_bayes_centered", "sym2phys_rollout_bayes_margin",
-        "sym2phys_rollout_eq_exact",
+        "sym2phys_rollout_within_op_4way", "sym2phys_rollout_eq_exact",
+        "sym2phys_pure_latent_bayes_centered", "sym2phys_pure_latent_bayes_margin",
+        "sym2phys_pure_latent_within_op_4way", "sym2phys_pure_latent_eq_exact",
     }
     assert set(smoke["E_Retention"]) == {"list_fwd", "list_bwd", "S2G_B", "G2S_B"}
 

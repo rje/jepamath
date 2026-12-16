@@ -17,11 +17,17 @@ from .model import Encoder, Predictor
 
 def load_run(run: str, weights: str, device: str = "cuda"):
     args = json.load(open(os.path.join(run, "args.json")))
+    w = torch.load(os.path.join(run, weights), map_location=device, weights_only=False)
+    num_actions = int(w.get("num_actions", args.get("num_actions", 0)))
+    if num_actions == 0 and "act_embed.weight" in w["pred"]:
+        num_actions = int(w["pred"]["act_embed.weight"].shape[0])
     mk = lambda: Encoder(img=args["res"], patch=args["patch"], dim=args["dim"], depth=args["depth"],
                          heads=args["dim"] // 64).to(device)
     enc, tgt = mk(), mk()
-    pred = Predictor(enc, dim=args["pred_dim"], depth=args["pred_depth"], heads=args["pred_dim"] // 32).to(device)
-    w = torch.load(os.path.join(run, weights), map_location=device)
+    pred = Predictor(
+        enc, dim=args["pred_dim"], depth=args["pred_depth"], heads=args["pred_dim"] // 32,
+        num_actions=num_actions,
+    ).to(device)
     enc.load_state_dict(w["enc"]); pred.load_state_dict(w["pred"]); tgt.load_state_dict(w["tgt"])
     return enc, tgt, pred, w["step"]
 

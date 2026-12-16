@@ -399,11 +399,11 @@
     stage4_ground: {
       title: "Stage 4: Physical ↔ Symbolic Grounding (Zero-Shot Transfer & Rank Correlation)",
       takeaway:
-        "Ordered JEPAs solve unseen physical tabletop math into unseen Font B digits (55.5% / 57.6%, invariant to size-opposed blocks) and align equation latents monotonically with real physical piles (Spearman ρ = 0.784–0.828). Direct-to-Equations scores ρ = 0.004—zero understanding of quantity.",
+        "Ordered JEPAs solve unseen physical tabletop math into Font B digits (55.5% / 57.6%, invariant to size-opposed blocks), compute exact answers during Sym2Phys rollout (44.5% label-free vs. 15.6% homesign), and achieve strong static ρ (0.784–0.828). Important audit nuance: because EQ_OCTUPLE_BASE puts − in answers 1..4 and + in 5..8, even Homesign reaches ρ = 0.688 statically via coarse sign polarity (exact 8-way static acc is 26.6%–28.1% vs. 12.5% chance), whereas Direct-to-Equations scores ρ = 0.004.",
       rows: [
-        { label: "Object-Label Sym → Phys Grounding (ρ)", sub: "Rank correlation: equation to real blocks", val: M.stage4.ol_s2p_rho, fmt: "rho", color: "var(--teal)" },
-        { label: "Label-Free Sym → Phys Grounding (ρ)", sub: "Zero human labels, static matching", val: M.stage4.lf_s2p_rho, fmt: "rho", color: "var(--blue)" },
-        { label: "Homesign Control Sym → Phys (ρ)", sub: "Coarse size rank only (fails equations)", val: M.stage4.hs_s2p_rho, fmt: "rho", color: "var(--red)" },
+        { label: "Object-Label Sym → Phys Grounding (ρ)", sub: "Static rank correlation (8-way exact: 28.1%)", val: M.stage4.ol_s2p_rho, fmt: "rho", color: "var(--teal)" },
+        { label: "Label-Free Sym → Phys Grounding (ρ)", sub: "Zero human labels (rollout eq exact: 44.5%)", val: M.stage4.lf_s2p_rho, fmt: "rho", color: "var(--blue)" },
+        { label: "Homesign Control Sym → Phys (ρ)", sub: "Exploits −(1–4) vs +(5–8) split; rollout eq exact = 15.6%", val: M.stage4.hs_s2p_rho, fmt: "rho", color: "var(--red)" },
         { label: "Object-Label Phys → Sym Chain", sub: "Real blocks → hand sign → Font B digit", val: M.stage4.ol_phys2sym, fmt: "pct", color: "var(--teal)" },
         { label: "Label-Free Phys → Sym Chain", sub: "Zero-shot physical arithmetic transfer", val: M.stage4.lf_phys2sym, fmt: "pct", color: "var(--blue)" },
         { label: "Direct-to-Equations Phys → Sym", sub: "Chance = 12.5% (no counting bridge)", val: M.stage4.deq_phys2sym, fmt: "pct", color: "var(--purple)" },

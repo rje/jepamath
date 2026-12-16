@@ -1,0 +1,47 @@
+# Program v3 Pilot S0 step-25,000 evaluation (preemption-proof on-demand lightweight eval, ~386 MB sync):
+[job]
+name = "stage4v3-s0-eval"
+command = "mkdir -p \"$RUN_DIR\" && if [ ! -f \"$RUN_DIR/weights_025000.json\" ]; then python scripts/eval_stage4.py --run \"$DATA/stage4v3_s0_eval_ckpt/stage4v3-ac-ord-stage0-s0\" --weights weights_025000.pt --name stage4v3-ac-ord-stage0-s0_weights_025000 --eval-dir \"$DATA/stage4v2_eval_128\" --out \"$RUN_DIR/weights_025000.json\" --device cuda --boot 1000 || exit 1; fi && echo \"eval_step=1\" && if [ ! -f \"$RUN_DIR/weights_025000_v3s2p.json\" ]; then python scripts/eval_stage4.py --run \"$DATA/stage4v3_s0_eval_ckpt/stage4v3-ac-ord-stage0-s0\" --weights weights_025000.pt --name stage4v3-ac-ord-stage0-s0_v3s2p --eval-dir \"$DATA/stage4v3_sym2phys_eval_128\" --out \"$RUN_DIR/weights_025000_v3s2p.json\" --device cuda --boot 1000 || exit 1; fi && echo \"eval_step=2\" && test -f \"$RUN_DIR/weights_025000.json\" && test -f \"$RUN_DIR/weights_025000_v3s2p.json\""
+setup = ["pip install -q webdataset scikit-learn scipy pyarrow pyyaml pydantic"]
+progress_regex = 'eval_step=(\d+)'
+rolling = "none_*.pt"
+keep_rolling = 1
+
+[[data]]
+remote = "data/stage4v3_s0_eval_ckpt"
+local = "stage4v3_s0_eval_ckpt"
+
+[[data]]
+remote = "data/stage4v2_eval_128"
+local = "stage4v2_eval_128"
+
+[[data]]
+remote = "data/stage4v3_sym2phys_eval_128"
+local = "stage4v3_sym2phys_eval_128"
+
+[machine]
+gpus = ["RTX 5090"]
+max_price_per_gpu = 0.72
+interruptible = false
+image = "pytorch/pytorch:2.8.0-cuda12.8-cudnn9-runtime"
+min_cuda = 12.8
+episode_hours = 0.25
+upload_gb = 0.02
+exclude_geo = ["CN", "China", "Alberta"]
+min_reliability = 0.98
+min_disk_gb = 40
+min_gpu_ram_gb = 20
+min_cpu_cores = 16
+min_ram_gb = 48
+min_inet_down_mbps = 2500
+
+[budget]
+max_spend = 0.45
+max_hours = 0.75
+
+[watch]
+setup_grace_min = 25
+stall_min = 25
+poll_s = 30
+max_failures = 2
+min_steps_per_min = 0

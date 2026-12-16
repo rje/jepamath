@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Teaching an AI Math Just by Watching — A Visual Introduction to JEPA Math</title>
+  <meta name="description" content="Can a vision-only JEPA AI learn to count, read unseen numerals, and solve + and − arithmetic without a single word of text or language model?" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <!-- Top Sticky Nav -->
+  <header class="site-nav">
+    <div class="container nav-inner">
+      <a href="#top" class="brand">
+        <span class="brand-badge">JM</span>
+        <span>JEPA Math &middot; Visual Report</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#what-is-jepa">What is JEPA?</a>
+        <a href="#no-cheating">No Cheating</a>
+        <a href="#four-stages">The 4 Stages</a>
+        <a href="#try-it">Try It</a>
+        <a href="#results">Results</a>
+        <a href="#learnings">What We Learned</a>
+        <a href="https://github.com/rje/jepamath/tree/program/v2" target="_blank" rel="noopener" class="nav-cta">Code on GitHub &rarr;</a>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Hero Section -->
+  <section id="top" class="hero">
+    <div class="container">
+      <span class="kicker">Open Research Report &middot; Pure-Vision AI (No Language Models)</span>
+      <h1>Teaching an AI Math Just by Watching</h1>
+      <p class="hero-sub">
+        Most AI math systems rely on massive language models trained on trillions of words of internet text.
+        We asked a completely different question: <strong>can an AI that only watches short video clips—with zero text,
+        zero pretrained vision models, and zero spoken hints—discover objects, learn to count, read unseen printed digits,
+        and solve real <code>+</code> and <code>&minus;</code> equations?</strong>
+      </p>
+
+      <div class="stat-pills">
+        <div class="stat-pill">
+          <span class="num">0 words</span>
+          <span class="lbl">No LLM, text prompts, or captions ever used</span>
+        </div>
+        <div class="stat-pill">
+          <span class="num">4 stages</span>
+          <span class="lbl">Curriculum modeled on how children learn numbers</span>
+        </div>
+        <div class="stat-pill">
+          <span class="num">51.9% / 70.0%</span>
+          <span class="lbl">Unseen Font B arithmetic (autonomous / trace; 83.8% add-only)</span>
+        </div>
+        <div class="stat-pill">
+          <span class="num">$51.10 total</span>
+          <span class="lbl">All cloud GPU training across 4 stages (under $60 cap)</span>
+        </div>
+      </div>
+
+      <div class="hero-strip">
+        <div class="hero-step">
+          <img src="assets/hero_stage1.png" alt="Stage 1: Tabletop tray with blocks and hidden curtain" />
+          <div class="step-cap">1. Watch Physical Blocks</div>
+          <div class="step-sub">Track objects—even hidden behind a curtain</div>
+        </div>
+        <div class="hero-step">
+          <img src="assets/hero_stage2.png" alt="Stage 2: Counting 7 blocks with 3D hand sign" />
+          <div class="step-cap">2. Learn Hand Signs</div>
+          <div class="step-sub">Count step-by-step and extrapolate to 7 &amp; 8</div>
+        </div>
+        <div class="hero-step">
+          <img src="assets/hero_stage3.png" alt="Stage 3: Pairing hand signs with written digit 7" />
+          <div class="step-cap">3. Pair Written Digits</div>
+          <div class="step-sub">Read unseen fonts zero-shot via hand signs</div>
+        </div>
+        <div class="hero-step">
+          <img src="assets/hero_stage4.png" alt="Stage 4: Solving written 2+3=5 using counting trace" />
+          <div class="step-cap">4. Solve + and &minus; Equations</div>
+          <div class="step-sub">Roll forward step-by-step in mental space</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 1: What is a JEPA? -->
+  <section id="what-is-jepa" class="section section-alt">
+    <div class="container">
+      <div class="section-head">
+        <span class="section-tag">Section 1 &middot; The Basics (Zero Jargon)</span>
+        <h2>Wait—What Is a JEPA, and Why Not Just Use ChatGPT or a Video AI?</h2>
+        <p>
+          <strong>JEPA</strong> stands for <em>Joint-Embedding Predictive Architecture</em>. Instead of generating sentences (like ChatGPT)
+          or painting every single pixel of future frames (like a video generator), a JEPA learns an abstract <strong>mental map</strong>
+          of how a scene works—and predicts what will happen next purely inside that mental map.
+        </p>
+      </div>
+
+      <div class="diagram-box" style="margin-bottom: 1.8rem;">
+        <div class="tab-bar" role="tablist" aria-label="AI Architecture Comparison">
+          <button class="tab-btn active" data-arch="jepa" type="button">Our AI: JEPA (Mental Concept Map)</button>
+          <button class="tab-btn" data-arch="pixel" type="button">Video Generators (Predict Every Pixel)</button>
+          <button class="tab-btn" data-arch="llm" type="button">Chatbots / LLMs (Predict Text Words)</button>
+        </div>
+        <div id="arch-svg-wrap" aria-live="polite"></div>
+        <div id="arch-caption" class="diagram-caption"></div>
+      </div>
+
+      <div class="card">
+        <div class="surprise-grid">
+          <div>
+            <span class="section-tag" style="color: var(--blue);">Interactive Explainer</span>
+            <h3>How Do You Test an AI That Can&rsquo;t Talk?</h3>
+            <p>
+              Our model has <strong>no language output</strong>—it cannot type the word <code>&quot;three&quot;</code>. Instead, we test it the same way
+              developmental psychologists test babies and animals: <strong>Expectation &amp; Surprise!</strong>
+            </p>
+            <p>
+              We show the JEPA a clip where <strong>2 blocks</strong> start in a box, an opaque curtain rises, and <strong>1 more block</strong>
+              drops behind it. Then we show four possible endings when the curtain lowers, and ask:
+              <em>which mental prediction has the lowest surprise?</em>
+            </p>
+            <div class="cand-btns" id="surprise-btns">
+              <button class="cand-btn" data-count="1" type="button">Ends with 1</button>
+              <button class="cand-btn" data-count="2" type="button">Ends with 2</button>
+              <button class="cand-btn active" data-count="3" type="button">Ends with 3</button>
+              <button class="cand-btn" data-count="4" type="button">Ends with 4</button>
+            </div>
+          </div>
+
+          <div class="meter-wrap">
+            <div style="display:flex; justify-content:space-between; align-items:center; font-weight:700; font-size:0.92rem;">
+              <span id="surprise-title">Showing Candidate: 3 Blocks Remaining</span>
+              <span id="surprise-badge" style="padding:0.2rem 0.6rem; border-radius:999px; font-size:0.78rem;"></span>
+            </div>
+            <div class="meter-track">
+              <div id="surprise-fill" class="meter-fill" style="width: 14%; background: var(--teal);"></div>
+            </div>
+            <div style="display:flex; justify-content:space-between; font-size:0.78rem; color:var(--ink-soft); margin-bottom:0.8rem;">
+              <span>0% Surprise (Expected!)</span>
+              <span>100% Surprise (Impossible!)</span>
+            </div>
+            <p id="surprise-desc" style="margin:0; font-size:0.9rem; color:var(--ink);"></p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 2: Anti-Shortcut Locking -->
+  <section id="no-cheating" class="section">
+    <div class="container">
+      <div class="section-head">
+        <span class="section-tag">Section 2 &middot; Experimental Hygiene</span>
+        <h2>Why Vision AI Math Tests Are Easy to Cheat (And How We Locked Every Loophole)</h2>
+        <p>
+          If you train a neural network on clips of 3 blocks vs. 6 blocks, a sneaky AI does <strong>not</strong> learn to count.
+          It discovers cheap visual shortcuts: <em>&ldquo;More blocks take up more pixels on screen&rdquo;</em> or
+          <em>&ldquo;Larger counts take longer in seconds&rdquo;</em> or <em>&ldquo;The digit 8 uses more black ink than 1.&rdquo;</em>
+          Every dataset in our project passed a strict automated audit closing all three shortcuts:
+        </p>
+      </div>
+
+      <div class="media-frame" style="margin-bottom: 1.5rem;">
+        <img src="assets/shortcut_size_opposed.png" alt="Size-opposed evaluation pair: Left tray 2 huge blocks (344 px) vs Left tray 7 tiny blocks (76 px)" />
+        <div class="media-cap">
+          <strong>Real benchmark frames from Stage 2:</strong> Both images come from the same camera, lighting, and scene—only object sizes are inverted.
+          Left has <strong>2 blocks (344 px total area)</strong>; Right has <strong>7 blocks (76 px total area)</strong>. An AI guessing by total size gets <strong>0.0%</strong>.
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <div class="card">
+          <h3>1. Inverted Surface Area</h3>
+          <p style="margin-bottom:0;">
+            In &ldquo;size-opposed&rdquo; tests, small numbers use huge blocks and big numbers use tiny blocks.
+            An area-cheating heuristic scores <strong>0.0%</strong>.
+          </p>
+        </div>
+        <div class="card">
+          <h3>2. Equal-Ink Signs &amp; Fonts</h3>
+          <p style="margin-bottom:0;">
+            Every 3D hand sign has exactly 5 prongs, and every printed numeral (<code>1</code>&ndash;<code>8</code>, <code>+</code>, <code>&minus;</code>, <code>=</code>)
+            is automatically calibrated to ~22% ink across unseen serif/italic test fonts (<code>Font B</code>).
+          </p>
+        </div>
+        <div class="card">
+          <h3>3. Unseen Equations &amp; 7&ndash;8</h3>
+          <p style="margin-bottom:0;">
+            The AI never saw answers <code>7</code> or <code>8</code> paired with objects or equations in Stages 2 or 4, and never saw held-out
+            problems like <code>2 + 3</code> or <code>6 &minus; 2</code> during training.
+          </p>
+        </div>
+      </div>
+
+      <div class="callout callout-warn" style="margin-top: 1.5rem;">
+        <strong>The Shortcut Trap Proven Live:</strong> When we trained an equal-compute control AI directly on videos of equations
+        without learning counting first (<code>Direct-to-Equations</code>), it memorized training equations at <strong>86.4%</strong>—then crashed to
+        <strong>8.4%</strong> on new held-out pairs and <strong>0.004</strong> (pure random noise) when asked to match equations back to physical blocks!
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 3: Four Stages Step-by-Step -->
+  <section id="four-stages" class="section section-alt">
+    <div class="container">
+      <div class="section-head">
+        <span class="section-tag">Section 3 &middot; Step-by-Step Journey</span>
+        <h2>The 4-Stage Developmental Ladder</h2>
+        <p>
+          Human children don&rsquo;t jump from staring at a crib to solving symbolic algebra. They first discover that objects persist,
+          learn to point and recite count words, map written symbols onto spoken counts, and only then compute arithmetic.
+          We gave our vision-only JEPA that exact progression—comparing a <strong>completely label-free branch</strong> against an
+          oracle object-label branch and strict negative controls.
+        </p>
+      </div>
+
+      <!-- Stage 1 -->
+      <article class="stage-card">
+        <div class="stage-badge-row">
+          <span class="stage-pill">Stage 0 &rarr; Stage 1 &middot; Discovering Objects</span>
+          <span class="result-chip">Hidden Size-Opposed Accuracy: 81.4% (vs. 51.5% Plain AI)</span>
+        </div>
+        <h3>Teaching the AI What an &ldquo;Object&rdquo; Is—Without Human Labels</h3>
+        <div class="stage-facts">
+          <div class="fact-box">
+            <strong>What it watched</strong>
+            <span>Empty trays filling one block at a time (<code>Stage 0</code>, 20,402 clips), mixed with occluded tabletop moves behind a screen.</span>
+          </div>
+          <div class="fact-box">
+            <strong>What we tested</strong>
+            <span>Does the AI know how many objects remain behind the lowered curtain—even when routes and sizes try to trick it?</span>
+          </div>
+          <div class="fact-box">
+            <strong>What happened</strong>
+            <span>Watching objects arrive individually let JEPA isolate separate object IDs automatically (<code>95.7%</code> purity) and hit <strong>81.4%</strong> on five-shortcut hidden tracking.</span>
+          </div>
+        </div>
+        <div class="media-row-2">
+          <div class="media-frame">
+            <img src="assets/stage0_arrival.gif" alt="Stage 0 arrival clip discovering 3 objects with zero labels" />
+            <div class="media-cap"><strong>Stage 0 (Label-Free Discovery):</strong> One object lands at a time; pixel differences lock onto 3 separate object IDs with zero human masks.</div>
+          </div>
+          <div class="media-frame">
+            <img src="assets/stage1_occlusion.gif" alt="Stage 1 occluded tracking behind screen" />
+            <div class="media-cap"><strong>Stage 1 (Hidden Math Test):</strong> Curtain rises, 1 block drops behind it—JEPA keeps track mentally.</div>
+          </div>
+        </div>
+      </article>
+
+      <!-- Stage 2 -->
+      <article class="stage-card">
+        <div class="stage-badge-row">
+          <span class="stage-pill">Stage 2 &middot; Embodied Counting</span>
+          <span class="result-chip">Unseen 7&ndash;8 Counting: 81.2% Ordered vs. 0.8% Scrambled</span>
+        </div>
+        <h3>Learning to Count Step-by-Step (Why Order Matters)</h3>
+        <div class="stage-facts">
+          <div class="fact-box">
+            <strong>What it watched</strong>
+            <span>1&ndash;6 blocks pointed at one by one alongside 3D constant-area Paley hand signs (<code>Sign 1..6</code>), plus forward sequences up to 8.</span>
+          </div>
+          <div class="fact-box">
+            <strong>What we tested</strong>
+            <span>Can it count <strong>7 or 8 tiny blocks</strong> it never saw counted—and retrieve an exact requested count from 8 trays?</span>
+          </div>
+          <div class="fact-box">
+            <strong>What happened</strong>
+            <span><strong>81.2%</strong> zero-shot on unseen 7&ndash;8! When we scrambled the sign order (exact same signs, random order), unseen 7&ndash;8 collapsed to <strong>0.8%</strong> (&minus;80.4 pp).</span>
+          </div>
+        </div>
+        <div class="media-frame" style="margin-bottom: 1rem;">
+          <img src="assets/stage2_paley_signs.png" alt="Real MuJoCo rendered Paley hand signs 1 through 8" />
+          <div class="media-cap">Each hand sign has exactly 5 prongs rotated into distinct geometries—zero finger-count pixel shortcut.</div>
+        </div>
+        <div class="media-row-2">
+          <div class="card" style="background: var(--bg);">
+            <h3 style="margin-bottom:0.4rem;">Two Takeaways from Stage 2 Controls</h3>
+            <p>
+              <strong>1. Order creates generalization:</strong> The <em>Scrambled</em> AI learned individual signs moderately well, yet crashed
+              to <strong>0.8%</strong> on unseen 7&ndash;8 because it didn&rsquo;t know &ldquo;what comes next&rdquo; along the number line.
+            </p>
+            <p style="margin-bottom:0;">
+              <strong>2. Stage 1 objects still matter:</strong> Training Stage 2 without Stage 1 object tracking (<code>Plain JEPA</code>) still
+              counted visible blocks at <code>98.6%</code>, but dropped sharply on occluded Give-N retrieval (<strong>55.6%</strong> vs.
+              <strong>75.6%</strong> label-free / <strong>91.2%</strong> object-label) and lost Stage-0 permanence.
+            </p>
+          </div>
+          <div class="media-frame">
+            <img src="assets/stage2_count_unseen78.gif" alt="Stage 2 counting 7 unseen tiny blocks step by step" />
+            <div class="media-cap"><strong>Unseen Extrapolation:</strong> Counting 7 tiny size-opposed objects (never seen above 6!).</div>
+          </div>
+        </div>
+      </article>
+
+      <!-- Stage 3 -->
+      <article class="stage-card">
+        <div class="stage-badge-row">
+          <span class="stage-pill">Stage 3 &middot; Written Numerals</span>
+          <span class="result-chip">Written Give-N Breakthrough: 38.9% Static &rarr; 65.0% / 81.1% Counted</span>
+        </div>
+        <h3>Reading Unseen Written Digits Zero-Shot (Without Seeing Blocks Next to Digits!)</h3>
+        <div class="stage-facts">
+          <div class="fact-box">
+            <strong>What it watched</strong>
+            <span><strong>Empty tabletops (0 blocks!)</strong> pairing a hand sign with a printed digit in seen fonts (<code>Font A</code>). Never saw blocks beside written numbers.</span>
+          </div>
+          <div class="fact-box">
+            <strong>What we tested</strong>
+            <span>Can it count real objects and pick the right digit in a <strong>brand-new test font (<code>Font B</code>)</strong> it never saw during training?</span>
+          </div>
+          <div class="fact-box">
+            <strong>What happened</strong>
+            <span>Yes—<strong>65.0%</strong> (<code>85.8%</code> object-label) on <code>1&ndash;6</code> and <strong>59.2%</strong> on unseen <code>7&ndash;8</code>! An equal-compute AI trained directly on Blocks&harr;Digits crashed to <strong>4.2%</strong> on <code>7&ndash;8</code>.</span>
+          </div>
+        </div>
+        <div class="media-frame" style="margin-bottom: 1rem;">
+          <img src="assets/stage3_fonts_ab.png" alt="Training Font A vs Held-Out Test Font B equal-ink digits 1 to 8" />
+          <div class="media-cap">Disjoint font split: trained only on <code>Font A</code> (top), evaluated zero-shot on unseen <code>Font B</code> serif/italic digits (bottom).</div>
+        </div>
+        <div class="media-row-2">
+          <div class="media-frame">
+            <img src="assets/stage3_transitivity.gif" alt="Stage 3 empty scene pairing vs zero-shot written counting" />
+            <div class="media-cap"><strong>Transitive Bridge:</strong> Stage 3 pairs signs &harr; digits on empty scenes (left), unlocking zero-shot blocks &rarr; sign &rarr; Font B digit counting (right).</div>
+          </div>
+          <div class="card" style="background: var(--teal-bg); border-color: rgba(17, 138, 126, 0.25);">
+            <h3 style="color: var(--teal);">The Subitizing Discovery</h3>
+            <p>
+              When asked to glance once at a pile of blocks and match a written Font B digit (<code>Static Give-N</code>),
+              ordered JEPAs hit a ~39&ndash;47% ceiling (matching human &ldquo;subitizing&rdquo; limits around 3&ndash;4 items).
+            </p>
+            <p style="margin-bottom:0;">
+              When allowed to <strong>count sequentially first</strong> before matching the digit, accuracy jumped to
+              <strong>65.0%</strong> (label-free) and <strong>81.1%</strong> (object-label, with Seed 1 passing all <code>1..8</code>
+              as a full <em>Cardinality-Principle knower</em>!).
+            </p>
+          </div>
+        </div>
+      </article>
+
+      <!-- Stage 4 -->
+      <article class="stage-card">
+        <div class="stage-badge-row">
+          <span class="stage-pill">Stage 4 &middot; Grounded Arithmetic</span>
+          <span class="result-chip">Count-On Trace: 70.0% &middot; Autonomous Rollout: 51.9% (83.8% Add-Only)</span>
+        </div>
+        <h3>Solving New <code>+</code> and <code>&minus;</code> Equations via Step-by-Step Mental Counting</h3>
+        <div class="stage-facts">
+          <div class="fact-box">
+            <strong>What it watched</strong>
+            <span>Physical <code>+</code> / <code>&minus;</code> block moves and symbolic equations up to answer <code>6</code> (<code>Font A</code> only), with held-out pairs like <code>2+3</code> and <code>6&minus;2</code> reserved for testing.</span>
+          </div>
+          <div class="fact-box">
+            <strong>What we tested</strong>
+            <span>Held-out <code>Font B</code> equations, autonomous multi-step rollout without answer hints, unseen sums <code>7 &amp; 8</code>, and linking equations back to physical trays.</span>
+          </div>
+          <div class="fact-box">
+            <strong>What happened</strong>
+            <span>1-shot guessing failed (<strong>4.1%</strong>), but counting forward/backward step-by-step unlocked <strong>70.0%</strong> (trace) / <strong>51.9%</strong> (autonomous rollout) and <strong>&rho; = 0.784</strong> physical grounding!</span>
+          </div>
+        </div>
+        <div class="media-row-2">
+          <div class="media-frame">
+            <img src="assets/stage4_sym_arith.gif" alt="Stage 4 1-shot guess vs mental counting trace on 2+3=5" />
+            <div class="media-cap"><strong>Thinking Takes Steps:</strong> Jumping in one glimpse gets 4.1% (left). Stepping along the learned hand-sign ruler solves new Font B equations (right).</div>
+          </div>
+          <div class="media-frame">
+            <img src="assets/stage4_phys_arith.gif" alt="Stage 4 zero-shot physical arithmetic 5 minus 2 equals 3" />
+            <div class="media-cap"><strong>Grounded Meaning:</strong> Zero-shot <code>Phys &rarr; Sym</code> arithmetic (<code>55.5&ndash;57.6%</code>, identical on size-opposed blocks).</div>
+          </div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- Section 4: Interactive Rollout Demo -->
+  <section id="try-it" class="section">
+    <div class="container">
+      <div class="section-head">
+        <span class="section-tag">Section 4 &middot; Interactive Model Walkthrough</span>
+        <h2>Watch the AI Think Step-by-Step</h2>
+        <p>
+          These are <strong>actual rendered <code>Font B</code> test digits and 3D Paley hand signs</strong> extracted from our Stage-4 evaluation set.
+          Select an equation below, switch between <strong>1-Shot Guessing</strong> vs. <strong>Mental Counting Rollout</strong>, and step through
+          how the predictor actually rolls its mental hand-sign buffer forward (including an honest failure mode!).
+        </p>
+        <p style="font-size:0.9rem; color:var(--ink-soft);">
+          <strong>Architecture note:</strong> While the JEPA itself decodes <code>a</code>, <code>b</code>, and operator from pixels and predicts each next sign transition,
+          in v2 an external Python loop manages the <code>b</code>-step counter and snaps each predicted sign back to a clean sign template. Eliminating both in favor
+          of action-conditioned continuous latent rollout is Workstream B of Program v3.
+        </p>
+      </div>
+
+      <div class="sandbox">
+        <div class="sandbox-controls">
+          <div>
+            <div style="font-size:0.76rem; font-weight:700; text-transform:uppercase; color:var(--ink-soft); margin-bottom:0.35rem;">Choose Test Equation (Unseen Font B)</div>
+            <div class="btn-group" id="eq-btns">
+              <button class="pill-btn active" data-eq="add23" type="button">2 + 3 = 5 (Held-Out)</button>
+              <button class="pill-btn" data-eq="sub62" type="button">6 &minus; 2 = 4 (Held-Out)</button>
+              <button class="pill-btn" data-eq="add34" type="button">3 + 4 = 7 (Unseen 7&ndash;8!)</button>
+              <button class="pill-btn" data-eq="osc13" type="button">1 + 3 = ? (Honest Failure)</button>
+            </div>
+          </div>
+          <div>
+            <div style="font-size:0.76rem; font-weight:700; text-transform:uppercase; color:var(--ink-soft); margin-bottom:0.35rem;">Reasoning Mode</div>
+            <div class="btn-group" id="mode-btns">
+              <button class="pill-btn mode-roll active" data-mode="rollout" type="button">Mental Counting Rollout</button>
+              <button class="pill-btn mode-one" data-mode="oneshot" type="button">1-Shot Guess (No Steps)</button>
+            </div>
+          </div>
+          <div class="btn-group">
+            <button class="action-btn" id="btn-play" type="button">Play</button>
+            <button class="action-btn secondary" id="btn-step" type="button">Next Step</button>
+            <button class="action-btn secondary" id="btn-reset" type="button">Reset</button>
+          </div>
+        </div>
+
+        <div class="equation-stage">
+          <div>
+            <div style="font-size:0.8rem; font-weight:700; color:var(--ink-soft); margin-bottom:0.4rem;">Visual Input Seen by AI (Never Seen Font B)</div>
+            <div class="plaque-strip" id="plaque-strip"></div>
+          </div>
+          <div style="text-align:right;">
+            <div id="step-counter" style="font-size:0.9rem; font-weight:800; color:var(--blue); font-variant-numeric:tabular-nums;">Step 0 / 3</div>
+            <div id="decode-status" style="font-size:0.82rem; color:var(--ink-soft);">Decoded from pixels: &mdash;</div>
+          </div>
+        </div>
+
+        <div class="buffer-panel">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+            <strong style="font-size:0.86rem; text-transform:uppercase; letter-spacing:0.04em; color:var(--ink-soft);">
+              AI&rsquo;s 6-Slot Mental Counting Buffer (Hand Signs S0&ndash;S8)
+            </strong>
+            <span id="rollout-verdict" style="font-size:0.82rem; font-weight:700;"></span>
+          </div>
+          <div class="buffer-row" id="buffer-row"></div>
+          <div class="rollout-log" id="rollout-log"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 5: Interactive Results & Full Publication Charts -->
+  <section id="results" class="section section-alt">
+    <div class="container">
+      <div class="section-head">
+        <span class="section-tag">Section 5 &middot; Verified Benchmarks</span>
+        <h2>Did It Actually Work? Explore the Real Numbers</h2>
+        <p>
+          Every number below comes directly from saved evaluation checkpoints across <strong>2 independent random seeds per model</strong>.
+          Notice that across Stages 2&ndash;4, our <strong>completely label-free JEPA</strong> stays competitive with—and by Stage 4 autonomous arithmetic
+          actually <em>outperforms</em>—the oracle object-label baseline, while controls without order or developmental grounding collapse.
+        </p>
+      </div>
+
+      <div class="card">
+        <div class="tab-bar" id="results-tabs" role="tablist" aria-label="Results by Stage">
+          <button class="tab-btn active" data-stage="stage4_arith" type="button">Stage 4: Symbolic Arithmetic</button>
+          <button class="tab-btn" data-stage="stage4_ground" type="button">Stage 4: Physical Grounding</button>
+          <button class="tab-btn" data-stage="stage3" type="button">Stage 3: Unseen Written Digits</button>
+          <button class="tab-btn" data-stage="stage2" type="button">Stage 2: Extrapolate to 7 &amp; 8</button>
+          <button class="tab-btn" data-stage="stage1" type="button">Stage 1: Hidden Objects</button>
+        </div>
+
+        <div id="results-subtitle" style="font-weight:700; font-size:1rem; color:var(--ink);"></div>
+        <div class="bar-chart" id="results-bars"></div>
+        <div class="callout" id="results-takeaway" style="margin-top:1.15rem; margin-bottom:0;"></div>
+      </div>
+
+      <div style="margin-top:2.4rem;">
+        <h3>Full Technical Figures (Click Any Chart to Enlarge)</h3>
+        <p>For researchers and engineers wanting exact 95% bootstrap confidence intervals, per-seed scatter points, and training curves.</p>
+        <div class="fig-grid">
+          <div class="fig-card" data-full="assets/figures/program_v2_developmental_trajectory.png" data-caption="Program v2 Capstone: Four-Stage Trajectory, Shortcut Invariance, & $51.10/$60.00 Budget">
+            <img src="assets/figures/program_v2_developmental_trajectory.png" alt="Program v2 cross-stage synthesis chart" />
+            <div class="fig-t">Capstone Synthesis (Stages 1 &rarr; 4)</div>
+            <div class="fig-d">Full developmental trajectory, rollout advantage, &amp; cloud spend ledger.</div>
+          </div>
+          <div class="fig-card" data-full="assets/figures/phase4_stage4_summary.png" data-caption="Phase 4 (Stage 4): Symbolic Arithmetic, +/− Symmetry, Physical Transfer & Retention">
+            <img src="assets/figures/phase4_stage4_summary.png" alt="Phase 4 Stage 4 detailed benchmark figure" />
+            <div class="fig-t">Phase 4: Grounded Symbolic Arithmetic</div>
+            <div class="fig-d">1-shot vs. rollout, +/&minus; symmetry, Phys&harr;Sym grounding, &amp; zero forgetting.</div>
+          </div>
+          <div class="fig-card" data-full="assets/figures/phase3_stage3_summary.png" data-caption="Phase 3 (Stage 3): Unseen Font B Written Counting & Counted Written Give-N">
+            <img src="assets/figures/phase3_stage3_summary.png" alt="Phase 3 Stage 3 detailed benchmark figure" />
+            <div class="fig-t">Phase 3: Written Numerals &amp; Transitivity</div>
+            <div class="fig-d">Font A vs. B transfer, static vs. counted Give-N breakthrough, Wynn stages.</div>
+          </div>
+          <div class="fig-card" data-full="assets/figures/phase2_stage2_summary.png" data-caption="Phase 2 (Stage 2): Ordered Successor Generalization vs. Scrambled Control">
+            <img src="assets/figures/phase2_stage2_summary.png" alt="Phase 2 Stage 2 detailed benchmark figure" />
+            <div class="fig-t">Phase 2: Embodied Counting (81.2% vs. 0.8%)</div>
+            <div class="fig-d">Unseen 7&ndash;8 counting, occluded Give-N, &amp; area-matched vs. size-opposed parity.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 6: What We Learned & Honest Limitations -->
+  <section id="learnings" class="section">
+    <div class="container">
+      <div class="section-head">
+        <span class="section-tag">Section 6 &middot; Synthesis &amp; Honesty</span>
+        <h2>What We Learned (And What Still Doesn&rsquo;t Work Yet)</h2>
+      </div>
+
+      <div class="grid-2" style="margin-bottom: 1.6rem;">
+        <div class="card">
+          <h3>1. Procedures Ground Symbols; Shortcuts Only Mimic Them</h3>
+          <p style="margin-bottom:0;">
+            Training a JEPA directly on equations (<code>Direct-to-Equations</code>) creates a fragile lookup table: <code>86.4%</code> on memorized
+            <code>Font A</code> clips, <code>8.4%</code> on held-out pairs, and <code>0.004</code> on linking symbols to real blocks. Only scaffolding symbols
+            onto physical counting procedures creates genuine meaning.
+          </p>
+        </div>
+        <div class="card">
+          <h3>2. &ldquo;Thinking in Steps&rdquo; Beats One-Glance Guessing</h3>
+          <p style="margin-bottom:0;">
+            Asking JEPA for a static one-shot answer stalls at ~39&ndash;47% on Give-N and ~4% on arithmetic. Giving it test-time steps to roll forward along
+            its learned counting trajectory unlocks <code>65&ndash;81%</code> Give-N and <code>52&ndash;71%</code> arithmetic (<code>83.8%</code> add-only).
+          </p>
+        </div>
+        <div class="card">
+          <h3>3. You Don&rsquo;t Need Human Object Masks to Bootstrap</h3>
+          <p style="margin-bottom:0;">
+            Learning objects purely from Stage-0 physical arrival events closed ~73% of the label-free gap in Stage 1—and by Stage 4 matched or exceeded
+            the privileged object-label branch on autonomous rollout (<code>51.9%</code> vs. <code>40.9%</code>) and retention (<code>95.2%</code> vs. <code>91.7%</code>).
+          </p>
+        </div>
+        <div class="card">
+          <h3>4. Where This Fits in the Broader JEPA Field</h3>
+          <p style="margin-bottom:0;">
+            Large systems like Meta&rsquo;s <strong>V-JEPA 2</strong> and <strong>VL-JEPA</strong> show JEPAs excel at internet-scale video physics.
+            Our project provides a clean, controlled proof-of-concept showing pure-vision world models can also acquire <em>exact discrete symbolic reasoning</em>
+            through developmental curricula—without attaching an LLM.
+          </p>
+        </div>
+      </div>
+
+      <div class="callout callout-amber">
+        <h3 style="margin-bottom:0.5rem;">Honest Limitations &amp; Next Frontier</h3>
+        <ul style="margin:0; padding-left:1.25rem; color:var(--ink);">
+          <li><strong>Forward vs. backward traffic jam (<code>[1, 2] &rarr; [1, 2, 1, 2]</code>):</strong> An addition-only pilot reached <code>83.8%</code> held-out / <code>50.0%</code> unseen <code>7&ndash;8</code>, while training <code>+</code> and <code>&minus;</code> inside one shared predictor dropped bidirectional rollout to <code>51.9%</code> because short prefixes like <code>[1, 2]</code> can loop backward against <code>2&rarr;1</code>. Adding an explicit directional action token fixes this cleanly next.</li>
+          <li><strong>External step loop:</strong> During Stage-4 autonomous rollout, a small Python loop decodes each intermediate hand sign and shifts the 6-frame window rather than unrolling purely inside latent states with an internal stopping head.</li>
+          <li><strong>Controlled tabletop scope (<code>1&ndash;8</code>):</strong> Our world uses <code>128 px</code> simulated MuJoCo scenes with <code>1&ndash;8</code> unary quantities rather than cluttered real-world kitchens or multi-digit base-10 arithmetic.</li>
+          <li><strong>Small-budget sample size:</strong> Under our <code>$60</code> cloud cap (<code>$51.10</code> spent), Stages 2&ndash;4 ran 2 seeds per arm—where <code>ord-objlabel</code> showed noticeable seed variance on subtraction rollout (<code>10.0%</code> vs. <code>48.7%</code>).</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- Footer -->
+  <footer>
+    <div class="container">
+      <div class="grid-2" style="gap:2rem;">
+        <div>
+          <h3>JEPA Math &middot; Program v2</h3>
+          <p style="color:#cbd5e1;">
+            A pure-vision developmental mathematics benchmark built on PyTorch &amp; MuJoCo.
+            Total cloud GPU spend across all 4 experimental phases: <strong>$51.10 / $60.00 hard cap</strong> (<code>$9.82</code> remaining, <code>0</code> active instances).
+          </p>
+        </div>
+        <div>
+          <h3>Full Technical Reports &amp; Code</h3>
+          <ul style="margin:0; padding-left:1.1rem; line-height:1.85;">
+            <li><a href="https://github.com/rje/jepamath/tree/program/v2" target="_blank" rel="noopener">GitHub Repository (<code>rje/jepamath</code>, branch <code>program/v2</code>, tag <code>program-v2-final</code>)</a></li>
+            <li><a href="https://github.com/rje/jepamath/blob/program/v2/docs/2026-12-15-program-v2-final-synthesis.md" target="_blank" rel="noopener">Capstone Synthesis Technical Report (All Stages)</a></li>
+            <li><a href="https://github.com/rje/jepamath/blob/program/v2/docs/2026-12-15-phase4-stage4-results.md" target="_blank" rel="noopener">Phase 4: Grounded Symbolic Arithmetic Results</a></li>
+            <li><a href="https://github.com/rje/jepamath/blob/program/v2/docs/2026-12-15-phase3-stage3-results.md" target="_blank" rel="noopener">Phase 3: Written Numerals &amp; Transitivity Results</a></li>
+            <li><a href="https://github.com/rje/jepamath/blob/program/v2/docs/2026-12-15-phase2-stage2-results.md" target="_blank" rel="noopener">Phase 2: Embodied Counting Results</a> &middot; <a href="https://github.com/rje/jepamath/blob/program/v2/docs/2026-12-14-phase1-stage0-g3-results.md" target="_blank" rel="noopener">Phase 1: Stage-0 Arrival</a></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Lightbox Modal for Enlarged Technical Figures -->
+  <div class="modal" id="fig-modal" role="dialog" aria-modal="true" aria-label="Enlarged Figure">
+    <div class="modal-inner">
+      <button class="modal-close" id="modal-close" type="button">Close &times;</button>
+      <div id="modal-cap" style="font-weight:700; margin-bottom:0.6rem; color:var(--ink);"></div>
+      <img id="modal-img" src="" alt="Enlarged chart" />
+    </div>
+  </div>
+
+  <script src="data/metrics.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

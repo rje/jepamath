@@ -20,9 +20,10 @@ remote = "data/stage4v3_sym2phys_eval_128"
 local = "stage4v3_sym2phys_eval_128"
 
 [machine]
-gpus = ["RTX 5090"]
-max_price_per_gpu = 0.72
-interruptible = false
+gpus = ["RTX 5090", "RTX PRO 6000 S", "RTX PRO 6000 WS"]
+max_price_per_gpu = 0.58
+bid_multiplier = 1.6
+interruptible = true
 image = "pytorch/pytorch:2.8.0-cuda12.8-cudnn9-runtime"
 min_cuda = 12.8
 episode_hours = 0.25
@@ -33,7 +34,7 @@ min_disk_gb = 40
 min_gpu_ram_gb = 20
 min_cpu_cores = 16
 min_ram_gb = 48
-min_inet_down_mbps = 2500
+min_inet_down_mbps = 4500
 
 [budget]
 max_spend = 0.45

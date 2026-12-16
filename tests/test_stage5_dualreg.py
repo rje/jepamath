@@ -120,3 +120,8 @@ def test_clip_is_seq_2_and_dualreg_rollout_loss():
     loss.backward()
     assert float(pred.act_embed.weight.grad[1].abs().max()) > 0.0
     assert float(pred.act_embed.weight.grad[2].abs().max()) == 0.0
+
+    # Verify _stratified_subset cleanly handles int(limit or 0) for limit=0 and limit=None
+    dummy_rows = [{"group": "heldout_add", "c": k} for k in range(1, 5)]
+    assert len(eval_stage5_dualreg._stratified_subset(dummy_rows, int(0 or 0), lambda r: (r["group"], r["c"]))) == 4
+    assert len(eval_stage5_dualreg._stratified_subset(dummy_rows, int(None or 0), lambda r: (r["group"], r["c"]))) == 4

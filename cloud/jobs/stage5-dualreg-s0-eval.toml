@@ -3,7 +3,7 @@
 name = "stage5-dualreg-s0-eval"
 command = "mkdir -p \"$RUN_DIR\" && if [ ! -f \"$RUN_DIR/weights_012000_dualreg.json\" ]; then python scripts/eval_stage5_dualreg.py --run \"$DATA/stage5_s0_eval_ckpt/stage5-dualreg-ord-stage0-s0\" --weights weights_012000.pt --name stage5-dualreg-ord-stage0-s0_dualreg --eval-dir \"$DATA/stage5_dualreg_eval_128\" --out \"$RUN_DIR/weights_012000_dualreg.json\" --device cuda --boot 1000 || exit 1; fi && echo \"eval_step=1\" && if [ ! -f \"$RUN_DIR/weights_012000_stage4.json\" ]; then python scripts/eval_stage4.py --run \"$DATA/stage5_s0_eval_ckpt/stage5-dualreg-ord-stage0-s0\" --weights weights_012000.pt --name stage5-dualreg-ord-stage0-s0_stage4 --eval-dir \"$DATA/stage4v2_eval_128\" --out \"$RUN_DIR/weights_012000_stage4.json\" --device cuda --boot 1000 || exit 1; fi && echo \"eval_step=2\" && if [ ! -f \"$RUN_DIR/weights_012000_v3s2p.json\" ]; then python scripts/eval_stage4.py --run \"$DATA/stage5_s0_eval_ckpt/stage5-dualreg-ord-stage0-s0\" --weights weights_012000.pt --name stage5-dualreg-ord-stage0-s0_v3s2p --eval-dir \"$DATA/stage4v3_sym2phys_eval_128\" --out \"$RUN_DIR/weights_012000_v3s2p.json\" --device cuda --boot 1000 || exit 1; fi && echo \"eval_step=3\" && test -f \"$RUN_DIR/weights_012000_dualreg.json\" && test -f \"$RUN_DIR/weights_012000_stage4.json\" && test -f \"$RUN_DIR/weights_012000_v3s2p.json\""
 setup = ["pip install -q webdataset scikit-learn scipy pyarrow pyyaml pydantic"]
-progress_regex = 'eval_step=(\d+)'
+progress_regex = '^eval_step=(\d+)$'
 rolling = "none_*.pt"
 keep_rolling = 1
 
@@ -48,5 +48,5 @@ max_hours = 0.90
 setup_grace_min = 25
 stall_min = 25
 poll_s = 30
-max_failures = 3
+max_failures = 8
 min_steps_per_min = 0

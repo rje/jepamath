@@ -226,7 +226,7 @@ def _group_specs() -> list[tuple[str, object]]:
 def evaluate_stage5_dualreg(args) -> dict:
     with open(os.path.join(args.eval_dir, "manifest.json")) as f:
         man = json.load(f)
-    items = _stratified_subset(man.get("items", []), args.limit, lambda r: (r["group"], r["c"]))
+    items = _stratified_subset(man.get("items", []), int(args.limit or 0), lambda r: (r["group"], r["c"]))
     font_ok = all(os.path.basename(r["font_file"]) in FONT_B_FILES for r in items)
 
     enc, tgt, pred, step = _load_model(args.run, args.weights, args.device)
@@ -311,7 +311,7 @@ def evaluate_stage5_dualreg(args) -> dict:
                 x_g = np.concatenate([r["rem_feats"] for r in sub], axis=0)
                 y_g = np.concatenate([np.array([1 if (s + 1) >= r["b"] else 0 for s in range(T_MAX)]) for r in sub], axis=0)
                 probs = clf.predict_proba(x_g)[:, 1].reshape(len(sub), T_MAX)
-                auroc = float(roc_auc_score(y_g, probs.reshape(-1))) if len(np.unique(y_g)) >= 2 else float("nan")
+                auroc = float(roc_auc_score(y_g, probs.reshape(-1))) if len(np.unique(y_g)) >= 2 else None
                 step_accs, sign_exacts = [], []
                 for idx, r in enumerate(sub):
                     hits = np.where(probs[idx] >= 0.5)[0]
@@ -361,7 +361,7 @@ def main() -> None:
     ap.add_argument("--out", required=True)
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--boot", type=int, default=1000)
-    ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--limit", type=int, default=0)
     args = ap.parse_args()
 
     t0 = time.monotonic()

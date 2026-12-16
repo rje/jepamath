@@ -49,6 +49,7 @@ import mujoco  # noqa: E402
 SEG_BG = 0
 SEG_SIGN = 251
 SEG_BOX_FLOOR = 252
+SEG_REM_SIGN = 253
 SEG_CLAW = 254
 SEG_GLYPH = 255  # outside 1..250 so token_seg never treats the glyph plaque as an object ID
 
@@ -144,11 +145,14 @@ def _quat_from_basis(u: np.ndarray, v: np.ndarray, n: np.ndarray) -> tuple[float
     return (float(R[1, 0] - R[0, 1]) / s, float(R[0, 2] + R[2, 0]) / s, float(R[1, 2] + R[2, 1]) / s, 0.25 * s)
 
 
-def sign_finger_poses(sign_id: int) -> list[tuple[tuple[float, float, float], tuple[float, float, float, float]]]:
+def sign_finger_poses(
+    sign_id: int,
+    center: tuple[float, float, float] = SIGN_CENTER,
+) -> list[tuple[tuple[float, float, float], tuple[float, float, float, float]]]:
     """World (pos, quat) for the 5 SignHand fingers in sign `sign_id` (0=rest fist, 1..8=non-iconic Paley)."""
     if sign_id not in SIGN_CODES:
         raise ValueError(f"unknown sign_id {sign_id!r}, expected 0..8")
-    c = np.asarray(SIGN_CENTER, dtype=float)
+    c = np.asarray(center, dtype=float)
     u, v, n = _plaque_basis()
     base = c + n * (SIGN_PLAQUE_HALF[2] + SIGN_FINGER_RADIUS + 0.004)
     rays = SIGN_CODES[sign_id]
@@ -321,6 +325,11 @@ def sign_token_mask(cam: Camera, width: int = 128, height: int = 128, patch: int
 
 def glyph_token_mask(cam: Camera, width: int = 128, height: int = 128, patch: int = 8) -> np.ndarray:
     """Bool [grid, grid] token mask covering the entire right-quadrant GlyphCard plaque face."""
+    return _plaque_token_mask(cam, GLYPH_CENTER, GLYPH_PLAQUE_HALF, width=width, height=height, patch=patch)
+
+
+def rem_token_mask(cam: Camera, width: int = 128, height: int = 128, patch: int = 8) -> np.ndarray:
+    """Bool [grid, grid] token mask covering the entire right-quadrant remainder SignHand plaque face."""
     return _plaque_token_mask(cam, GLYPH_CENTER, GLYPH_PLAQUE_HALF, width=width, height=height, patch=patch)
 
 
@@ -579,7 +588,8 @@ def _tray_xml(tr: Tray) -> str:
 
 
 def build_sym_mjcf(scene: Scene, objects: list[ObjectSpec], physics: Physics, clip: Clip,
-                   show_glyph_plaque: bool = False, n_glyph_faces: int = 9) -> str:
+                   show_glyph_plaque: bool = False, n_glyph_faces: int = 9,
+                   show_rem_sign: bool = False) -> str:
     lights = "\n".join(
         f'<light directional="true" pos="{_f(l.pos)}" dir="{_f(l.dir)}" diffuse="{_f(l.diffuse)}" '
         f'specular="0 0 0" castshadow="{"true" if l.castshadow else "false"}"/>' for l in scene.lights
@@ -633,6 +643,27 @@ def build_sym_mjcf(scene: Scene, objects: list[ObjectSpec], physics: Physics, cl
             f'  <geom name="glyph_plaque" type="box" size="{_f(GLYPH_PLAQUE_HALF)}" rgba="{_f(GLYPH_BG_RGBA)}" material="flat" contype="0" conaffinity="0"/>\n'
             f'</body>\n{glyph_faces}'
         )
+    rem_bodies_xml = ""
+    if show_rem_sign:
+        rem_plaque_xml = (
+            "" if show_glyph_plaque else
+            f'<body name="rem_plaque" pos="{_f(GLYPH_CENTER)}" quat="{_f(plaque_q)}">\n'
+            f'  <geom name="rem_plaque" type="box" size="{_f(SIGN_PLAQUE_HALF)}" rgba="{_f(SIGN_PLAQUE_RGBA)}" material="flat" contype="0" conaffinity="0"/>\n'
+            f'</body>\n'
+        )
+        rem_palm_p = np.asarray(GLYPH_CENTER, dtype=float) + n * (SIGN_PLAQUE_HALF[2] + SIGN_PALM_RADIUS * 0.55)
+        rem_fingers_xml = "\n".join(
+            f'<body name="rem_f{i}" mocap="true" pos="{_f(GLYPH_CENTER)}">'
+            f'<geom name="rem_f{i}" type="capsule" size="{SIGN_FINGER_RADIUS} {SIGN_FINGER_HALF_LEN}" '
+            f'rgba="{_f(SIGN_FINGER_RGBA)}" material="flat" contype="0" conaffinity="0"/></body>'
+            for i in range(SIGN_NUM_FINGERS)
+        )
+        rem_bodies_xml = (
+            f'{rem_plaque_xml}'
+            f'<body name="rem_palm" mocap="true" pos="{_f(rem_palm_p)}">'
+            f'<geom name="rem_palm" type="sphere" size="{SIGN_PALM_RADIUS}" rgba="{_f(SIGN_PALM_RGBA)}" material="flat" contype="0" conaffinity="0"/></body>\n'
+            f'{rem_fingers_xml}'
+        )
     return f"""<mujoco model="symworld">
   <option timestep="{physics.timestep}" integrator="implicitfast" cone="elliptic"/>
   <visual>
@@ -665,6 +696,7 @@ def build_sym_mjcf(scene: Scene, objects: list[ObjectSpec], physics: Physics, cl
     </body>
     {fingers_xml}
     {glyph_bodies_xml}
+    {rem_bodies_xml}
     <body name="claw" mocap="true" pos="{_f(physics.claw_home)}">
       <geom name="claw_pad" type="box" size="{hx} {hy} {hz}" rgba="0.15 0.15 0.17 1" material="flat" contype="0" conaffinity="0"/>
       <geom name="claw_rod" type="cylinder" pos="0 0 {hz + CLAW_ROD_LEN_SYM / 2}" size="{CLAW_ROD_RADIUS} {CLAW_ROD_LEN_SYM / 2}" rgba="0.15 0.15 0.17 1" material="flat" contype="0" conaffinity="0"/>
@@ -701,7 +733,9 @@ class SymWorldRenderer:
                  transfer_oids: list[int] | None = None,
                  show_glyph_plaque: bool = False,
                  glyph_schedule: list[tuple[float, float, int]] | None = None,
-                 glyph_textures: dict[int, np.ndarray] | None = None):
+                 glyph_textures: dict[int, np.ndarray] | None = None,
+                 show_rem_sign: bool = False,
+                 rem_sign_schedule: list[tuple[float, float, int | None]] | None = None):
         self.scene = scene
         self.objects = objects
         self.physics = physics
@@ -712,12 +746,15 @@ class SymWorldRenderer:
         self.point_schedule = sorted(point_schedule or [], key=lambda x: x[1])
         self.show_glyph_plaque = bool(show_glyph_plaque or glyph_schedule is not None)
         self.glyph_schedule = sorted(glyph_schedule or [], key=lambda x: x[0])
+        self.show_rem_sign = bool(show_rem_sign or rem_sign_schedule is not None)
+        self.rem_sign_schedule = sorted(rem_sign_schedule or [], key=lambda x: x[0])
 
         self.n_glyph_faces = max(9, max(glyph_textures) + 1) if glyph_textures else 9
 
         self.m = mujoco.MjModel.from_xml_string(
             build_sym_mjcf(scene, objects, physics, self.clip,
-                           show_glyph_plaque=self.show_glyph_plaque, n_glyph_faces=self.n_glyph_faces)
+                           show_glyph_plaque=self.show_glyph_plaque, n_glyph_faces=self.n_glyph_faces,
+                           show_rem_sign=self.show_rem_sign)
         )
         self.d = mujoco.MjData(self.m)
         self.obj_body = {o.id: mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_BODY, f"obj{o.id}") for o in objects}
@@ -765,6 +802,22 @@ class SymWorldRenderer:
                     self.m.tex_data[adr:adr + th * tw * nc] = rgba.reshape(-1)
                 else:
                     self.m.tex_data[adr:adr + th * tw * nc] = img[..., :nc].reshape(-1)
+        self.rem_palm_mocap: int | None = None
+        self.rem_finger_mocap: list[int] = []
+        if self.show_rem_sign:
+            _, _, n_r = _plaque_basis()
+            self._rem_active_palm_pos = np.asarray(GLYPH_CENTER, dtype=float) + n_r * (SIGN_PLAQUE_HALF[2] + SIGN_PALM_RADIUS * 0.55)
+            self._rem_hide_pos = np.array([0.0, 0.0, RESERVE_Z - 0.5], dtype=float)
+            self.rem_palm_mocap = self.m.body_mocapid[mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_BODY, "rem_palm")]
+            self.rem_finger_mocap = [
+                self.m.body_mocapid[mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_BODY, f"rem_f{i}")]
+                for i in range(SIGN_NUM_FINGERS)
+            ]
+            rem_geoms = ["rem_palm", *(f"rem_f{i}" for i in range(SIGN_NUM_FINGERS))]
+            if not self.show_glyph_plaque:
+                rem_geoms.append("rem_plaque")
+            for gname in rem_geoms:
+                lut[mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_GEOM, gname)] = SEG_REM_SIGN
         self.seg_lut = lut
 
         self.ep_stub = Episode(
@@ -809,6 +862,27 @@ class SymWorldRenderer:
         for mid, (pos, quat) in zip(self.finger_mocap, sign_finger_poses(sign_id)):
             self.d.mocap_pos[mid] = pos
             self.d.mocap_quat[mid] = quat
+
+    def set_rem_sign(self, rem_id: int | None) -> None:
+        if not self.show_rem_sign or self.rem_palm_mocap is None:
+            return
+        if rem_id is None:
+            self.d.mocap_pos[self.rem_palm_mocap] = self._rem_hide_pos
+            for mid in self.rem_finger_mocap:
+                self.d.mocap_pos[mid] = self._rem_hide_pos
+            return
+        self.d.mocap_pos[self.rem_palm_mocap] = self._rem_active_palm_pos
+        for mid, (pos, quat) in zip(self.rem_finger_mocap, sign_finger_poses(rem_id, center=GLYPH_CENTER)):
+            self.d.mocap_pos[mid] = pos
+            self.d.mocap_quat[mid] = quat
+
+    def _rem_sign_at(self, t: float) -> int | None:
+        for a, b, s in self.rem_sign_schedule:
+            if a - 1e-6 <= t < b - 1e-6:
+                return s
+        if self.show_glyph_plaque and self._glyph_at(t) > 0:
+            return None
+        return 0
 
     def _sign_at(self, t: float) -> int:
         cur = 0
@@ -881,6 +955,8 @@ class SymWorldRenderer:
         self.set_sign(self._sign_at(t))
         if self.show_glyph_plaque:
             self.set_glyph(self._glyph_at(t))
+        if self.show_rem_sign:
+            self.set_rem_sign(self._rem_sign_at(t))
         if self.transfers:
             self.d.mocap_pos[self.claw_mocap] = self.claw.update(t)
         else:
@@ -925,19 +1001,58 @@ class SymWorldRenderer:
 
 def render_sign_candidates(scene: Scene, objects: list[ObjectSpec], physics: Physics,
                            cfg: SymSceneConfig = SymSceneConfig(),
-                           sign_ids: tuple[int, ...] = tuple(range(1, 9))) -> np.ndarray:
+                           sign_ids: tuple[int, ...] = tuple(range(1, 9)),
+                           show_rem_sign: bool = False, rem_sign_id: int = 0) -> np.ndarray:
     """Fast static rendering of candidate signs S_1..S_8 in slots 6..7 ([len(sign_ids), 8, H, W, 3])."""
-    r = SymWorldRenderer(scene, objects, physics, cfg=cfg)
+    r = SymWorldRenderer(scene, objects, physics, cfg=cfg, show_rem_sign=show_rem_sign)
     try:
         out = []
         for sid in sign_ids:
             r.set_sign(sid)
+            if show_rem_sign:
+                r.set_rem_sign(rem_sign_id)
             r.d.mocap_pos[r.claw_mocap] = physics.claw_home
             mujoco.mj_forward(r.m, r.d)
             rgb, _ = r.render_frame()
             # 8 identical settled frames covering slots 6..7 (2 tubelet slots)
             out.append(np.broadcast_to(rgb[None], (8, cfg.height, cfg.width, 3)).copy())
         return np.stack(out)
+    finally:
+        r.close()
+
+
+def render_rem_candidates(scene: Scene, objects: list[ObjectSpec], physics: Physics,
+                          cfg: SymSceneConfig = SymSceneConfig(),
+                          sign_ids: tuple[int, ...] = tuple(range(0, 9)),
+                          left_sign_id: int = 0) -> np.ndarray:
+    """Fast static rendering of candidate remainder signs S_0..S_8 on the right plaque ([len(sign_ids), 8, H, W, 3])."""
+    r = SymWorldRenderer(scene, objects, physics, cfg=cfg, show_rem_sign=True)
+    try:
+        out = []
+        for rid in sign_ids:
+            r.set_sign(left_sign_id)
+            r.set_rem_sign(rid)
+            r.d.mocap_pos[r.claw_mocap] = physics.claw_home
+            mujoco.mj_forward(r.m, r.d)
+            rgb, _ = r.render_frame()
+            out.append(np.broadcast_to(rgb[None], (8, cfg.height, cfg.width, 3)).copy())
+        return np.stack(out)
+    finally:
+        r.close()
+
+
+def render_dualreg_frame(scene: Scene, objects: list[ObjectSpec], physics: Physics,
+                         left_sign: int, right_sign: int,
+                         cfg: SymSceneConfig = SymSceneConfig()) -> np.ndarray:
+    """Render a single [H, W, 3] frame with dual plaques showing (left_sign, right_sign)."""
+    r = SymWorldRenderer(scene, objects, physics, cfg=cfg, show_rem_sign=True)
+    try:
+        r.set_sign(left_sign)
+        r.set_rem_sign(right_sign)
+        r.d.mocap_pos[r.claw_mocap] = physics.claw_home
+        mujoco.mj_forward(r.m, r.d)
+        rgb, _ = r.render_frame()
+        return rgb
     finally:
         r.close()
 

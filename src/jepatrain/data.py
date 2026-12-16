@@ -661,7 +661,7 @@ def clip_action_id(meta: dict) -> int:
         return 1
     if kind == "list_bwd":
         return 2
-    if kind in ("phys_arith", "sym_arith"):
+    if kind in ("phys_arith", "sym_arith", "dualreg_roll", "dualreg_hold", "dualreg_init"):
         op = meta.get("op")
         if op == "+":
             return 1
@@ -671,8 +671,13 @@ def clip_action_id(meta: dict) -> int:
 
 
 def clip_is_seq(meta: dict) -> int:
-    """Return 1 iff clip shows uniform 1-step-per-slot sequential counting transitions."""
-    return 1 if meta.get("kind") in ("list_fwd", "list_bwd", "list") else 0
+    """Return 2 for dual-register roll/hold clips, 1 for uniform 1-step sequential clips, else 0."""
+    kind = meta.get("kind")
+    if kind in ("dualreg_roll", "dualreg_hold"):
+        return 2
+    if kind in ("list_fwd", "list_bwd", "list"):
+        return 1
+    return 0
 
 
 class PossibleClips(torch.utils.data.IterableDataset):

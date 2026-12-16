@@ -178,9 +178,18 @@ def compute_latent_rollout_loss(
 
     clip_losses = []
     for b in range(B):
-        if is_seq is not None and int(is_seq[b].item()) == 0:
+        seq_t = int(is_seq[b].item()) if is_seq is not None else 1
+        if seq_t == 0:
             continue
-        if k_override is not None:
+        clip_ch = None
+        if seq_t == 2:
+            s_end = S - 1
+            K = min(int(k_override if k_override is not None else rollout_steps), s_end - 2 + 1)
+            s_start = s_end - K + 1
+            if change_weight > 0:
+                diff_clip = (clips_u8[b, 1:].float() - clips_u8[b, :-1].float()).abs().mean(-1).max(0).values
+                clip_ch = diff_clip.reshape(enc.grid, P, enc.grid, P).amax((1, 3)).reshape(-1) > 8.0
+        elif k_override is not None:
             K = min(int(k_override), S - 2)
             s_end = S - 2
             s_start = s_end - K + 1
@@ -224,6 +233,8 @@ def compute_latent_rollout_loss(
                 diff = (clips_u8[b, s_t * T_slot : (s_t + 1) * T_slot].float()
                         - clips_u8[b, (s_t - 1) * T_slot : s_t * T_slot].float()).abs().mean(-1).max(0).values
                 ch = diff.reshape(enc.grid, P, enc.grid, P).amax((1, 3)).reshape(-1) > 8.0
+                if clip_ch is not None:
+                    ch = ch | clip_ch
                 w = 1.0 + change_weight * ch.float()
                 tok_l = (dist(p_s - ht_s).mean(-1)[0] * w).sum() / w.sum()
             else:

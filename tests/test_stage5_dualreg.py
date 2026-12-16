@@ -1,0 +1,122 @@
+"""Unit tests for Stage 5 Dual-Register rendering, datasets, rollout loss, and eval composition."""
+
+from __future__ import annotations
+
+import os
+import sys
+
+import numpy as np
+import torch
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
+import eval_stage5_dualreg  # noqa: E402
+from jepagen.stage4 import HELD_ADD, HELD_SUB  # noqa: E402
+from jepagen.stage5_dualreg import render_dualreg_eval_item, render_dualreg_train_episode  # noqa: E402
+from jepagen.symworld import (  # noqa: E402
+    SEG_REM_SIGN, SymSceneConfig, SymWorldRenderer, rem_token_mask, render_dualreg_frame,
+    render_rem_candidates, render_sign_candidates, sample_sym_scene, sign_token_mask,
+)
+from jepatrain.data import clip_action_id, clip_is_seq  # noqa: E402
+from jepatrain.model import Encoder, Predictor  # noqa: E402
+from jepatrain.train import compute_latent_rollout_loss  # noqa: E402
+
+
+def test_dualreg_rendering_masks_and_compose():
+    cfg = SymSceneConfig()
+    for seed in (600_001, 600_007, 600_019):
+        rng = np.random.default_rng(seed)
+        scene, phys = sample_sym_scene(rng, cfg, include_glyph=True)
+        sm = sign_token_mask(scene.camera)
+        rm = rem_token_mask(scene.camera)
+        assert sm.any() and rm.any()
+        assert int((sm & rm).sum()) == 0
+
+        # Verify compose_dualreg matches direct MuJoCo render_dualreg_frame
+        split_col = eval_stage5_dualreg._mask_split_col(sm, rm, patch=cfg.patch, width=cfg.width)
+        s0_dual = render_dualreg_frame(scene, [], phys, left_sign=0, right_sign=0, cfg=cfg)
+        sign_cands = render_sign_candidates(scene, [], phys, cfg=cfg, sign_ids=tuple(range(0, 9)),
+                                            show_rem_sign=True, rem_sign_id=0)[:, 0]
+        rem_cands = render_rem_candidates(scene, [], phys, cfg=cfg, sign_ids=tuple(range(0, 9)),
+                                          left_sign_id=0)[:, 0]
+        for acc_id, rem_id in ((2, 4), (6, 2), (5, 0)):
+            comp = eval_stage5_dualreg.compose_dualreg(s0_dual, sign_cands, rem_cands, acc_id, rem_id, split_col=split_col)
+            direct = render_dualreg_frame(scene, [], phys, left_sign=acc_id, right_sign=rem_id, cfg=cfg)
+            mad = float(np.abs(comp.astype(np.float32) - direct.astype(np.float32)).mean())
+            assert mad < 1.5, f"compose vs render_dualreg_frame MAD={mad} >= 1.5 at split_col={split_col}"
+
+        # Verify SEG_REM_SIGN segmentation LUT populates cleanly
+        r = SymWorldRenderer(scene, [], phys, cfg=cfg, show_rem_sign=True)
+        try:
+            r.set_sign(3)
+            r.set_rem_sign(2)
+            _, seg = r.render_frame()
+            assert int((seg == SEG_REM_SIGN).sum()) > 100
+        finally:
+            r.close()
+
+
+def test_stage5_train_zero_leak_schedules_and_init():
+    fr_roll, m_roll = render_dualreg_train_episode(600_100, "dualreg_roll", "+", 2, 2, allow_bg_objects=False)
+    assert fr_roll.shape == (32, 128, 128, 3) and fr_roll.dtype == np.uint8
+    assert m_roll["seq_acc"] == [0, 2, 3, 4, 4, 4, 4, 4]
+    assert m_roll["seq_rem"] == [0, 2, 1, 0, 0, 0, 0, 0]
+
+    fr_sub, m_sub = render_dualreg_train_episode(600_101, "dualreg_roll", "-", 6, 3, allow_bg_objects=False)
+    assert fr_sub.shape == (32, 128, 128, 3)
+    assert m_sub["seq_acc"] == [0, 6, 5, 4, 3, 3, 3, 3]
+    assert m_sub["seq_rem"] == [0, 3, 2, 1, 0, 0, 0, 0]
+
+    fr_hold, m_hold = render_dualreg_train_episode(600_102, "dualreg_hold", "-", 5, 0, allow_bg_objects=False)
+    assert fr_hold.shape == (32, 128, 128, 3) and m_hold["c"] == 5 and m_hold["b"] == 0
+
+    # dualreg_init hides rem_palm during glyph slots 0..3 and renders Font A only
+    fr_init, m_init = render_dualreg_train_episode(600_103, "dualreg_init", "+", 1, 3, allow_bg_objects=False)
+    assert fr_init.shape == (32, 128, 128, 3)
+    assert m_init["font_split"] == "A"
+    assert m_init["seq_rem"][:4] == [None, None, None, None]
+    assert m_init["seq_rem"][4:] == [3, 2, 1, 0]
+    assert not ((1, 3) in HELD_ADD or (1, 3) in HELD_SUB)
+
+    # Eval item sanity check (Font B)
+    ev = render_dualreg_eval_item(620_001, "+", 2, 4)
+    assert ev["font_split"] == "B"
+    assert ev["sign_candidates_dual"].shape == (9, 128, 128, 3)
+    assert ev["rem_candidates_dual"].shape == (9, 128, 128, 3)
+    assert ev["sign_candidates_plain"].shape == (8, 128, 128, 3)
+    assert int((ev["sign_tokens"] & ev["rem_tokens"]).sum()) == 0
+
+
+def test_clip_is_seq_2_and_dualreg_rollout_loss():
+    assert clip_action_id({"kind": "dualreg_roll", "op": "+"}) == 1
+    assert clip_action_id({"kind": "dualreg_hold", "op": "-"}) == 2
+    assert clip_action_id({"kind": "dualreg_init", "op": "+"}) == 1
+    assert clip_is_seq({"kind": "dualreg_roll"}) == 2
+    assert clip_is_seq({"kind": "dualreg_hold"}) == 2
+    assert clip_is_seq({"kind": "dualreg_init"}) == 0
+
+    torch.manual_seed(0)
+    enc = Encoder(img=32, patch=8, dim=64, depth=1, heads=1)
+    tgt = Encoder(img=32, patch=8, dim=64, depth=1, heads=1).requires_grad_(False)
+    tgt.load_state_dict(enc.state_dict())
+    pred = Predictor(enc, dim=32, depth=1, heads=1, num_actions=4)
+
+    # Simulate clip 0 (dualreg_roll) with left + right plaque activity in slot 1->2 and static hold in slots 6->7
+    clips_u8 = torch.zeros((2, enc.frames, 32, 32, 3), dtype=torch.uint8)
+    # Clip 0 slot 1: change left quadrant & right quadrant vs slot 0
+    clips_u8[0, 1 * enc.tubelet : 2 * enc.tubelet, :16, :16] = 180
+    clips_u8[0, 1 * enc.tubelet : 2 * enc.tubelet, :16, 16:] = 150
+    clips_u8[0, 2 * enc.tubelet :, :16, :16] = 220
+    clips_u8[0, 2 * enc.tubelet :, :16, 16:] = 90
+    x = clips_u8.permute(0, 4, 1, 2, 3).float() / 255.0
+    act = torch.tensor([1, 2], dtype=torch.long)
+
+    enc.zero_grad(); pred.zero_grad()
+    loss = compute_latent_rollout_loss(
+        enc, pred, tgt, clips_u8, x, act, is_seq=torch.tensor([2, 0]),
+        rollout_steps=6, pool_weight=2.0, pool_grid=2, change_weight=50.0,
+        sigreg_weight=0.1, dist=lambda d: d.pow(2),
+    )
+    assert loss is not None and torch.isfinite(loss) and float(loss) > 0.0
+    loss.backward()
+    assert float(pred.act_embed.weight.grad[1].abs().max()) > 0.0
+    assert float(pred.act_embed.weight.grad[2].abs().max()) == 0.0

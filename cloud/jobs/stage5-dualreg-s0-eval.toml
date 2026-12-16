@@ -1,0 +1,52 @@
+# Program v3 Workstream C Pilot s0 step-12,000 evaluation (lightweight eval-only job, ~450 MB sync):
+[job]
+name = "stage5-dualreg-s0-eval"
+command = "mkdir -p \"$RUN_DIR\" && if [ ! -f \"$RUN_DIR/weights_012000_dualreg.json\" ]; then python scripts/eval_stage5_dualreg.py --run \"$DATA/stage5_s0_eval_ckpt/stage5-dualreg-ord-stage0-s0\" --weights weights_012000.pt --name stage5-dualreg-ord-stage0-s0_dualreg --eval-dir \"$DATA/stage5_dualreg_eval_128\" --out \"$RUN_DIR/weights_012000_dualreg.json\" --device cuda --boot 1000 || exit 1; fi && echo \"eval_step=1\" && if [ ! -f \"$RUN_DIR/weights_012000_stage4.json\" ]; then python scripts/eval_stage4.py --run \"$DATA/stage5_s0_eval_ckpt/stage5-dualreg-ord-stage0-s0\" --weights weights_012000.pt --name stage5-dualreg-ord-stage0-s0_stage4 --eval-dir \"$DATA/stage4v2_eval_128\" --out \"$RUN_DIR/weights_012000_stage4.json\" --device cuda --boot 1000 || exit 1; fi && echo \"eval_step=2\" && if [ ! -f \"$RUN_DIR/weights_012000_v3s2p.json\" ]; then python scripts/eval_stage4.py --run \"$DATA/stage5_s0_eval_ckpt/stage5-dualreg-ord-stage0-s0\" --weights weights_012000.pt --name stage5-dualreg-ord-stage0-s0_v3s2p --eval-dir \"$DATA/stage4v3_sym2phys_eval_128\" --out \"$RUN_DIR/weights_012000_v3s2p.json\" --device cuda --boot 1000 || exit 1; fi && echo \"eval_step=3\" && test -f \"$RUN_DIR/weights_012000_dualreg.json\" && test -f \"$RUN_DIR/weights_012000_stage4.json\" && test -f \"$RUN_DIR/weights_012000_v3s2p.json\""
+setup = ["pip install -q webdataset scikit-learn scipy pyarrow pyyaml pydantic"]
+progress_regex = 'eval_step=(\d+)'
+rolling = "none_*.pt"
+keep_rolling = 1
+
+[[data]]
+remote = "data/stage5_s0_eval_ckpt"
+local = "stage5_s0_eval_ckpt"
+
+[[data]]
+remote = "data/stage5_dualreg_eval_128"
+local = "stage5_dualreg_eval_128"
+
+[[data]]
+remote = "data/stage4v2_eval_128"
+local = "stage4v2_eval_128"
+
+[[data]]
+remote = "data/stage4v3_sym2phys_eval_128"
+local = "stage4v3_sym2phys_eval_128"
+
+[machine]
+gpus = ["RTX 5090", "RTX PRO 6000 S", "RTX PRO 6000 WS"]
+max_price_per_gpu = 0.58
+bid_multiplier = 1.6
+interruptible = true
+image = "pytorch/pytorch:2.8.0-cuda12.8-cudnn9-runtime"
+min_cuda = 12.8
+episode_hours = 0.35
+upload_gb = 0.02
+exclude_geo = ["CN", "China", "Alberta"]
+min_reliability = 0.98
+min_disk_gb = 40
+min_gpu_ram_gb = 20
+min_cpu_cores = 16
+min_ram_gb = 48
+min_inet_down_mbps = 4500
+
+[budget]
+max_spend = 0.65
+max_hours = 0.90
+
+[watch]
+setup_grace_min = 25
+stall_min = 25
+poll_s = 30
+max_failures = 3
+min_steps_per_min = 0

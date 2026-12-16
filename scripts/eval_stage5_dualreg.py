@@ -26,9 +26,8 @@ sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from eval_stage2 import _load_model, _prep, _score_candidates, _stratified_boot_ci, _stratified_subset  # noqa: E402
 from eval_stage3 import _EvalReader, _expand_cands  # noqa: E402
-from eval_stage4 import _has_pingpong, _safe_spearman, _tile_frame  # noqa: E402
+from eval_stage4 import UNSEEN_ADD_78_CORE, _has_pingpong, _safe_spearman, _tile_frame  # noqa: E402
 from jepagen.glyph_fonts import FONT_B_FILES  # noqa: E402
-from jepagen.stage4 import UNSEEN_ADD_78_CORE  # noqa: E402
 from jepaeval.vjepa import IMAGENET_MEAN, IMAGENET_STD  # noqa: E402
 
 T_MAX = 8

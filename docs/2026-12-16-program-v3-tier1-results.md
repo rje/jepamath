@@ -126,8 +126,8 @@ All GPU jobs ran via `cloudrun` on Vast.ai with automatic B2 sync, idle shutdown
 | **Total Tracked (`state_dir`)** | **All 8 Tier-1 cloud jobs** | **43** | **All weights & evals verified local + B2** | **`$7.3617`** |
 
 **Actual Vast Account Reconciliation:**
-- Pre-Tier-1 credit: `$9.8218` -> `~$4.61` pre-top-up (`~$5.21` billed across initial Tier-1 runs) -> `+$100.00` user credit added (`$104.6099` before `B2b-s1`) -> `$103.2306` after `B2b-s1` -> **`$103.0128` final `vast_credit`** (`balance = 0`, `0` running Vast instances).
-- **Net actual Tier-1 billed spend:** `~$6.81` (slightly below the `$7.3617` conservative supervisor sum because Vast skips billing short preemption fragments), leaving **`$103.01`** for Tier 2.
+- Pre-Tier-1 credit: `$9.8218` -> `$5.3557` after `B2` -> dipped below `$5.00` to `~$4.61` during `B2b-s0`, triggering Vast's automatic low-credit recharge (`+$100.00`, `autobill_amount = 100.0`) -> `$104.6099` after `B2b-s0` -> `$103.2306` after `B2b-s1` -> **`$102.9821` settled `vast_credit`** (`balance = 0`, `billed_expected = 0.0`, `0` running Vast instances).
+- **Net actual Tier-1 billed spend:** `$6.8397` (`$9.8218 + $100.00 - $102.9821`, slightly below the `$7.3617` conservative supervisor sum because Vast skips billing short preemption fragments). Current settled balance is **`$102.98`**, which will not be treated as a spending authorization—Tier-2 GPU runs await an explicit user budget cap.
 
 ---
 
@@ -139,7 +139,7 @@ Tier 1 establishes genuine continuous latent world-model rollouts on single-digi
 3. **Closed synthetic domain & horizon:** Results remain restricted to single-digit (`1..8`), 4–8-slot synthetic episodes; long-horizon accumulation and compositional structure remain untested.
 4. **Pure-latent physical readout gap vs. symbolic rollout:** While pure-latent `EQ_OCTUPLE_V3 pw_so` reached `0.719` (`eq = 0.570`), direct exact 4-way classification is `0.445`, leaving headroom for energy-based search.
 
-**Tier-2 Readiness Checklist (`$103.01` available Vast credit):**
+**Tier-2 Readiness Checklist (`$102.98` settled Vast credit; awaiting explicit user budget cap before launching any Tier-2 GPU jobs):**
 - **Workstream C (Energy-Based Planning / MPC & Bidirectional Control, Gate V3-G3):** Use `B2b` as the base world model to test inverse action planning (`argmin_a E_pred(z, a; z*)`), multi-step MPC search, and closing the `step_down` action asymmetry (`both_flip > 0.75`).
 - **Workstream D (Compositional Multi-Digit / Place-Value Carry, Gate V3-G4):** Extend beyond 1–8 cardinality via carry/base-10 state transitions.
 - **Workstream E (Natural / 3D Rendered Objects & Real Images, Gate V3-G5):** Test whether ordinal quantity invariance survives real lighting, texture, and perspective nuisance factors beyond 2D disk arrays.

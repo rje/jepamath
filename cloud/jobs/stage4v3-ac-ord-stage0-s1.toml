@@ -1,7 +1,7 @@
 # Program v3 Workstream B1 (Action-Conditioned Predictor — Ordered Label-Free Branch, seed 1):
 [job]
 name = "stage4v3-ac-ord-stage0-s1"
-command = "python -m jepatrain.train --out $RUN_DIR --data $DATA/stage4v2_grounded_ordered_128 --mix-data $DATA/stage3_glyph_128,$DATA/stage2f_ordered_128,$DATA/stage0_empty_128a --mix-frac 0.20,0.20,0.08 --allow-unlabelled --init-ckpt $DATA/stage3_inits/ord_stage0_s1/ckpt_025000.pt --heldout $DATA/heldout_v4b_128/v4b_triples2000_128.pt --res 128 --duty 1.0 --power-ceiling 5000 --workers 12 --auto-resume --loss l2 --pool-weight 2.0 --pool-grid 2 --change-weight 50 --p-prefix 0.85 --p-slot0 0.20 --p-slot6 0.35 --mask-weight 0.25 --mask-negatives clip --mask-head linear --mask-sample fg --num-actions 4 --act-drop 0.25 --lr 1e-4 --warmup 1000 --eval-every 5000 --ckpt-every 2000 --steps 25000 --seed 1 && mkdir -p $RUN_DIR/stage4_eval && for W in weights_005000.pt weights_025000.pt; do if [ -f \"$RUN_DIR/$W\" ] && [ ! -f \"$RUN_DIR/stage4_eval/${W%.pt}.json\" ]; then python scripts/eval_stage4.py --run $RUN_DIR --weights $W --name stage4v3-ac-ord-stage0-s1_${W%.pt} --eval-dir $DATA/stage4v2_eval_128 --out $RUN_DIR/stage4_eval/${W%.pt}.json --device cuda --boot 1000 || exit 1; fi; done && if [ -f \"$RUN_DIR/weights_025000.pt\" ] && [ ! -f \"$RUN_DIR/stage4_eval/weights_025000_v3s2p.json\" ]; then python scripts/eval_stage4.py --run $RUN_DIR --weights weights_025000.pt --name stage4v3-ac-ord-stage0-s1_v3s2p --eval-dir $DATA/stage4v3_sym2phys_eval_128 --out $RUN_DIR/stage4_eval/weights_025000_v3s2p.json --device cuda --boot 1000 || exit 1; fi && test -f \"$RUN_DIR/stage4_eval/weights_025000.json\" && test -f \"$RUN_DIR/stage4_eval/weights_025000_v3s2p.json\""
+command = "python -m jepatrain.train --out $RUN_DIR --data $DATA/stage4v2_grounded_ordered_128 --mix-data $DATA/stage3_glyph_128,$DATA/stage2f_ordered_128,$DATA/stage0_empty_128a --mix-frac 0.20,0.20,0.08 --allow-unlabelled --init-ckpt $DATA/stage3_inits/ord_stage0_s1/ckpt_025000.pt --heldout $DATA/heldout_v4b_128/v4b_triples2000_128.pt --res 128 --duty 1.0 --power-ceiling 5000 --workers 12 --auto-resume --loss l2 --pool-weight 2.0 --pool-grid 2 --change-weight 50 --p-prefix 0.85 --p-slot0 0.20 --p-slot6 0.35 --mask-weight 0.25 --mask-negatives clip --mask-head linear --mask-sample fg --num-actions 4 --act-drop 0.25 --lr 1e-4 --warmup 1000 --eval-every 5000 --ckpt-every 2000 --steps 25000 --seed 1 && mkdir -p $RUN_DIR/stage4_eval && if [ -f \"$RUN_DIR/weights_025000.pt\" ] && [ ! -f \"$RUN_DIR/stage4_eval/weights_025000.json\" ]; then python scripts/eval_stage4.py --run $RUN_DIR --weights weights_025000.pt --name stage4v3-ac-ord-stage0-s1_weights_025000 --eval-dir $DATA/stage4v2_eval_128 --out $RUN_DIR/stage4_eval/weights_025000.json --device cuda --boot 1000 || exit 1; fi && if [ -f \"$RUN_DIR/weights_025000.pt\" ] && [ ! -f \"$RUN_DIR/stage4_eval/weights_025000_v3s2p.json\" ]; then python scripts/eval_stage4.py --run $RUN_DIR --weights weights_025000.pt --name stage4v3-ac-ord-stage0-s1_v3s2p --eval-dir $DATA/stage4v3_sym2phys_eval_128 --out $RUN_DIR/stage4_eval/weights_025000_v3s2p.json --device cuda --boot 1000 || exit 1; fi && test -f \"$RUN_DIR/stage4_eval/weights_025000.json\" && test -f \"$RUN_DIR/stage4_eval/weights_025000_v3s2p.json\""
 setup = ["pip install -q webdataset scikit-learn scipy pyarrow pyyaml pydantic"]
 progress_regex = '"step": (\d+)'
 rolling = "ckpt_*.pt"
@@ -41,8 +41,8 @@ local = "stage3_inits/ord_stage0_s1"
 
 [machine]
 gpus = ["RTX 5090", "RTX PRO 6000 S", "RTX PRO 6000 WS"]
-max_price_per_gpu = 0.55
-bid_multiplier = 1.4
+max_price_per_gpu = 0.58
+bid_multiplier = 1.6
 image = "pytorch/pytorch:2.8.0-cuda12.8-cudnn9-runtime"
 min_cuda = 12.8
 episode_hours = 1.0
@@ -57,7 +57,7 @@ min_ram_gb = 48
 min_inet_down_mbps = 4500
 
 [budget]
-max_spend = 1.6
+max_spend = 1.80
 max_hours = 4.0
 
 [watch]

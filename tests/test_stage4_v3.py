@@ -115,14 +115,20 @@ def test_sigreg_and_latent_rollout_loss():
     with torch.no_grad():
         h = F.layer_norm(tgt(x).float(), (enc.dim,))
     act = torch.tensor([1, 2], dtype=torch.long)
-    loss = compute_latent_rollout_loss(
-        enc, pred, x, h, act, rollout_steps=3, pool_weight=2.0, pool_grid=2,
-        sigreg_weight=0.1, dist=lambda d: d.pow(2),
-    )
-    assert torch.isfinite(loss) and float(loss) > 0.0
-    loss.backward()
-    assert pred.act_embed.weight.grad is not None
-    assert float(pred.act_embed.weight.grad[1].abs().max()) > 0.0
+    for k_ov in (2, 4):
+        enc.zero_grad()
+        pred.zero_grad()
+        loss = compute_latent_rollout_loss(
+            enc, pred, tgt, x, h, act, rollout_steps=4, pool_weight=2.0, pool_grid=2,
+            sigreg_weight=0.05, dist=lambda d: d.pow(2), k_override=k_ov,
+        )
+        assert torch.isfinite(loss) and float(loss) > 0.0
+        loss.backward()
+        assert any(p.grad is not None and float(p.grad.abs().max()) > 0.0 for p in enc.parameters())
+        assert pred.out.weight.grad is not None and float(pred.out.weight.grad.abs().max()) > 0.0
+        assert pred.act_embed.weight.grad is not None
+        assert float(pred.act_embed.weight.grad[1].abs().max()) > 0.0
+        assert float(pred.act_embed.weight.grad[2].abs().max()) > 0.0
 
 
 def test_eq_octuple_v3_and_within_op_eval_helpers():

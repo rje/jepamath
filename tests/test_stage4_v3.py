@@ -14,10 +14,10 @@ from scipy.stats import spearmanr
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 import eval_stage4  # noqa: E402
 from jepagen.stage4 import EQ_OCTUPLE_V3  # noqa: E402
-from jepatrain.data import clip_action_id  # noqa: E402
+from jepatrain.data import clip_action_id, clip_is_seq  # noqa: E402
 from jepatrain.model import Encoder, Predictor  # noqa: E402
 from jepatrain.reeval import load_run  # noqa: E402
-from jepatrain.train import compute_latent_rollout_loss, sigreg_cov_loss  # noqa: E402
+from jepatrain.train import compute_latent_rollout_loss, moment_match_loss, sigreg_cov_loss  # noqa: E402
 
 
 def test_action_predictor_zero_init_parity_and_grads():
@@ -97,6 +97,12 @@ def test_clip_action_id_mapping():
         assert clip_action_id({"kind": k, "op": "+"}) == 0
     assert clip_action_id({}) == 0
 
+    for k in ("list_fwd", "list_bwd", "list"):
+        assert clip_is_seq({"kind": k}) == 1
+    for k in ("sym_arith", "phys_arith", "given", "sign2glyph", "glyph2sign", "count", "direct_eq"):
+        assert clip_is_seq({"kind": k}) == 0
+    assert clip_is_seq({}) == 0
+
 
 def test_sigreg_and_latent_rollout_loss():
     torch.manual_seed(1)
@@ -106,29 +112,51 @@ def test_sigreg_and_latent_rollout_loss():
     l_col = sigreg_cov_loss(collapsed)
     assert torch.isfinite(l_iso) and float(l_iso) >= 0.0
     assert float(l_col) > float(l_iso)
+    assert float(moment_match_loss(iso, iso)) < 1e-12
+    assert float(moment_match_loss(collapsed, iso)) > 0.1
 
     enc = Encoder(img=32, patch=8, dim=64, depth=1, heads=1)
     tgt = Encoder(img=32, patch=8, dim=64, depth=1, heads=1).requires_grad_(False)
     tgt.load_state_dict(enc.state_dict())
     pred = Predictor(enc, dim=32, depth=1, heads=1, num_actions=4)
-    x = torch.randn(2, 3, enc.frames, 32, 32)
-    with torch.no_grad():
-        h = F.layer_norm(tgt(x).float(), (enc.dim,))
+    clips_u8 = torch.randint(0, 255, (2, enc.frames, 32, 32, 3), dtype=torch.uint8)
+    x = clips_u8.permute(0, 4, 1, 2, 3).float() / 255.0
     act = torch.tensor([1, 2], dtype=torch.long)
-    for k_ov in (2, 4):
-        enc.zero_grad()
-        pred.zero_grad()
-        loss = compute_latent_rollout_loss(
-            enc, pred, tgt, x, h, act, rollout_steps=4, pool_weight=2.0, pool_grid=2,
-            sigreg_weight=0.05, dist=lambda d: d.pow(2), k_override=k_ov,
-        )
-        assert torch.isfinite(loss) and float(loss) > 0.0
-        loss.backward()
-        assert any(p.grad is not None and float(p.grad.abs().max()) > 0.0 for p in enc.parameters())
-        assert pred.out.weight.grad is not None and float(pred.out.weight.grad.abs().max()) > 0.0
-        assert pred.act_embed.weight.grad is not None
-        assert float(pred.act_embed.weight.grad[1].abs().max()) > 0.0
-        assert float(pred.act_embed.weight.grad[2].abs().max()) > 0.0
+
+    # All non-sequential -> cleanly returns None
+    assert compute_latent_rollout_loss(
+        enc, pred, tgt, clips_u8, x, act, is_seq=torch.tensor([0, 0]),
+        rollout_steps=4, pool_weight=2.0, pool_grid=2, change_weight=50.0,
+        sigreg_weight=0.1, dist=lambda d: d.pow(2), k_override=4,
+    ) is None
+
+    # Only clip 0 is sequential -> grads flow only into act[0]==1, not act[1]==2
+    enc.zero_grad()
+    pred.zero_grad()
+    loss = compute_latent_rollout_loss(
+        enc, pred, tgt, clips_u8, x, act, is_seq=torch.tensor([1, 0]),
+        rollout_steps=4, pool_weight=2.0, pool_grid=2, change_weight=50.0,
+        sigreg_weight=0.1, dist=lambda d: d.pow(2), k_override=4,
+    )
+    assert loss is not None and torch.isfinite(loss) and float(loss) > 0.0
+    loss.backward()
+    assert any(p.grad is not None and float(p.grad.abs().max()) > 0.0 for p in enc.parameters())
+    assert pred.out.weight.grad is not None and float(pred.out.weight.grad.abs().max()) > 0.0
+    assert pred.act_embed.weight.grad is not None
+    assert float(pred.act_embed.weight.grad[1].abs().max()) > 0.0
+    assert float(pred.act_embed.weight.grad[2].abs().max()) == 0.0
+
+    # Active-slot auto-detection (k_override=None): synthetic slot changes in clip 0, static clip 1
+    synth_u8 = torch.zeros((2, enc.frames, 32, 32, 3), dtype=torch.uint8)
+    for sl in range(8):
+        synth_u8[0, sl * enc.tubelet : (sl + 1) * enc.tubelet, :16, :16] = sl * 30
+    synth_x = synth_u8.permute(0, 4, 1, 2, 3).float() / 255.0
+    loss_auto = compute_latent_rollout_loss(
+        enc, pred, tgt, synth_u8, synth_x, act, is_seq=torch.tensor([1, 1]),
+        rollout_steps=4, pool_weight=2.0, pool_grid=2, change_weight=50.0,
+        sigreg_weight=0.1, dist=lambda d: d.pow(2), k_override=None,
+    )
+    assert loss_auto is not None and torch.isfinite(loss_auto) and float(loss_auto) > 0.0
 
 
 def test_eq_octuple_v3_and_within_op_eval_helpers():

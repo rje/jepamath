@@ -124,6 +124,19 @@ def sigreg_cov_loss(x: torch.Tensor) -> torch.Tensor:
     return var_loss + off.pow(2).sum() / d
 
 
+def moment_match_loss(p: torch.Tensor, h: torch.Tensor) -> torch.Tensor:
+    """Zero-bias std + covariance matching against target tokens (exact 0.0 when p == h)."""
+    p, h = p.float(), h.float()
+    p_c = p - p.mean(dim=0, keepdim=True)
+    h_c = h - h.mean(dim=0, keepdim=True)
+    p_std = torch.sqrt(p_c.var(dim=0, unbiased=False) + 1e-4)
+    h_std = torch.sqrt(h_c.var(dim=0, unbiased=False) + 1e-4)
+    m = max(1, p_c.shape[0] - 1)
+    cov_p = (p_c.T @ p_c) / m
+    cov_h = (h_c.T @ h_c) / m
+    return (p_std - h_std).pow(2).mean() + (cov_p - cov_h).pow(2).mean()
+
+
 def compute_pool_loss(p: torch.Tensor, ht: torch.Tensor, B: int, S_t: int, pg: int, grid: int, dist) -> torch.Tensor:
     pp, hp = (v.view(B, S_t, -1, v.shape[-1]).mean(2) for v in (p, ht))
     pool_loss = dist(pp - hp).mean()
@@ -141,67 +154,94 @@ def compute_latent_rollout_loss(
     enc: Encoder,
     pred: Predictor,
     tgt: Encoder,
+    clips_u8: torch.Tensor,
     x: torch.Tensor,
-    h: torch.Tensor,
     act: torch.Tensor | None,
+    is_seq: torch.Tensor | None,
     rollout_steps: int,
     pool_weight: float,
     pool_grid: int,
+    change_weight: float,
     sigreg_weight: float,
     dist,
-    rng: random.Random | None = None,
     k_override: int | None = None,
-) -> torch.Tensor:
-    """Sliding-window continuous latent rollout matching eval_stage4 self_rollout_pure_latent 1-to-1."""
+) -> torch.Tensor | None:
+    """Sequential-only change-weighted sliding-window continuous latent rollout + moment matching."""
     B = x.shape[0]
     G = enc.tokens_per_slot
     T_slot = enc.tubelet
     S = enc.slots
-    max_k = min(int(rollout_steps), S - 2)
-    if k_override is not None:
-        K = int(k_override)
-    elif rng is not None and max_k >= 2:
-        K = rng.randint(2, max_k)
-    else:
-        K = max(1, max_k)
-    s_start = (S - 1) - K
-    n_pad = 6 - s_start
-    if n_pad > 0:
-        x0 = torch.cat([x[:, :, :T_slot]] * n_pad + [x[:, :, : s_start * T_slot]], dim=2)
-    else:
-        x0 = x[:, :, : 6 * T_slot]
-    z_cur = enc(x0)
+    P = enc.patch
+    slots_67 = torch.arange(6 * G, 8 * G, device=x.device)
+    ctx_0_5 = torch.arange(6 * G, device=x.device).unsqueeze(0)
+    tgt_s6 = torch.arange(6 * G, 7 * G, device=x.device).unsqueeze(0)
 
-    n_inter = (S - 2) - s_start
-    h_inter = None
-    if n_inter > 0:
+    clip_losses = []
+    for b in range(B):
+        if is_seq is not None and int(is_seq[b].item()) == 0:
+            continue
+        if k_override is not None:
+            K = min(int(k_override), S - 2)
+            s_end = S - 2
+            s_start = s_end - K + 1
+        else:
+            fr = clips_u8[b].float()
+            active = [
+                sl for sl in range(1, S - 1)
+                if float(((fr[sl * T_slot] - fr[(sl - 1) * T_slot]).abs().mean(-1) > 5.0).float().mean()) > 0.002
+            ]
+            if len(active) < 4:
+                continue
+            s_min = active[0] + 2
+            s_end = active[-1]
+            k_avail = s_end - s_min + 1
+            if k_avail < 2:
+                continue
+            K = min(int(rollout_steps), k_avail)
+            s_start = s_end - K + 1
+
+        n_pad = 6 - s_start
+        if n_pad > 0:
+            x0 = torch.cat([x[b : b + 1, :, :T_slot]] * n_pad + [x[b : b + 1, :, : s_start * T_slot]], dim=2)
+        else:
+            x0 = x[b : b + 1, :, : 6 * T_slot]
+        z_cur = enc(x0)
+
         with torch.no_grad():
-            b_inter = torch.zeros((n_inter * B, 3, enc.frames, x.shape[-2], x.shape[-1]),
-                                  device=x.device, dtype=x.dtype)
-            for i in range(n_inter):
-                s_i = s_start + i
-                b_inter[i * B : (i + 1) * B, :, 6 * T_slot : 7 * T_slot] = x[:, :, s_i * T_slot : (s_i + 1) * T_slot]
-            keep_s6 = torch.arange(6 * G, 7 * G, device=x.device).unsqueeze(0).expand(n_inter * B, -1)
-            hi = tgt(b_inter, keep=keep_s6).float()
-            h_inter = F.layer_norm(hi, (hi.size(-1),)).view(n_inter, B, G, -1)
+            b_tgt = torch.zeros((K, 3, enc.frames, x.shape[-2], x.shape[-1]), device=x.device, dtype=x.dtype)
+            for i, s_t in enumerate(range(s_start, s_end + 1)):
+                slot_fr = x[b, :, s_t * T_slot : (s_t + 1) * T_slot]
+                b_tgt[i, :, 6 * T_slot : 7 * T_slot] = slot_fr
+                b_tgt[i, :, 7 * T_slot : 8 * T_slot] = slot_fr
+            h_all = tgt(b_tgt, keep=slots_67.unsqueeze(0).expand(K, -1)).float()
+            h_s6 = F.layer_norm(h_all, (h_all.size(-1),))[:, :G]
 
-    ctx_0_5 = torch.arange(6 * G, device=x.device).unsqueeze(0).expand(B, -1)
-    tgt_s6 = torch.arange(6 * G, 7 * G, device=x.device).unsqueeze(0).expand(B, -1)
-    losses = []
-    for i, s_t in enumerate(range(s_start, S - 1)):
-        p_s = pred(z_cur, ctx_0_5, tgt_s6, act=act).float()
-        ht_s = h[:, 6 * G : 7 * G] if s_t == S - 2 else h_inter[i]
-        step_loss = dist(p_s - ht_s).mean()
-        if pool_weight:
-            step_loss = step_loss + pool_weight * compute_pool_loss(p_s, ht_s, B, 1, pool_grid, enc.grid, dist)
-        if sigreg_weight:
-            step_loss = step_loss + sigreg_weight * sigreg_cov_loss(p_s.reshape(-1, p_s.shape[-1]))
-        losses.append(step_loss)
-        if s_t < S - 2:
-            p_norm = F.layer_norm(p_s, (p_s.size(-1),))
-            z_next = (p_norm * enc.norm.weight.detach() + enc.norm.bias.detach()).to(z_cur.dtype)
-            z_cur = torch.cat([z_cur[:, G:], z_next], dim=1)
-    return torch.stack(losses).mean()
+        act_b = act[b : b + 1] if act is not None else None
+        for i, s_t in enumerate(range(s_start, s_end + 1)):
+            p_s = pred(z_cur, ctx_0_5, tgt_s6, act=act_b).float()
+            ht_s = h_s6[i : i + 1]
+            if change_weight > 0:
+                diff = (clips_u8[b, s_t * T_slot : (s_t + 1) * T_slot].float()
+                        - clips_u8[b, (s_t - 1) * T_slot : s_t * T_slot].float()).abs().mean(-1).max(0).values
+                ch = diff.reshape(enc.grid, P, enc.grid, P).amax((1, 3)).reshape(-1) > 8.0
+                w = 1.0 + change_weight * ch.float()
+                tok_l = (dist(p_s - ht_s).mean(-1)[0] * w).sum() / w.sum()
+            else:
+                tok_l = dist(p_s - ht_s).mean()
+            step_l = tok_l
+            if pool_weight:
+                step_l = step_l + pool_weight * compute_pool_loss(p_s, ht_s, 1, 1, pool_grid, enc.grid, dist)
+            if sigreg_weight:
+                step_l = step_l + sigreg_weight * moment_match_loss(p_s[0], ht_s[0])
+            clip_losses.append(step_l)
+            if i < K - 1:
+                p_norm = F.layer_norm(p_s, (p_s.size(-1),))
+                z_next = (p_norm * enc.norm.weight.detach() + enc.norm.bias.detach()).to(z_cur.dtype)
+                z_cur = torch.cat([z_cur[:, G:], z_next], dim=1)
+
+    if not clip_losses:
+        return None
+    return torch.stack(clip_losses).mean()
 
 
 def corrupt_labels(lab: torch.Tensor, flip: float, merge: bool) -> torch.Tensor:
@@ -491,7 +531,8 @@ def main():
                                                          tokseg=bool(a.mask_weight), mix_data=a.mix_data,
                                                          mix_frac=a.mix_frac, allow_unlabelled=a.allow_unlabelled,
                                                          tokseg_shape=(enc.slots, enc.grid, enc.grid),
-                                                         return_action=bool(a.num_actions > 0)),
+                                                         return_action=bool(a.num_actions > 0),
+                                                         return_seq=bool(a.rollout_prob > 0)),
                                            batch_size=a.batch, num_workers=a.workers, pin_memory=True,
                                            persistent_workers=True, prefetch_factor=4, multiprocessing_context=ctx)
     early = a.early_data is not None and step < a.early_steps
@@ -572,13 +613,16 @@ def main():
             loader = make_loader(a.data, ctx="spawn"); it = iter(loader); early = False
             print(f"[train] curriculum: step {step}, switched to {a.data}", flush=True)
         batch = next(it)
-        act = None
-        if a.mask_weight and a.num_actions > 0:
-            clips, tokseg, act = batch[0].to(dev, non_blocking=True), batch[1].to(dev, non_blocking=True), batch[2].to(dev, non_blocking=True)
-        elif a.mask_weight:
-            clips, tokseg = batch[0].to(dev, non_blocking=True), batch[1].to(dev, non_blocking=True)
-        elif a.num_actions > 0:
-            clips, act = batch[0].to(dev, non_blocking=True), batch[1].to(dev, non_blocking=True)
+        act = is_seq = None
+        if isinstance(batch, (tuple, list)):
+            idx = 0
+            clips = batch[idx].to(dev, non_blocking=True); idx += 1
+            if a.mask_weight:
+                tokseg = batch[idx].to(dev, non_blocking=True); idx += 1
+            if a.num_actions > 0:
+                act = batch[idx].to(dev, non_blocking=True); idx += 1
+            if a.rollout_prob > 0:
+                is_seq = batch[idx].to(dev, non_blocking=True); idx += 1
         else:
             clips = batch.to(dev, non_blocking=True)
         if a.mask_weight:
@@ -628,11 +672,12 @@ def main():
                 roll_loss = None
                 if a.rollout_prob > 0 and kind == "prefix" and rng.random() < a.rollout_prob:
                     roll_loss = compute_latent_rollout_loss(
-                        enc, pred, tgt, x, h, act, a.rollout_steps, a.pool_weight, a.pool_grid, a.sigreg_weight, dist,
-                        rng=rng,
+                        enc, pred, tgt, clips, x, act, is_seq, a.rollout_steps,
+                        a.pool_weight, a.pool_grid, a.change_weight, a.sigreg_weight, dist,
                     )
-                    roll_w = 0.5 * min(1.0, (step + 1) / max(1, a.warmup))
-                    loss = (1.0 - roll_w) * loss + roll_w * roll_loss
+                    if roll_loss is not None:
+                        roll_w = 0.5 * min(1.0, (step + 1) / max(1, a.warmup))
+                        loss = (1.0 - roll_w) * loss + roll_w * roll_loss
                 if a.mask_weight:
                     lab = torch.gather(seglab, 1, ctx)
                     e = F.normalize(head(z.float()), dim=-1)

@@ -670,6 +670,11 @@ def clip_action_id(meta: dict) -> int:
     return 0
 
 
+def clip_is_seq(meta: dict) -> int:
+    """Return 1 iff clip shows uniform 1-step-per-slot sequential counting transitions."""
+    return 1 if meta.get("kind") in ("list_fwd", "list_bwd", "list") else 0
+
+
 class PossibleClips(torch.utils.data.IterableDataset):
     """Endless stream of possible clips (uint8 [T, res, res, 3]) from v2 shards, minus held-out seeds.
     Shards are split across workers and reshuffled every pass; a buffer shuffles clips within a worker."""
@@ -678,7 +683,7 @@ class PossibleClips(torch.utils.data.IterableDataset):
                  seed: int = 0, tokseg: bool = False, mix_data: str | list[str] | tuple[str, ...] | None = None,
                  mix_frac: float | str | list[float] | tuple[float, ...] = 0.0,
                  allow_unlabelled: bool = False, tokseg_shape: tuple[int, int, int] | None = None,
-                 return_action: bool = False):
+                 return_action: bool = False, return_seq: bool = False):
         self.shards = sorted(glob.glob(os.path.join(data, split, "possible", "*.tar")))
         if not self.shards:
             raise FileNotFoundError(f"no possible shards under {data}/{split}")
@@ -689,6 +694,7 @@ class PossibleClips(torch.utils.data.IterableDataset):
         self.allow_unlabelled = allow_unlabelled
         self.tokseg_shape = tokseg_shape
         self.return_action = return_action
+        self.return_seq = return_seq
         # mixing: each sample comes from mix_data[i] with probability mix_frac[i]. Every worker reads ALL mix
         # shards (the mix sets are small), so batches mix at the sample level rather than shard by shard.
         specs = parse_mix_specs(mix_data, mix_frac)
@@ -723,10 +729,13 @@ class PossibleClips(torch.utils.data.IterableDataset):
                     else:
                         raise KeyError(f"{s['__key__']}: no tokseg.npy (prepare shards with prep_cloud --tokseg)")
                     parts.append(seg_t)
-                if self.return_action:
+                if self.return_action or self.return_seq:
                     raw_meta = s.get("meta.json")
                     meta = json.loads(raw_meta) if raw_meta is not None else {}
-                    parts.append(torch.tensor(clip_action_id(meta), dtype=torch.long))
+                    if self.return_action:
+                        parts.append(torch.tensor(clip_action_id(meta), dtype=torch.long))
+                    if self.return_seq:
+                        parts.append(torch.tensor(clip_is_seq(meta), dtype=torch.long))
                 yield parts[0] if len(parts) == 1 else tuple(parts)
             if seen == 0:
                 raise RuntimeError(f"worker {wid}: a full pass over {shards} yielded no samples")

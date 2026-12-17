@@ -49,13 +49,13 @@ local = "stage5_b2b_inits/s1"
 
 [machine]
 gpus = ["RTX 5090", "RTX PRO 6000 S", "RTX PRO 6000 WS"]
-max_price_per_gpu = 0.58
+max_price_per_gpu = 0.75
 bid_multiplier = 1.6
 image = "pytorch/pytorch:2.8.0-cuda12.8-cudnn9-runtime"
 min_cuda = 12.8
 episode_hours = 1.5
 upload_gb = 3.0
-interruptible = true
+interruptible = false
 exclude_geo = ["CN", "China", "Alberta"]
 min_reliability = 0.97
 min_disk_gb = 60
@@ -65,12 +65,12 @@ min_ram_gb = 48
 min_inet_down_mbps = 4500
 
 [budget]
-max_spend = 3.20
-max_hours = 4.5
+max_spend = 4.50
+max_hours = 5.5
 
 [watch]
 setup_grace_min = 25
 stall_min = 45
 poll_s = 60
 max_failures = 6
-min_steps_per_min = 60
+min_steps_per_min = 50

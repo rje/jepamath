@@ -18,7 +18,7 @@ from jepagen.symworld import (  # noqa: E402
 )
 from jepatrain.data import clip_action_id, clip_is_seq  # noqa: E402
 from jepatrain.model import Encoder, Predictor  # noqa: E402
-from jepatrain.train import compute_latent_rollout_loss  # noqa: E402
+from jepatrain.train import _dualreg_plaque_masks, compute_latent_rollout_loss  # noqa: E402
 
 
 def test_dualreg_rendering_masks_and_compose():
@@ -153,9 +153,73 @@ def test_balanced_mixed_seq1_seq2_loss_and_act_drop_guard():
     assert float(pred.act_embed.weight.grad[1].abs().max()) > 0.0
     assert float(pred.act_embed.weight.grad[2].abs().max()) > 0.0
 
-    # Guard check: drop_m & (is_seq != 2) never zeroes action IDs for dualreg (is_seq == 2)
+    # Guard check: drop_m & (is_seq == 0) keeps both uniform seq (is_seq==1) and dualreg (is_seq==2) conditioned
     is_seq = torch.tensor([0, 1, 2, 2], dtype=torch.long)
     raw_act = torch.tensor([1, 2, 1, 2], dtype=torch.long)
-    drop_m = torch.ones_like(raw_act, dtype=torch.bool) & (is_seq != 2)
+    drop_m = torch.ones_like(raw_act, dtype=torch.bool) & (is_seq == 0)
     guarded = torch.where(drop_m, torch.zeros_like(raw_act), raw_act)
-    assert guarded.tolist() == [0, 0, 1, 2]
+    assert guarded.tolist() == [0, 2, 1, 2]
+
+
+def test_stage5c_plaque_masks_active_hold_and_seq2_weight():
+    sign_m, rem_m = _dualreg_plaque_masks(16, torch.device("cpu"))
+    assert sign_m.shape == (256,) and rem_m.shape == (256,)
+    assert int(sign_m.sum()) == 25 and int(rem_m.sum()) == 25
+    assert int((sign_m & rem_m).sum()) == 0
+    s_rc = sign_m.reshape(16, 16)
+    r_rc = rem_m.reshape(16, 16)
+    assert bool(s_rc[0:5, 2:7].all()) and bool(r_rc[0:5, 9:14].all())
+
+    torch.manual_seed(5)
+    enc = Encoder(img=32, patch=8, dim=64, depth=1, heads=1)
+    tgt = Encoder(img=32, patch=8, dim=64, depth=1, heads=1).requires_grad_(False)
+    tgt.load_state_dict(enc.state_dict())
+    pred = Predictor(enc, dim=32, depth=1, heads=1, num_actions=4)
+
+    # Batch: clip 0 = seq1 (active in slots 1..6), clip 1 = seq2 active slot 2 + hold slots 3..7, clip 2 = seq2 all-hold
+    clips_u8 = torch.zeros((3, enc.frames, 32, 32, 3), dtype=torch.uint8)
+    for sl in range(8):
+        clips_u8[0, sl * enc.tubelet : (sl + 1) * enc.tubelet, :16, :16] = (sl * 32) % 255
+    clips_u8[1, 1 * enc.tubelet : 2 * enc.tubelet, :16, 16:] = 180
+    clips_u8[1, 2 * enc.tubelet :, :16, 16:] = 90
+    clips_u8[2, 1 * enc.tubelet :, :16, :16] = 140
+    x = clips_u8.permute(0, 4, 1, 2, 3).float() / 255.0
+    act = torch.tensor([1, 2, 1], dtype=torch.long)
+    is_seq = torch.tensor([1, 2, 2], dtype=torch.long)
+    dist = lambda d: d.pow(2)
+
+    enc.zero_grad(); pred.zero_grad()
+    loss_70 = compute_latent_rollout_loss(
+        enc, pred, tgt, clips_u8, x, act, is_seq,
+        rollout_steps=6, pool_weight=2.0, pool_grid=2, change_weight=50.0,
+        sigreg_weight=0.1, dist=dist, seq2_weight=0.70,
+    )
+    assert loss_70 is not None and torch.isfinite(loss_70) and float(loss_70) > 0.0
+    loss_70.backward()
+    assert float(pred.act_embed.weight.grad[1].abs().max()) > 0.0
+    assert float(pred.act_embed.weight.grad[2].abs().max()) > 0.0
+
+    with torch.no_grad():
+        loss_00 = compute_latent_rollout_loss(
+            enc, pred, tgt, clips_u8, x, act, is_seq,
+            rollout_steps=6, pool_weight=2.0, pool_grid=2, change_weight=50.0,
+            sigreg_weight=0.1, dist=dist, seq2_weight=0.0,
+        )
+        loss_100 = compute_latent_rollout_loss(
+            enc, pred, tgt, clips_u8, x, act, is_seq,
+            rollout_steps=6, pool_weight=2.0, pool_grid=2, change_weight=50.0,
+            sigreg_weight=0.1, dist=dist, seq2_weight=1.0,
+        )
+        loss_seq1_only = compute_latent_rollout_loss(
+            enc, pred, tgt, clips_u8[:1], x[:1], act[:1], is_seq[:1],
+            rollout_steps=6, pool_weight=2.0, pool_grid=2, change_weight=50.0,
+            sigreg_weight=0.1, dist=dist, seq2_weight=0.70,
+        )
+        loss_seq2_only = compute_latent_rollout_loss(
+            enc, pred, tgt, clips_u8[1:], x[1:], act[1:], is_seq[1:],
+            rollout_steps=6, pool_weight=2.0, pool_grid=2, change_weight=50.0,
+            sigreg_weight=0.1, dist=dist, seq2_weight=0.70,
+        )
+    assert torch.allclose(loss_00, loss_seq1_only, atol=1e-5)
+    assert torch.allclose(loss_100, loss_seq2_only, atol=1e-5)
+    assert torch.allclose(loss_70, 0.30 * loss_seq1_only + 0.70 * loss_seq2_only, atol=1e-5)

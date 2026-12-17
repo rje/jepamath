@@ -150,6 +150,18 @@ def compute_pool_loss(p: torch.Tensor, ht: torch.Tensor, B: int, S_t: int, pg: i
     return pool_loss
 
 
+def _dualreg_plaque_masks(grid: int, device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return flattened bool masks (sign_zone, rem_zone) over a [grid, grid] token map."""
+    r1 = max(1, round(5 * grid / 16))
+    s0, s1 = round(2 * grid / 16), min(grid, round(7 * grid / 16))
+    m0, m1 = round(9 * grid / 16), min(grid, round(14 * grid / 16))
+    sign_m = torch.zeros((grid, grid), device=device, dtype=torch.bool)
+    rem_m = torch.zeros((grid, grid), device=device, dtype=torch.bool)
+    sign_m[:r1, s0:s1] = True
+    rem_m[:r1, m0:m1] = True
+    return sign_m.reshape(-1), rem_m.reshape(-1)
+
+
 def compute_latent_rollout_loss(
     enc: Encoder,
     pred: Predictor,
@@ -165,7 +177,8 @@ def compute_latent_rollout_loss(
     sigreg_weight: float,
     dist,
     k_override: int | None = None,
-    max_per_type: int = 8,
+    max_per_type: int = 12,
+    seq2_weight: float = 0.70,
 ) -> torch.Tensor | None:
     """Sequential-only change-weighted sliding-window continuous latent rollout + moment matching."""
     B = x.shape[0]
@@ -176,6 +189,8 @@ def compute_latent_rollout_loss(
     slots_67 = torch.arange(6 * G, 8 * G, device=x.device)
     ctx_0_5 = torch.arange(6 * G, device=x.device).unsqueeze(0)
     tgt_s6 = torch.arange(6 * G, 7 * G, device=x.device).unsqueeze(0)
+    sign_zone, rem_zone = _dualreg_plaque_masks(enc.grid, x.device)
+    plaque_zone = sign_zone | rem_zone
 
     seq1_losses: list[torch.Tensor] = []
     seq2_losses: list[torch.Tensor] = []
@@ -193,7 +208,7 @@ def compute_latent_rollout_loss(
             s_start = s_end - K + 1
             if change_weight > 0:
                 diff_clip = (clips_u8[b, 1:].float() - clips_u8[b, :-1].float()).abs().mean(-1).max(0).values
-                clip_ch = diff_clip.reshape(enc.grid, P, enc.grid, P).amax((1, 3)).reshape(-1) > 8.0
+                clip_ch = (diff_clip.reshape(enc.grid, P, enc.grid, P).amax((1, 3)).reshape(-1) > 8.0) | plaque_zone
         elif k_override is not None:
             K = min(int(k_override), S - 2)
             s_end = S - 2
@@ -232,15 +247,18 @@ def compute_latent_rollout_loss(
 
         act_b = act[b : b + 1] if act is not None else None
         per_step_losses: list[torch.Tensor] = []
+        active_losses: list[torch.Tensor] = []
+        hold_losses: list[torch.Tensor] = []
         for i, s_t in enumerate(range(s_start, s_end + 1)):
             p_s = pred(z_cur, ctx_0_5, tgt_s6, act=act_b).float()
             ht_s = h_s6[i : i + 1]
-            if change_weight > 0:
+            ch_step = None
+            if change_weight > 0 or seq_t == 2:
                 diff = (clips_u8[b, s_t * T_slot : (s_t + 1) * T_slot].float()
                         - clips_u8[b, (s_t - 1) * T_slot : s_t * T_slot].float()).abs().mean(-1).max(0).values
-                ch = diff.reshape(enc.grid, P, enc.grid, P).amax((1, 3)).reshape(-1) > 8.0
-                if clip_ch is not None:
-                    ch = ch | clip_ch
+                ch_step = diff.reshape(enc.grid, P, enc.grid, P).amax((1, 3)).reshape(-1) > 8.0
+            if change_weight > 0:
+                ch = (ch_step | clip_ch) if clip_ch is not None else (ch_step | rem_zone)
                 w = 1.0 + change_weight * ch.float()
                 tok_l = (dist(p_s - ht_s).mean(-1)[0] * w).sum() / w.sum()
             else:
@@ -251,11 +269,19 @@ def compute_latent_rollout_loss(
             if sigreg_weight:
                 step_l = step_l + sigreg_weight * moment_match_loss(p_s[0], ht_s[0])
             per_step_losses.append(step_l)
+            if seq_t == 2:
+                if bool((ch_step & plaque_zone).any()):
+                    active_losses.append(step_l)
+                else:
+                    hold_losses.append(step_l)
             if i < K - 1:
                 p_norm = F.layer_norm(p_s, (p_s.size(-1),))
                 z_next = (p_norm * enc.norm.weight.detach() + enc.norm.bias.detach()).to(z_cur.dtype)
                 z_cur = torch.cat([z_cur[:, G:], z_next], dim=1)
-        clip_mean = torch.stack(per_step_losses).mean()
+        if seq_t == 2 and active_losses and hold_losses:
+            clip_mean = 0.5 * torch.stack(active_losses).mean() + 0.5 * torch.stack(hold_losses).mean()
+        else:
+            clip_mean = torch.stack(per_step_losses).mean()
         if seq_t == 2:
             seq2_losses.append(clip_mean)
             n_seq2 += 1
@@ -264,7 +290,8 @@ def compute_latent_rollout_loss(
             n_seq1 += 1
 
     if seq1_losses and seq2_losses:
-        return 0.5 * torch.stack(seq1_losses).mean() + 0.5 * torch.stack(seq2_losses).mean()
+        w2 = float(seq2_weight)
+        return (1.0 - w2) * torch.stack(seq1_losses).mean() + w2 * torch.stack(seq2_losses).mean()
     if seq1_losses:
         return torch.stack(seq1_losses).mean()
     if seq2_losses:
@@ -453,6 +480,8 @@ def main():
                     help="fraction of prefix steps that also unroll multi-step continuous latent rollout loss")
     ap.add_argument("--rollout-steps", type=int, default=3,
                     help="number of trailing slots unrolled continuously during latent rollout loss")
+    ap.add_argument("--rollout-seq2-weight", type=float, default=0.70,
+                    help="weight on seq_t==2 (dualreg) vs seq_t==1 when both appear in a rollout batch")
     ap.add_argument("--sigreg-weight", type=float, default=0.0,
                     help="variance + off-diagonal covariance penalty on unrolled latent tokens")
     ap.add_argument("--eval-every", type=int, default=2500)
@@ -495,6 +524,8 @@ def main():
         raise SystemExit("--p-slot0 and --p-slot6 must be >= 0 and sum to <= 1.0")
     if a.pool_grid < 1 or (a.res // a.patch) % a.pool_grid != 0:
         raise SystemExit("--pool-grid must be >= 1 and divide (res // patch)")
+    if not 0.0 <= a.rollout_seq2_weight <= 1.0:
+        raise SystemExit("--rollout-seq2-weight must be in [0, 1]")
 
     if bool(a.placement_data) != bool(a.placement_arm) or (a.placement_data and (a.mix_data or a.early_data or a.mask_weight)):
         ap.error("placement schedule requires one arm and plain, unmixed training")
@@ -663,7 +694,7 @@ def main():
         if act is not None and a.act_drop > 0:
             drop_m = torch.rand(act.shape, device=dev) < a.act_drop
             if is_seq is not None:
-                drop_m = drop_m & (is_seq != 2)
+                drop_m = drop_m & (is_seq == 0)
             act = torch.where(drop_m, torch.zeros_like(act), act)
         if a.placement_data:
             kind, ctx, tg = placement_mask(batches.cutoffs[step], a.seed, step, enc.slots, enc.grid)
@@ -704,6 +735,7 @@ def main():
                     roll_loss = compute_latent_rollout_loss(
                         enc, pred, tgt, clips, x, act, is_seq, a.rollout_steps,
                         a.pool_weight, a.pool_grid, a.change_weight, a.sigreg_weight, dist,
+                        seq2_weight=a.rollout_seq2_weight,
                     )
                     if roll_loss is not None:
                         roll_w = 0.5 * min(1.0, (step + 1) / max(1, a.warmup))

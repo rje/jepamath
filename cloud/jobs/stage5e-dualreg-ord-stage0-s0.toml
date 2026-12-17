@@ -61,8 +61,8 @@ min_ram_gb = 48
 min_inet_down_mbps = 4500
 
 [budget]
-max_spend = 2.80
-max_hours = 4.0
+max_spend = 3.20
+max_hours = 4.5
 
 [watch]
 setup_grace_min = 25

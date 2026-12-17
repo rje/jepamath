@@ -42,6 +42,18 @@ import webdataset as wds  # noqa: E402
 
 CFG = SymSceneConfig()
 HELD_PAIRS: dict[str, set[tuple[int, int]]] = {"+": set(HELD_ADD), "-": set(HELD_SUB)}
+B_BAL_VALS = np.array([1, 2, 3, 4, 5], dtype=np.int64)
+B_BAL_PROBS = np.array([0.10, 0.20, 0.25, 0.25, 0.20], dtype=np.float64)
+
+
+def _sample_train_pair(rng: np.random.Generator, op: Literal["+", "-"], b_balanced: bool = False) -> tuple[int, int]:
+    """Sample one zero-leak (a, b) pair from TRAIN_ADD/SUB (uniform or stratified over b in 1..5)."""
+    pairs = TRAIN_ADD if op == "+" else TRAIN_SUB
+    if not b_balanced:
+        return pairs[int(rng.integers(0, len(pairs)))]
+    b_pick = int(rng.choice(B_BAL_VALS, p=B_BAL_PROBS))
+    cands = [p for p in pairs if p[1] == b_pick]
+    return cands[int(rng.integers(0, len(cands)))]
 
 
 def _dualreg_trajectory(op: Literal["+", "-"], a: int, b: int, n_step_slots: int) -> tuple[list[int], list[int], int]:
@@ -172,8 +184,8 @@ def render_dualreg_train_episode(
     }
 
 
-def _worker_train(task: tuple[int, int]) -> tuple[int, bytes, dict]:
-    seed, idx = task
+def _worker_train(task: tuple[int, int, bool]) -> tuple[int, bytes, dict]:
+    seed, idx, b_balanced = task
     mod = idx % 10
     for salt in range(6):
         s_eff = seed if salt == 0 else seed + 1_000_000 * salt
@@ -187,8 +199,7 @@ def _worker_train(task: tuple[int, int]) -> tuple[int, bytes, dict]:
             kind: Literal["dualreg_roll", "dualreg_init"] = "dualreg_init" if mod == 9 else "dualreg_roll"
             k_sub = (idx // 10) if kind == "dualreg_init" else (idx - idx // 5)
             op = "+" if (k_sub % 2 == 0) else "-"
-            pairs = TRAIN_ADD if op == "+" else TRAIN_SUB
-            a, b = pairs[int(rng.integers(0, len(pairs)))]
+            a, b = _sample_train_pair(rng, op, b_balanced=bool(b_balanced and kind == "dualreg_roll"))
             fr, meta = render_dualreg_train_episode(s_eff, kind, op, a, b, allow_bg_objects=(kind == "dualreg_roll"))
             return seed, _pack_frames(fr), {**meta, "retries": salt}
         except RuntimeError:
@@ -196,7 +207,13 @@ def _worker_train(task: tuple[int, int]) -> tuple[int, bytes, dict]:
     raise RuntimeError(f"stage5 train seed {seed} failed")
 
 
-def generate_dualreg_train(out_dir: str, start: int = 600_000, stop: int = 606_000, workers: int = 48) -> dict:
+def generate_dualreg_train(
+    out_dir: str,
+    start: int = 600_000,
+    stop: int = 606_000,
+    workers: int = 48,
+    b_balanced: bool = False,
+) -> dict:
     """Generate stage5_dualreg_128 WebDataset shards (80% dualreg_roll, 10% dualreg_hold, 10% dualreg_init)."""
     enable_cpu_egl()
     os.makedirs(os.path.join(out_dir, "train", "possible"), exist_ok=True)
@@ -207,9 +224,10 @@ def generate_dualreg_train(out_dir: str, start: int = 600_000, stop: int = 606_0
         os.path.join(out_dir, "train", "possible", "shard-%06d.tar"),
         maxsize=2_000_000_000, maxcount=1000, verbose=0,
     )
-    tasks = [(s, i) for i, s in enumerate(range(start, stop))]
+    tasks = [(s, i, b_balanced) for i, s in enumerate(range(start, stop))]
     t0 = last = time.monotonic()
     counts: dict[str, int] = {}
+    b_counts_roll: dict[str, int] = {str(k): 0 for k in range(1, 6)}
     ctx = mp.get_context("spawn")
     done = 0
     try:
@@ -222,6 +240,9 @@ def generate_dualreg_train(out_dir: str, start: int = 600_000, stop: int = 606_0
                 assert not (info["op"] in HELD_PAIRS and (info["a"], info["b"]) in HELD_PAIRS[info["op"]])
                 done += 1
                 counts[info["kind"]] = counts.get(info["kind"], 0) + 1
+                if info["kind"] == "dualreg_roll":
+                    b_key = str(info["b"])
+                    b_counts_roll[b_key] = b_counts_roll.get(b_key, 0) + 1
                 meta_b = json.dumps({**info, "seed": seed}).encode()
                 writer.write({"__key__": f"stage5-dualreg-{seed:09d}", "clip.npz": b_fr, "meta.json": meta_b})
                 now = time.monotonic()
@@ -231,7 +252,13 @@ def generate_dualreg_train(out_dir: str, start: int = 600_000, stop: int = 606_0
     finally:
         writer.close()
 
-    manifest = {"seeds": [start, stop], "total": done, "counts": counts}
+    manifest = {
+        "seeds": [start, stop],
+        "total": done,
+        "counts": counts,
+        "b_balanced": bool(b_balanced),
+        "b_counts_roll": b_counts_roll,
+    }
     with open(os.path.join(out_dir, "manifest-stage5-dualreg.json"), "w") as f:
         json.dump(manifest, f, indent=1)
     return manifest
@@ -418,9 +445,13 @@ def main() -> None:
     ap.add_argument("--train-stop", type=int, default=606_000)
     ap.add_argument("--eval-seed-start", type=int, default=620_000)
     ap.add_argument("--workers", type=int, default=48)
+    ap.add_argument("--b-balanced", action="store_true")
     args = ap.parse_args()
     if args.train_out:
-        generate_dualreg_train(args.train_out, start=args.train_start, stop=args.train_stop, workers=args.workers)
+        generate_dualreg_train(
+            args.train_out, start=args.train_start, stop=args.train_stop,
+            workers=args.workers, b_balanced=args.b_balanced,
+        )
     if args.eval_out:
         generate_dualreg_eval(args.eval_out, eval_seed_start=args.eval_seed_start, workers=args.workers)
 

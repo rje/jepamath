@@ -11,7 +11,7 @@ import torch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 import eval_stage5_dualreg  # noqa: E402
 from jepagen.stage4 import HELD_ADD, HELD_SUB  # noqa: E402
-from jepagen.stage5_dualreg import render_dualreg_eval_item, render_dualreg_train_episode  # noqa: E402
+from jepagen.stage5_dualreg import _sample_train_pair, render_dualreg_eval_item, render_dualreg_train_episode  # noqa: E402
 from jepagen.symworld import (  # noqa: E402
     SEG_REM_SIGN, SymSceneConfig, SymWorldRenderer, rem_token_mask, render_dualreg_frame,
     render_rem_candidates, render_sign_candidates, sample_sym_scene, sign_token_mask,
@@ -159,3 +159,21 @@ def test_balanced_mixed_seq1_seq2_loss_and_act_drop_guard():
     drop_m = torch.ones_like(raw_act, dtype=torch.bool) & (is_seq == 0)
     guarded = torch.where(drop_m, torch.zeros_like(raw_act), raw_act)
     assert guarded.tolist() == [0, 2, 1, 2]
+
+
+def test_b_balanced_sampling_stratification_and_zero_leak():
+    rng = np.random.default_rng(123)
+    target = {1: 0.10, 2: 0.20, 3: 0.25, 4: 0.25, 5: 0.20}
+    for op, held in (("+", set(HELD_ADD)), ("-", set(HELD_SUB))):
+        counts = {b: 0 for b in range(1, 6)}
+        for _ in range(2000):
+            a, b = _sample_train_pair(rng, op, b_balanced=True)
+            c = a + b if op == "+" else a - b
+            assert 1 <= a <= 6 and 1 <= b <= 5 and 1 <= c <= 6
+            assert (a, b) not in held
+            counts[b] += 1
+        for b_val, p_exp in target.items():
+            freq = counts[b_val] / 2000.0
+            assert abs(freq - p_exp) <= 0.04, f"op={op} b={b_val} freq={freq:.3f} vs {p_exp:.3f}"
+        frac_ge3 = sum(counts[k] for k in (3, 4, 5)) / 2000.0
+        assert 0.65 <= frac_ge3 <= 0.75

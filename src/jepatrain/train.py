@@ -30,7 +30,7 @@ from jepaeval.vjepa import IMAGENET_MEAN, IMAGENET_STD
 
 from .data import PossibleClips, heldout_res, parse_mix_specs
 from .evaluate import TrainedSurprise, evaluate_all
-from .model import Encoder, Predictor
+from .model import Encoder, LatentSlotHead, Predictor
 
 
 def latest_ckpt(out: str) -> str | None:
@@ -224,6 +224,36 @@ def compute_residual_pseudo_labels(
 
     fg_frac = float((pseudo > 0).mean())
     return torch.from_numpy(pseudo).to(device=dev, dtype=torch.long).flatten(1), fg_frac
+
+
+def slot_masks_to_pseudo_labels(
+    masks: torch.Tensor,
+    max_bg_frac: float = 0.18,
+    min_tokens_per_slot: int = 2,
+    conf_thresh: float = 0.45,
+) -> tuple[torch.Tensor, float]:
+    """Convert DINOSAUR decoder slot masks [B, S_c, K, G] into per-token pseudo object IDs [B, S_c * G].
+
+    Slots covering > max_bg_frac of a clip's tokens are background (label 0); compact high-confidence slots
+    retain their temporally tracked slot IDs (1..K) for within-slot SupCon self-distillation.
+    """
+    with torch.no_grad():
+        B, Sc, K, G = masks.shape
+        conf, argm = masks.max(dim=2)              # [B, Sc, G]
+        lab = torch.zeros((B, Sc, G), dtype=torch.long, device=masks.device)
+        total_tok = Sc * G
+        min_tok = max(min_tokens_per_slot, int(min_tokens_per_slot * Sc * 0.5))
+        max_tok = int(max_bg_frac * total_tok)
+        for b in range(B):
+            ab = argm[b]
+            cb = conf[b]
+            for k in range(K):
+                m = (ab == k) & (cb >= conf_thresh)
+                cnt = int(m.sum().item())
+                if min_tok <= cnt <= max_tok:
+                    lab[b][m] = k + 1
+        fg_frac = float((lab > 0).float().mean().item())
+        return lab.flatten(1), fg_frac
 
 
 def compute_pool_loss(p: torch.Tensor, ht: torch.Tensor, B: int, S_t: int, pg: int, grid: int, dist) -> torch.Tensor:
@@ -531,6 +561,16 @@ def main():
                     help="per-slot z-score threshold for high-residual latent peaks in D2")
     ap.add_argument("--resid-cos-thresh", type=float, default=0.68,
                     help="EMA target cosine similarity threshold for temporal track linking in D2")
+    ap.add_argument("--slot-weight", type=float, default=0.0,
+                    help="D3 Latent DINOSAUR / Slot-JEPA auxiliary EMA-feature reconstruction weight (0 = disabled)")
+    ap.add_argument("--num-slots", type=int, default=12,
+                    help="number of competitive latent slots in D3 LatentSlotHead")
+    ap.add_argument("--slot-dim", type=int, default=192,
+                    help="slot hidden dimension in D3 LatentSlotHead")
+    ap.add_argument("--slot-supcon-weight", type=float, default=0.0,
+                    help="D3 self-distillation SupCon weight using compact slot assignments (0 = disabled)")
+    ap.add_argument("--slot-supcon-start", type=int, default=5000,
+                    help="step to start D3 slot-guided SupCon self-distillation after slots stabilize")
     ap.add_argument("--rollout-prob", type=float, default=0.0,
                     help="fraction of prefix steps that also unroll multi-step continuous latent rollout loss")
     ap.add_argument("--rollout-steps", type=int, default=3,
@@ -597,8 +637,17 @@ def main():
         head = torch.nn.Linear(a.dim, 64).to(dev)
     else:
         head = torch.nn.Identity()
-    has_head = (bool(a.mask_weight) or bool(a.resid_distill_weight)) and a.mask_head != "none"
-    params = [p for m in ((enc, pred, head) if has_head else (enc, pred)) for p in m.parameters()]
+    has_head = (bool(a.mask_weight) or bool(a.resid_distill_weight) or bool(a.slot_supcon_weight)) and a.mask_head != "none"
+    slot_head = (
+        LatentSlotHead(a.dim, enc.grid, num_slots=a.num_slots, slot_dim=a.slot_dim, motor_dim=a.motor_dim).to(dev)
+        if a.slot_weight > 0 else None
+    )
+    mods = [enc, pred]
+    if has_head:
+        mods.append(head)
+    if slot_head is not None:
+        mods.append(slot_head)
+    params = [p for m in mods for p in m.parameters()]
     decay = [p for p in params if p.ndim >= 2]
     no_decay = [p for p in params if p.ndim < 2]
     opt = torch.optim.AdamW([{"params": decay, "weight_decay": a.wd}, {"params": no_decay, "weight_decay": 0}],
@@ -613,6 +662,8 @@ def main():
         opt.load_state_dict(ck["opt"]); step = ck["step"]; rng.setstate(ck["rng"])
         if has_head:
             head.load_state_dict(ck["head"])
+        if slot_head is not None and "slot_head" in ck:
+            slot_head.load_state_dict(ck["slot_head"])
         print(f"[train] resumed from {ck_path} at step {step}", flush=True)
     elif a.init_ckpt:
         ck = torch.load(a.init_ckpt, map_location=dev, weights_only=False)
@@ -684,6 +735,8 @@ def main():
                  "num_actions": a.num_actions, "motor_dim": a.motor_dim}
         if has_head:
             state["head"] = head.state_dict()
+        if slot_head is not None:
+            state["slot_head"] = slot_head.state_dict()
         write_ckpt(a.out, step, state, a.keep_ckpts)
 
     def arm(mult=1.0):
@@ -824,6 +877,23 @@ def main():
                                         slot=ctx // enc.tokens_per_slot, negatives="slot", sample_mode="fg")
                     if resid_loss is not None:
                         loss = loss + a.resid_distill_weight * resid_loss
+                slot_loss = None
+                slot_sc_loss = None
+                slot_fg = None
+                if slot_head is not None and kind == "prefix":
+                    n_ctx_s = int(ctx.shape[1]) // enc.tokens_per_slot
+                    G_s = enc.tokens_per_slot
+                    z_sl = z.view(B, n_ctx_s, G_s, enc.dim)
+                    h_sl = h.view(B, enc.slots, G_s, enc.dim)[:, :n_ctx_s]
+                    slot_loss, dec_masks, _ = slot_head(z_sl, h_sl, motor=motor)
+                    loss = loss + a.slot_weight * slot_loss
+                    if a.slot_supcon_weight > 0 and step >= a.slot_supcon_start:
+                        s_lab, slot_fg = slot_masks_to_pseudo_labels(dec_masks)
+                        e_sl = F.normalize(head(z.float()), dim=-1)
+                        slot_sc_loss = supcon(e_sl, s_lab, a.mask_tau, a.mask_tokens,
+                                              slot=ctx // G_s, negatives="slot", sample_mode="fg")
+                        if slot_sc_loss is not None:
+                            loss = loss + a.slot_supcon_weight * slot_sc_loss
             if not torch.isfinite(loss):
                 raise FloatingPointError(f"non-finite loss at step {step}")
             opt.zero_grad(set_to_none=True)
@@ -842,6 +912,12 @@ def main():
             extra += (("resid_fg", float(resid_fg)),)
         if resid_loss is not None:
             extra += (("resid_loss", float(resid_loss)),)
+        if slot_loss is not None:
+            extra += (("slot_loss", float(slot_loss)),)
+        if slot_fg is not None:
+            extra += (("slot_fg", float(slot_fg)),)
+        if slot_sc_loss is not None:
+            extra += (("slot_sc_loss", float(slot_sc_loss)),)
         if roll_loss is not None:
             extra += (("roll_loss", float(roll_loss)),)
         if changed_frac is not None:

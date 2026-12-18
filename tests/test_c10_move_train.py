@@ -11,8 +11,8 @@ import torch.nn.functional as F
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
-from jepatrain.model import Encoder, Predictor  # noqa: E402
-from jepatrain.train import compute_residual_pseudo_labels, sigreg_cov_loss, supcon  # noqa: E402
+from jepatrain.model import Encoder, LatentSlotHead, Predictor  # noqa: E402
+from jepatrain.train import compute_residual_pseudo_labels, sigreg_cov_loss, slot_masks_to_pseudo_labels, supcon  # noqa: E402
 
 
 def test_motor_predictor_zero_init_and_gradient_flow():
@@ -77,3 +77,34 @@ def test_d2_residual_pseudo_labels_and_supcon():
     assert loss is not None and torch.isfinite(loss)
     loss.backward()
     assert z.grad is not None and float(z.grad.abs().max()) > 0.0
+
+
+def test_d3_latent_slot_head_and_pseudo_labels():
+    torch.manual_seed(2)
+    B, Sc, grid, D = 2, 4, 8, 64
+    G = grid * grid
+    sh = LatentSlotHead(enc_dim=D, grid=grid, num_slots=8, slot_dim=48, motor_dim=10, iters=2)
+    z = torch.randn(B, Sc, G, D, requires_grad=True)
+    h = torch.randn(B, Sc, G, D)
+    motor = torch.randn(B, 6, 10)
+    recon_loss, masks, slots_seq = sh(z, h, motor=motor)
+    assert torch.isfinite(recon_loss) and float(recon_loss) > 0.0
+    assert masks.shape == (B, Sc, 8, G)
+    assert slots_seq.shape == (B, Sc, 8, 48)
+    assert torch.allclose(masks.sum(dim=2), torch.ones(B, Sc, G), atol=1e-5)
+
+    # Synthetic sharp masks: slot 0 = background (85%), slot 1 = compact object A (8%), slot 2 = compact object B (7%)
+    syn_m = torch.zeros(B, Sc, 8, G)
+    syn_m[:, :, 0, :] = 0.9
+    syn_m[:, :, 0, :10] = 0.05
+    syn_m[:, :, 1, :5] = 0.9
+    syn_m[:, :, 2, 5:10] = 0.9
+    syn_m = syn_m / syn_m.sum(dim=2, keepdim=True)
+    lab, fg_frac = slot_masks_to_pseudo_labels(syn_m, max_bg_frac=0.18, conf_thresh=0.45)
+    assert lab.shape == (B, Sc * G)
+    assert 0.10 < fg_frac < 0.25
+    assert set(lab[0].unique().tolist()) == {0, 2, 3}
+
+    recon_loss.backward()
+    assert z.grad is not None and float(z.grad.abs().max()) > 0.0
+    assert sh.trans_mlp[1].weight.grad is not None

@@ -150,3 +150,113 @@ class Predictor(nn.Module):
         for b in self.blocks:
             h = b(h)
         return self.out(self.norm(h[:, x.shape[1]:]))
+
+
+class LatentSlotHead(nn.Module):
+    """Auxiliary training-time Temporal Latent Slot Attention + DINOSAUR EMA-feature decoder (Workstream D3).
+
+    Purely self-supervised in JEPA latent space (zero pixel decoder, zero external labels, zero arrival_seg):
+    decomposes dense ViT patch tokens `z` into K temporally tracked slots (with optional motor/camera-conditioned
+    slot transition, SAVi++ style) and reconstructs stop-gradient EMA target tokens `h`. Discarded at inference
+    so downstream Stages 2-5 keep the standard dense ViT+Predictor with zero fixed-slot cap.
+    """
+
+    def __init__(self, enc_dim: int, grid: int, num_slots: int = 12, slot_dim: int = 192,
+                 motor_dim: int = 0, iters: int = 3):
+        super().__init__()
+        self.enc_dim = int(enc_dim)
+        self.grid = int(grid)
+        self.num_slots = int(num_slots)
+        self.slot_dim = int(slot_dim)
+        self.motor_dim = int(motor_dim)
+        self.iters = int(iters)
+
+        self.in_norm = nn.LayerNorm(enc_dim)
+        self.in_proj = nn.Linear(enc_dim, slot_dim)
+        self.slot_mu = nn.Parameter(torch.randn(1, num_slots, slot_dim) * 0.05)
+        self.slot_log_sigma = nn.Parameter(torch.zeros(1, num_slots, slot_dim) - 2.0)
+
+        self.norm_slots = nn.LayerNorm(slot_dim)
+        self.norm_in = nn.LayerNorm(slot_dim)
+        self.to_q = nn.Linear(slot_dim, slot_dim, bias=False)
+        self.to_k = nn.Linear(slot_dim, slot_dim, bias=False)
+        self.to_v = nn.Linear(slot_dim, slot_dim, bias=False)
+        self.gru = nn.GRUCell(slot_dim, slot_dim)
+        self.norm_mlp = nn.LayerNorm(slot_dim)
+        self.mlp = nn.Sequential(nn.Linear(slot_dim, slot_dim * 2), nn.GELU(), nn.Linear(slot_dim * 2, slot_dim))
+
+        # Temporal slot transition (optionally conditioned on robot/camera proprioception)
+        self.trans_in = nn.Linear(slot_dim + motor_dim, slot_dim)
+        self.trans_mlp = nn.Sequential(nn.GELU(), nn.Linear(slot_dim, slot_dim))
+
+        # DINOSAUR spatial-broadcast MLP decoder -> (reconstructed EMA feature [D], mask logit [1])
+        self.dec_pos = nn.Parameter(torch.randn(1, 1, grid * grid, slot_dim) * 0.02)
+        self.decoder = nn.Sequential(
+            nn.Linear(slot_dim, slot_dim),
+            nn.GELU(),
+            nn.Linear(slot_dim, slot_dim),
+            nn.GELU(),
+            nn.Linear(slot_dim, enc_dim + 1),
+        )
+        self.apply(_init)
+        nn.init.zeros_(self.trans_mlp[1].weight)
+        nn.init.zeros_(self.trans_mlp[1].bias)
+
+    def _slot_step(self, x: torch.Tensor, slots: torch.Tensor, n_iters: int) -> tuple[torch.Tensor, torch.Tensor]:
+        B, G, Ds = x.shape
+        K = self.num_slots
+        k = self.to_k(self.norm_in(x))
+        v = self.to_v(self.norm_in(x))
+        scale = Ds ** -0.5
+        attn = None
+        for _ in range(n_iters):
+            q = self.to_q(self.norm_slots(slots))
+            logits = torch.bmm(q, k.transpose(1, 2)) * scale  # [B, K, G]
+            attn = torch.softmax(logits, dim=1)               # competitive across K slots
+            attn_n = attn / (attn.sum(dim=-1, keepdim=True) + 1e-6)
+            upd = torch.bmm(attn_n, v)                        # [B, K, Ds]
+            slots = self.gru(upd.reshape(B * K, Ds), slots.reshape(B * K, Ds)).reshape(B, K, Ds)
+            slots = slots + self.mlp(self.norm_mlp(slots))
+        return slots, attn
+
+    def forward(self, z_slots: torch.Tensor, h_slots: torch.Tensor,
+                motor: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """z_slots, h_slots: [B, S_c, G, D]; motor: optional [B, S, motor_dim].
+        Returns (recon_loss, dec_masks [B, S_c, K, G], slots_seq [B, S_c, K, Ds])."""
+        B, Sc, G, D = z_slots.shape
+        K, Ds = self.num_slots, self.slot_dim
+        x_in = self.in_proj(self.in_norm(z_slots.float()))    # [B, Sc, G, Ds]
+
+        sigma = self.slot_log_sigma.exp().clamp(max=1.0)
+        if self.training:
+            slots = self.slot_mu + sigma * torch.randn((B, K, Ds), device=z_slots.device, dtype=x_in.dtype)
+        else:
+            slots = self.slot_mu.expand(B, -1, -1).to(dtype=x_in.dtype)
+
+        slots_list = []
+        for s in range(Sc):
+            if s > 0:
+                if self.motor_dim > 0:
+                    m_s = (
+                        motor[:, s].to(dtype=x_in.dtype)
+                        if motor is not None
+                        else torch.zeros((B, self.motor_dim), device=z_slots.device, dtype=x_in.dtype)
+                    )
+                    tr_in = torch.cat([slots, m_s.unsqueeze(1).expand(-1, K, -1)], dim=-1)
+                else:
+                    tr_in = slots
+                slots = slots + self.trans_mlp(self.trans_in(tr_in))
+            slots, _ = self._slot_step(x_in[:, s], slots, self.iters if s == 0 else max(2, self.iters - 1))
+            slots_list.append(slots)
+
+        slots_seq = torch.stack(slots_list, dim=1)            # [B, Sc, K, Ds]
+        # Broadcast decode all B * Sc frames in one vectorized pass
+        bs = B * Sc
+        s_flat = slots_seq.reshape(bs, K, 1, Ds) + self.dec_pos
+        dec_out = self.decoder(s_flat)                        # [bs, K, G, D + 1]
+        feat_k = dec_out[..., :D]
+        alpha_k = dec_out[..., D]                             # [bs, K, G]
+        masks = torch.softmax(alpha_k, dim=1)                 # [bs, K, G]
+        h_hat = (masks.unsqueeze(-1) * feat_k).sum(dim=1)     # [bs, G, D]
+        recon_loss = (h_hat - h_slots.float().reshape(bs, G, D)).pow(2).mean()
+        return recon_loss, masks.view(B, Sc, K, G), slots_seq

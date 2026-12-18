@@ -55,13 +55,18 @@ def load_c10_move_model(run_dir: str, weights_name: str, device: str = "cuda"):
     """Load Encoder, EMA Target Encoder, and Predictor (supporting optional motor_dim / num_actions)."""
     a = json.load(open(os.path.join(run_dir, "args.json")))
     ck = torch.load(os.path.join(run_dir, weights_name), map_location="cpu", weights_only=True)
-    enc = Encoder(img=a["res"], patch=a["patch"], frames=a["frames"], tubelet=a["tubelet"],
-                  dim=a["dim"], depth=a["depth"], heads=a["heads"])
-    tgt = Encoder(img=a["res"], patch=a["patch"], frames=a["frames"], tubelet=a["tubelet"],
-                  dim=a["dim"], depth=a["depth"], heads=a["heads"])
+    dim = int(a.get("dim", 384))
+    pred_dim = int(a.get("pred_dim", 256))
+    enc = Encoder(img=int(a["res"]), patch=int(a.get("patch", 8)), frames=int(a.get("frames", 32)),
+                  tubelet=int(a.get("tubelet", 4)), dim=dim, depth=int(a.get("depth", 8)),
+                  heads=int(a.get("heads", dim // 64)))
+    tgt = Encoder(img=int(a["res"]), patch=int(a.get("patch", 8)), frames=int(a.get("frames", 32)),
+                  tubelet=int(a.get("tubelet", 4)), dim=dim, depth=int(a.get("depth", 8)),
+                  heads=int(a.get("heads", dim // 64)))
     num_actions = int(ck.get("num_actions", a.get("num_actions", 0)))
     motor_dim = int(ck.get("motor_dim", a.get("motor_dim", 0)))
-    pred = Predictor(enc, dim=a["pred_dim"], depth=a["pred_depth"], heads=a["pred_heads"],
+    pred = Predictor(enc, dim=pred_dim, depth=int(a.get("pred_depth", 4)),
+                     heads=int(a.get("pred_heads", pred_dim // 32)),
                      num_actions=num_actions, motor_dim=motor_dim)
     enc.load_state_dict(ck["enc"])
     tgt.load_state_dict(ck["tgt"])

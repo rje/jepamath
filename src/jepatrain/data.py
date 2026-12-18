@@ -688,18 +688,23 @@ class PossibleClips(torch.utils.data.IterableDataset):
                  seed: int = 0, tokseg: bool = False, mix_data: str | list[str] | tuple[str, ...] | None = None,
                  mix_frac: float | str | list[float] | tuple[float, ...] = 0.0,
                  allow_unlabelled: bool = False, tokseg_shape: tuple[int, int, int] | None = None,
-                 return_action: bool = False, return_seq: bool = False):
+                 return_action: bool = False, return_seq: bool = False,
+                 return_motor: bool = False, motor_shape: tuple[int, int] | None = None):
         self.shards = sorted(glob.glob(os.path.join(data, split, "possible", "*.tar")))
         if not self.shards:
             raise FileNotFoundError(f"no possible shards under {data}/{split}")
         if allow_unlabelled and tokseg and tokseg_shape is None:
             raise ValueError("allow_unlabelled with tokseg=True requires tokseg_shape")
+        if allow_unlabelled and return_motor and motor_shape is None:
+            raise ValueError("allow_unlabelled with return_motor=True requires motor_shape")
         self.exclude, self.buffer, self.seed, self.res = exclude_ids, buffer, seed, res
         self.tokseg = tokseg  # also yield per-token object labels (shards from prep_cloud --tokseg)
         self.allow_unlabelled = allow_unlabelled
         self.tokseg_shape = tokseg_shape
         self.return_action = return_action
         self.return_seq = return_seq
+        self.return_motor = return_motor
+        self.motor_shape = motor_shape
         # mixing: each sample comes from mix_data[i] with probability mix_frac[i]. Every worker reads ALL mix
         # shards (the mix sets are small), so batches mix at the sample level rather than shard by shard.
         specs = parse_mix_specs(mix_data, mix_frac)
@@ -741,6 +746,14 @@ class PossibleClips(torch.utils.data.IterableDataset):
                         parts.append(torch.tensor(clip_action_id(meta), dtype=torch.long))
                     if self.return_seq:
                         parts.append(torch.tensor(clip_is_seq(meta), dtype=torch.long))
+                if self.return_motor:
+                    if "motor.npy" in s:
+                        mot_t = torch.from_numpy(np.load(io.BytesIO(s["motor.npy"]))).float()
+                    elif self.allow_unlabelled:
+                        mot_t = torch.zeros(self.motor_shape, dtype=torch.float32)
+                    else:
+                        raise KeyError(f"{s['__key__']}: no motor.npy in shard")
+                    parts.append(mot_t)
                 yield parts[0] if len(parts) == 1 else tuple(parts)
             if seen == 0:
                 raise RuntimeError(f"worker {wid}: a full pass over {shards} yielded no samples")

@@ -11,7 +11,7 @@ os.environ.setdefault("MUJOCO_GL", "egl")
 import mujoco  # noqa: E402
 import numpy as np  # noqa: E402
 
-from ..spec import Episode, Tray  # noqa: E402
+from ..spec import Episode, Tray, camera_pos_at  # noqa: E402
 from .base import (  # noqa: E402
     CLAW_PAD_HALF, CLAW_ROD_LEN, CLAW_ROD_RADIUS, MAX_OBJECTS, RESERVE_Z, SCREEN_DOWN_TOP_Z, SEG_BG, SEG_CLAW, SEG_SCREEN,
     ClawController, FrameState, classify_region, violation_add_pos, pick_topmost, screen_top_z,
@@ -58,8 +58,31 @@ def build_mjcf(ep: Episode) -> str:
     s = sc.screen
     tw, th = sc.table_size
     c = sc.camera
+    cam_pos0 = camera_pos_at(c, 0.0)
     hx, hy, hz = CLAW_PAD_HALF
     n_res = len(ep.objects)
+    extra_assets = ""
+    table_mat_attr = f'rgba="{_f(sc.table_color)}" material="flat"'
+    if sc.table_texture == "checker" and sc.table_color2 is not None:
+        extra_assets = (
+            f'\n    <texture name="table_tex" type="2d" builtin="checker" '
+            f'rgb1="{_f(sc.table_color[:3])}" rgb2="{_f(sc.table_color2[:3])}" width="64" height="64"/>'
+            f'\n    <material name="table_mat" texture="table_tex" texrepeat="{_f(sc.table_texrepeat)}" '
+            f'specular="0" shininess="0" reflectance="0"/>'
+        )
+        table_mat_attr = 'material="table_mat"'
+    distractors = []
+    for i, d_obj in enumerate(sc.distractors):
+        if d_obj.shape == "sphere":
+            dg = f'type="sphere" size="{d_obj.size[0]}"'
+        elif d_obj.shape == "box":
+            dg = f'type="box" size="{_f(d_obj.size)}"'
+        else:
+            dg = f'type="cylinder" size="{_f(d_obj.size)}"'
+        distractors.append(
+            f'<geom name="dist{i}" {dg} pos="{_f(d_obj.pos)}" quat="{_f(d_obj.quat)}" '
+            f'rgba="{_f(d_obj.color)}" material="flat" contype="0" conaffinity="0"/>'
+        )
     return f"""<mujoco model="{ep.episode_id}">
   <option timestep="{ep.physics.timestep}" integrator="implicitfast" cone="elliptic"/>
   <visual>
@@ -70,18 +93,19 @@ def build_mjcf(ep: Episode) -> str:
   </visual>
   <asset>
     <texture name="sky" type="skybox" builtin="flat" rgb1="{_f(sc.background)}" rgb2="{_f(sc.background)}" width="16" height="16"/>
-    <material name="flat" specular="0" shininess="0" reflectance="0"/>
+    <material name="flat" specular="0" shininess="0" reflectance="0"/>{extra_assets}
   </asset>
   <default>
     <geom friction="0.9 0.02 0.01" condim="6" solref="0.004 1"/>
   </default>
   <worldbody>
     {lights}
-    <camera name="cam" mode="targetbody" target="lookat" pos="{_f(c.pos)}" fovy="{c.fovy}"/>
+    <camera name="cam" mode="targetbody" target="lookat" pos="{_f(cam_pos0)}" fovy="{c.fovy}"/>
     <body name="lookat" pos="{_f(c.lookat)}"/>
-    <geom name="table" type="box" pos="0 0 -0.025" size="{tw} {th} 0.025" rgba="{_f(sc.table_color)}" material="flat"/>
+    <geom name="table" type="box" pos="0 0 -0.025" size="{tw} {th} 0.025" {table_mat_attr}/>
     {_tray_xml(sc.box)}
     {_tray_xml(sc.hopper)}
+    {"".join(distractors)}
     <geom name="reserve_platform" type="box" pos="{(n_res - 1) * 0.15} 0 {RESERVE_Z - 0.05}" size="{n_res * 0.15 + 0.3} 0.3 0.05" rgba="0 0 0 1"/>
     <body name="screen" mocap="true" pos="{s.center_x} {s.y} {SCREEN_DOWN_TOP_Z - s.height / 2}" quat="{math.cos(s.yaw / 2)} 0 0 {math.sin(s.yaw / 2)}">
       <geom name="screen" type="box" size="{s.width / 2} {s.thickness / 2} {s.height / 2}" rgba="{_f(s.color)}" material="flat" contype="0" conaffinity="0"/>
@@ -171,6 +195,8 @@ class MujocoBackend:
         self.d.mocap_pos[self.claw_mocap] = self.claw.update(t)
         s = self.ep.scene.screen
         self.d.mocap_pos[self.screen_mocap] = (s.center_x, s.y, screen_top_z(self.ep, t) - s.height / 2)
+        if self.ep.scene.camera.motion is not None:
+            self.m.cam_pos[self.cam] = camera_pos_at(self.ep.scene.camera, t)
 
     def step_to(self, t: float) -> None:
         dt = self.ep.physics.timestep

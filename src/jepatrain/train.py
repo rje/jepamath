@@ -137,6 +137,95 @@ def moment_match_loss(p: torch.Tensor, h: torch.Tensor) -> torch.Tensor:
     return (p_std - h_std).pow(2).mean() + (cov_p - cov_h).pow(2).mean()
 
 
+def compute_residual_pseudo_labels(
+    z: torch.Tensor,
+    h: torch.Tensor,
+    pred: Predictor,
+    enc: Encoder,
+    motor: torch.Tensor | None,
+    n_ctx_slots: int,
+    z_thresh: float = 1.4,
+    cos_thresh: float = 0.68,
+    min_tokens: int = 2,
+    max_tokens: int = 36,
+) -> tuple[torch.Tensor, float]:
+    """D2 Predictor-Residual Self-Distillation (100% purely latent, zero pixel differencing, zero tokseg).
+
+    Predicts each context slot s >= 1 from slot s - 1 conditioned on motor/camera proprioception, finds
+    4-connected high-residual token clusters per slot, and links cluster identities across slots purely by
+    EMA target-encoder (`h`) cosine similarity. Returns `(pseudo_lab [B, n_ctx_slots * G], fg_frac)`.
+    """
+    from scipy import ndimage
+    import numpy as np
+
+    B = z.shape[0]
+    G = enc.tokens_per_slot
+    grid = enc.grid
+    S = enc.slots
+    D = z.shape[-1]
+    dev = z.device
+    if n_ctx_slots < 3:
+        return torch.zeros((B, n_ctx_slots * G), dtype=torch.long, device=dev), 0.0
+
+    with torch.no_grad():
+        n_pairs = n_ctx_slots - 1
+        z_prev = z.detach().view(B, n_ctx_slots, G, D)[:, :-1].reshape(B * n_pairs, G, D)
+        base_s = torch.arange(n_pairs, device=dev) * G
+        tok_g = torch.arange(G, device=dev)
+        ctx_1 = (base_s[:, None] + tok_g[None, :]).unsqueeze(0).expand(B, -1, -1).reshape(B * n_pairs, G)
+        tgt_1 = ctx_1 + G
+        mot_1 = (
+            motor.unsqueeze(1).expand(B, n_pairs, S, -1).reshape(B * n_pairs, S, -1)
+            if motor is not None else None
+        )
+        p_1 = pred(z_prev, ctx_1, tgt_1, motor=mot_1).float()
+        h_next = h.detach().view(B, S, G, D)[:, 1:n_ctx_slots].reshape(B * n_pairs, G, D)
+        resid = (p_1 - h_next).pow(2).mean(dim=-1).view(B, n_pairs, grid, grid).cpu().numpy()
+        h_np = F.normalize(h.detach().view(B, S, G, D)[:, :n_ctx_slots].float(), dim=-1).cpu().numpy()
+
+    struct = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], dtype=bool)
+    pseudo = np.zeros((B, n_ctx_slots, grid, grid), dtype=np.int64)
+    for b in range(B):
+        tracks: dict[int, np.ndarray] = {}
+        next_tid = 1
+        for s_idx in range(n_pairs):
+            r_map = resid[b, s_idx]
+            thr = float(r_map.mean() + z_thresh * r_map.std())
+            sal = r_map > thr
+            cc, n_cc = ndimage.label(sal, structure=struct)
+            used_tids: set[int] = set()
+            slot_h = h_np[b, s_idx + 1].reshape(grid, grid, D)
+            for cid in range(1, n_cc + 1):
+                m = cc == cid
+                cnt = int(m.sum())
+                if cnt < min_tokens or cnt > max_tokens:
+                    continue
+                proto = slot_h[m].mean(axis=0)
+                nrm = float(np.linalg.norm(proto))
+                if nrm < 1e-6:
+                    continue
+                proto = proto / nrm
+                best_tid, best_sim = None, cos_thresh
+                for tid, tvec in tracks.items():
+                    if tid in used_tids:
+                        continue
+                    sim = float(np.dot(proto, tvec))
+                    if sim > best_sim:
+                        best_sim, best_tid = sim, tid
+                if best_tid is None:
+                    best_tid = next_tid
+                    next_tid += 1
+                    tracks[best_tid] = proto
+                else:
+                    upd = 0.5 * tracks[best_tid] + 0.5 * proto
+                    tracks[best_tid] = upd / max(1e-6, float(np.linalg.norm(upd)))
+                used_tids.add(best_tid)
+                pseudo[b, s_idx + 1, m] = best_tid
+
+    fg_frac = float((pseudo > 0).mean())
+    return torch.from_numpy(pseudo).to(device=dev, dtype=torch.long).flatten(1), fg_frac
+
+
 def compute_pool_loss(p: torch.Tensor, ht: torch.Tensor, B: int, S_t: int, pg: int, grid: int, dist) -> torch.Tensor:
     pp, hp = (v.view(B, S_t, -1, v.shape[-1]).mean(2) for v in (p, ht))
     pool_loss = dist(pp - hp).mean()
@@ -430,8 +519,18 @@ def main():
     ap.add_argument("--pred-depth", type=int, default=4)
     ap.add_argument("--num-actions", type=int, default=0,
                     help="action-conditioned predictor classes (0 = disabled, 4 = passive/+1/-1/halt)")
+    ap.add_argument("--motor-dim", type=int, default=0,
+                    help="continuous per-slot robot/camera proprioception dim (0 = disabled, 10 = C10-Move V-JEPA 2-AC)")
     ap.add_argument("--act-drop", type=float, default=0.0,
                     help="per-clip dropout probability replacing action with 0 during training")
+    ap.add_argument("--resid-distill-weight", type=float, default=0.0,
+                    help="D2 predictor-residual self-distillation contrastive weight (purely latent, zero pixel diff/tokseg)")
+    ap.add_argument("--resid-start-step", type=int, default=0,
+                    help="first step to enable D2 predictor-residual self-distillation")
+    ap.add_argument("--resid-z-thresh", type=float, default=1.4,
+                    help="per-slot z-score threshold for high-residual latent peaks in D2")
+    ap.add_argument("--resid-cos-thresh", type=float, default=0.68,
+                    help="EMA target cosine similarity threshold for temporal track linking in D2")
     ap.add_argument("--rollout-prob", type=float, default=0.0,
                     help="fraction of prefix steps that also unroll multi-step continuous latent rollout loss")
     ap.add_argument("--rollout-steps", type=int, default=3,
@@ -490,7 +589,7 @@ def main():
 
     enc = Encoder(img=a.res, patch=a.patch, dim=a.dim, depth=a.depth, heads=a.dim // 64).to(dev)
     pred = Predictor(enc, dim=a.pred_dim, depth=a.pred_depth, heads=a.pred_dim // 32,
-                     num_actions=a.num_actions).to(dev)
+                     num_actions=a.num_actions, motor_dim=a.motor_dim).to(dev)
     tgt = copy.deepcopy(enc).requires_grad_(False)
     if a.mask_head == "mlp":
         head = torch.nn.Sequential(torch.nn.Linear(a.dim, a.dim), torch.nn.GELU(), torch.nn.Linear(a.dim, 64)).to(dev)
@@ -498,7 +597,7 @@ def main():
         head = torch.nn.Linear(a.dim, 64).to(dev)
     else:
         head = torch.nn.Identity()
-    has_head = bool(a.mask_weight) and a.mask_head != "none"
+    has_head = (bool(a.mask_weight) or bool(a.resid_distill_weight)) and a.mask_head != "none"
     params = [p for m in ((enc, pred, head) if has_head else (enc, pred)) for p in m.parameters()]
     decay = [p for p in params if p.ndim >= 2]
     no_decay = [p for p in params if p.ndim < 2]
@@ -525,9 +624,12 @@ def main():
         else:
             pred.load_state_dict(ck["pred"])
         if has_head:
-            if "head" not in ck:
+            if "head" in ck:
+                head.load_state_dict(ck["head"])
+            elif a.mask_weight > 0:
                 raise KeyError(f"{a.init_ckpt} has no mask head but --mask-weight > 0")
-            head.load_state_dict(ck["head"])
+            else:
+                print("[train] initialising fresh projection head for --resid-distill-weight", flush=True)
         print(f"[train] initialised from {a.init_ckpt} (its step {ck['step']}); fresh optimizer, step 0", flush=True)
     with open(os.path.join(a.out, "args.json"), "w") as f:
         json.dump(vars(a), f, indent=1)
@@ -543,7 +645,9 @@ def main():
                                                          mix_frac=a.mix_frac, allow_unlabelled=a.allow_unlabelled,
                                                          tokseg_shape=(enc.slots, enc.grid, enc.grid),
                                                          return_action=bool(a.num_actions > 0),
-                                                         return_seq=bool(a.rollout_prob > 0)),
+                                                         return_seq=bool(a.rollout_prob > 0),
+                                                         return_motor=bool(a.motor_dim > 0),
+                                                         motor_shape=(enc.slots, a.motor_dim)),
                                            batch_size=a.batch, num_workers=a.workers, pin_memory=True,
                                            persistent_workers=True, prefetch_factor=4, multiprocessing_context=ctx)
     early = a.early_data is not None and step < a.early_steps
@@ -576,7 +680,8 @@ def main():
 
     def save_ckpt():
         state = {"enc": enc.state_dict(), "pred": pred.state_dict(), "tgt": tgt.state_dict(),
-                 "opt": opt.state_dict(), "step": step, "rng": rng.getstate(), "num_actions": a.num_actions}
+                 "opt": opt.state_dict(), "step": step, "rng": rng.getstate(),
+                 "num_actions": a.num_actions, "motor_dim": a.motor_dim}
         if has_head:
             state["head"] = head.state_dict()
         write_ckpt(a.out, step, state, a.keep_ckpts)
@@ -596,7 +701,7 @@ def main():
         print(f"[eval {step}] imp>ctl {rv['imp>ctl']['acc']:.1f} add {rv['by']['imp=add']['imp>ctl']['acc']:.1f} "
               f"delete {rv['by']['imp=delete']['imp>ctl']['acc']:.1f} | probes {r['probes']}", flush=True)
         torch.save({"enc": enc.state_dict(), "pred": pred.state_dict(), "tgt": tgt.state_dict(),
-                    "step": step, "num_actions": a.num_actions},
+                    "step": step, "num_actions": a.num_actions, "motor_dim": a.motor_dim},
                    os.path.join(a.out, f"weights_{step:06d}.pt"))
 
     placement_steps = {5000, 10000, 30000, 60000, a.steps}
@@ -624,7 +729,7 @@ def main():
             loader = make_loader(a.data, ctx="spawn"); it = iter(loader); early = False
             print(f"[train] curriculum: step {step}, switched to {a.data}", flush=True)
         batch = next(it)
-        act = is_seq = None
+        act = is_seq = motor = None
         if isinstance(batch, (tuple, list)):
             idx = 0
             clips = batch[idx].to(dev, non_blocking=True); idx += 1
@@ -634,6 +739,8 @@ def main():
                 act = batch[idx].to(dev, non_blocking=True); idx += 1
             if a.rollout_prob > 0:
                 is_seq = batch[idx].to(dev, non_blocking=True); idx += 1
+            if a.motor_dim > 0:
+                motor = batch[idx].to(dev, non_blocking=True); idx += 1
         else:
             clips = batch.to(dev, non_blocking=True)
         if a.mask_weight:
@@ -664,7 +771,7 @@ def main():
                     h = F.layer_norm(h, (h.size(-1),))
                     ht = torch.gather(h, 1, tg[..., None].expand(-1, -1, h.shape[-1]))
                 z = enc(x, keep=ctx)
-                p = pred(z, ctx, tg, act=act).float()
+                p = pred(z, ctx, tg, act=act, motor=motor).float()
                 dist = (lambda d: d.abs()) if a.loss == "l1" else (lambda d: d.pow(2))
                 if a.change_weight and kind == "prefix":
                     ch = change_mask(clips, int(ctx.shape[1]) // enc.tokens_per_slot * enc.tubelet, enc.tubelet,
@@ -682,6 +789,10 @@ def main():
                     S_t = tg.shape[1] // per_slot(tg[0], enc.tokens_per_slot)
                     pool_loss = compute_pool_loss(p, ht, B, S_t, a.pool_grid if kind == "prefix" else 1, enc.grid, dist)
                     loss = tok_loss + a.pool_weight * pool_loss
+                sigreg_main = None
+                if a.sigreg_weight > 0 and a.rollout_prob == 0:
+                    sigreg_main = sigreg_cov_loss(z.reshape(-1, z.size(-1)))
+                    loss = loss + a.sigreg_weight * sigreg_main
                 roll_loss = None
                 if a.rollout_prob > 0 and kind == "prefix" and rng.random() < a.rollout_prob:
                     roll_loss = compute_latent_rollout_loss(
@@ -700,6 +811,19 @@ def main():
                                        sample_mode=a.mask_sample)
                     if mask_loss is not None:
                         loss = loss + a.mask_weight * mask_loss
+                resid_loss = None
+                resid_fg = None
+                if a.resid_distill_weight > 0 and kind == "prefix" and step >= a.resid_start_step:
+                    n_ctx_s = int(ctx.shape[1]) // enc.tokens_per_slot
+                    pseudo_lab, resid_fg = compute_residual_pseudo_labels(
+                        z, h, pred, enc, motor, n_ctx_s,
+                        z_thresh=a.resid_z_thresh, cos_thresh=a.resid_cos_thresh,
+                    )
+                    e_res = F.normalize(head(z.float()), dim=-1)
+                    resid_loss = supcon(e_res, pseudo_lab, a.mask_tau, a.mask_tokens,
+                                        slot=ctx // enc.tokens_per_slot, negatives="slot", sample_mode="fg")
+                    if resid_loss is not None:
+                        loss = loss + a.resid_distill_weight * resid_loss
             if not torch.isfinite(loss):
                 raise FloatingPointError(f"non-finite loss at step {step}")
             opt.zero_grad(set_to_none=True)
@@ -712,6 +836,12 @@ def main():
                 torch._foreach_add_(list(tgt.parameters()), list(enc.parameters()), alpha=1 - m)
         step += 1
         extra = ((f"pool_{kind}", float(pool_loss)),) if a.pool_weight else ()
+        if sigreg_main is not None:
+            extra += (("sigreg_main", float(sigreg_main)),)
+        if resid_fg is not None:
+            extra += (("resid_fg", float(resid_fg)),)
+        if resid_loss is not None:
+            extra += (("resid_loss", float(resid_loss)),)
         if roll_loss is not None:
             extra += (("roll_loss", float(roll_loss)),)
         if changed_frac is not None:

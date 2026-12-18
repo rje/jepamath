@@ -8,6 +8,7 @@ backend runs `physics.preroll` seconds of unrendered settling before it).
 from __future__ import annotations
 
 import json
+import math
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -54,10 +55,58 @@ class Screen(_Strict):
     color: RGBA
 
 
+class CameraMotion(_Strict):
+    """Smooth continuous camera orbit/elevation/zoom over the clip (C10-Move)."""
+
+    az_amp_deg: float = 0.0
+    el_amp_deg: float = 0.0
+    zoom_amp: float = 0.0
+    freq_hz: float = 0.16
+    phase_az: float = 0.0
+    phase_el: float = 0.0
+    phase_zoom: float = 0.0
+
+
 class Camera(_Strict):
     pos: Vec3
     lookat: Vec3
     fovy: float  # degrees
+    motion: CameraMotion | None = None
+
+
+def camera_pos_at(cam: Camera, t: float) -> Vec3:
+    """Deterministic camera position at time t (seconds) under optional smooth spherical motion."""
+    m = cam.motion
+    if m is None or (m.az_amp_deg == 0.0 and m.el_amp_deg == 0.0 and m.zoom_amp == 0.0):
+        return cam.pos
+    dx = cam.pos[0] - cam.lookat[0]
+    dy = cam.pos[1] - cam.lookat[1]
+    dz = cam.pos[2] - cam.lookat[2]
+    r = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if r < 1e-6:
+        return cam.pos
+    az = math.atan2(dy, dx)
+    el = math.asin(max(-1.0, min(1.0, dz / r)))
+    w = 2.0 * math.pi * m.freq_hz * float(t)
+    az2 = az + math.radians(m.az_amp_deg) * math.sin(w + m.phase_az)
+    el2 = max(math.radians(18.0), min(math.radians(78.0), el + math.radians(m.el_amp_deg) * math.sin(w + m.phase_el)))
+    r2 = max(0.35, r * (1.0 + m.zoom_amp * math.sin(w + m.phase_zoom)))
+    ce = math.cos(el2)
+    return (
+        float(cam.lookat[0] + r2 * ce * math.cos(az2)),
+        float(cam.lookat[1] + r2 * ce * math.sin(az2)),
+        float(cam.lookat[2] + r2 * math.sin(el2)),
+    )
+
+
+class Distractor(_Strict):
+    """Static visual clutter geom on the tabletop outside both trays (never counted)."""
+
+    shape: Shape
+    size: tuple[float, ...]
+    pos: Vec3
+    quat: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0)
+    color: RGBA
 
 
 class Light(_Strict):
@@ -77,6 +126,10 @@ class Scene(_Strict):
     screen: Screen
     camera: Camera
     lights: list[Light]
+    table_texture: Literal["flat", "checker"] = "flat"
+    table_color2: RGBA | None = None
+    table_texrepeat: Vec2 = (12.0, 12.0)
+    distractors: list[Distractor] = []
 
 
 class ObjectSpec(_Strict):

@@ -102,13 +102,18 @@ class Encoder(nn.Module):
 
 
 class Predictor(nn.Module):
-    def __init__(self, enc: Encoder, dim=256, depth=4, heads=8, num_actions: int = 0):
+    def __init__(self, enc: Encoder, dim=256, depth=4, heads=8, num_actions: int = 0, motor_dim: int = 0):
         super().__init__()
         self.num_actions = int(num_actions)
+        self.motor_dim = int(motor_dim)
+        self.tokens_per_slot = enc.tokens_per_slot
+        self.slots = enc.slots
         self.inp = nn.Linear(enc.dim, dim)
         self.mask_token = nn.Parameter(torch.zeros(1, 1, dim))
         if self.num_actions > 0:
             self.act_embed = nn.Embedding(self.num_actions, dim)
+        if self.motor_dim > 0:
+            self.motor_mlp = nn.Sequential(nn.Linear(self.motor_dim, dim), nn.GELU(), nn.Linear(dim, dim))
         self.register_buffer("pos", sincos_3d(enc.slots, enc.grid, enc.grid, dim), persistent=False)
         self.blocks = nn.ModuleList(Block(dim, heads) for _ in range(depth))
         self.norm = nn.LayerNorm(dim)
@@ -118,8 +123,11 @@ class Predictor(nn.Module):
         if self.num_actions > 0:
             # Zero-init preserves step-0 predictions when warm-starting from num_actions=0 checkpoints
             nn.init.zeros_(self.act_embed.weight)
+        if self.motor_dim > 0:
+            nn.init.zeros_(self.motor_mlp[2].weight)
+            nn.init.zeros_(self.motor_mlp[2].bias)
 
-    def forward(self, z, ctx_idx, tgt_idx, act: torch.Tensor | None = None):
+    def forward(self, z, ctx_idx, tgt_idx, act: torch.Tensor | None = None, motor: torch.Tensor | None = None):
         """z [B, Nc, enc_dim] encodings of tokens ctx_idx [B, Nc]; returns predictions [B, Nt, enc_dim] for tgt_idx."""
         x = self.inp(z) + self.pos[ctx_idx]
         m = self.mask_token + self.pos[tgt_idx]
@@ -129,6 +137,15 @@ class Predictor(nn.Module):
             a_emb = self.act_embed(act).unsqueeze(1)  # [B, 1, dim]
             x = x + a_emb
             m = m + a_emb
+        if self.motor_dim > 0:
+            if motor is None:
+                motor = torch.zeros((z.shape[0], self.slots, self.motor_dim), dtype=z.dtype, device=z.device)
+            m_emb = self.motor_mlp(motor.to(dtype=x.dtype))  # [B, S, dim]
+            d = m_emb.shape[-1]
+            ctx_s = (ctx_idx // self.tokens_per_slot).clamp(max=m_emb.shape[1] - 1)
+            tgt_s = (tgt_idx // self.tokens_per_slot).clamp(max=m_emb.shape[1] - 1)
+            x = x + torch.gather(m_emb, 1, ctx_s.unsqueeze(-1).expand(-1, -1, d))
+            m = m.expand(z.shape[0], -1, -1) + torch.gather(m_emb, 1, tgt_s.unsqueeze(-1).expand(-1, -1, d))
         h = torch.cat([x, m.expand(z.shape[0], -1, -1)], 1)
         for b in self.blocks:
             h = b(h)

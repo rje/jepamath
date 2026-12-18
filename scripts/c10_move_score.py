@@ -160,12 +160,14 @@ def main():
     ap.add_argument("--run", action="append", default=[])
     ap.add_argument("--weights", action="append", default=[])
     ap.add_argument("--name", action="append", default=[])
-    ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    ap.add_argument("--device", default="")
     ap.add_argument("--boot", type=int, default=10_000)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--audit-only", action="store_true")
     ap.add_argument("--zero-motor", action="store_true", help="ablate motor telemetry at eval time (pass zeros)")
     a = ap.parse_args()
+    if not a.device:
+        a.device = "cuda" if torch.cuda.is_available() else "cpu"
 
     if not a.audit_only and not (len(a.run) == len(a.weights) == len(a.name)):
         raise SystemExit("--run/--weights/--name must pair up")

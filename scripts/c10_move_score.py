@@ -26,11 +26,29 @@ sys.path.insert(0, HERE)
 
 from c9_score import SCALARS, final_objects  # noqa: E402
 from c10_score import ENDPOINTS, bootstrap, edges, scene_info  # noqa: E402
-from jepagen.c10_move import TUBELET, mask_hopper_moving  # noqa: E402
 from jepatrain.model import Encoder, Predictor  # noqa: E402
 from locate_surprise import MEAN, STD  # noqa: E402
 from p1_count_probe import ridge_cv  # noqa: E402
 from p2_controls import pixel_feat  # noqa: E402
+
+TUBELET = 4
+
+
+def mask_hopper_moving(frames: np.ndarray, hopper_px_frames: np.ndarray, hopper_ring_frames: np.ndarray, ctx: int) -> np.ndarray:
+    """Replace moving hopper region in context frames [:ctx] with per-frame ring median color."""
+    out = frames.copy()
+    if out.ndim == 4:
+        for t in range(ctx):
+            m, r = hopper_px_frames[t], hopper_ring_frames[t]
+            if m.any() and r.any():
+                out[t, m] = np.median(out[t, r], axis=0).astype(np.uint8)
+        return out
+    for t in range(ctx):
+        m, r = hopper_px_frames[t], hopper_ring_frames[t]
+        if m.any() and r.any():
+            fill = np.median(out[:, t, r], axis=1).astype(np.uint8)
+            out[:, t, m] = fill[:, None, :]
+    return out
 
 
 def load_c10_move_model(run_dir: str, weights_name: str, device: str = "cuda"):
@@ -141,6 +159,7 @@ def main():
     ap.add_argument("--boot", type=int, default=10_000)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--audit-only", action="store_true")
+    ap.add_argument("--zero-motor", action="store_true", help="ablate motor telemetry at eval time (pass zeros)")
     a = ap.parse_args()
 
     if not a.audit_only and not (len(a.run) == len(a.weights) == len(a.name)):
@@ -193,7 +212,8 @@ def main():
 
             def _mod_fn(r, z, _enc=enc, _pred=pred):
                 m = mask_hopper_moving(z["frames"], z["hopper_px_frames"], z["hopper_ring_frames"], r["ctx"])
-                return predict_post_box_feats(m, z["motor"], r["ctx"], r["first_post_slot"],
+                mot = None if a.zero_motor else z["motor"]
+                return predict_post_box_feats(m, mot, r["ctx"], r["first_post_slot"],
                                               z["box_tokens_slots"].astype(bool), _enc, _pred, a.device)
 
             Xf, yf, gf = _collect_feature_matrix(a.fit_dir, fit_recs, fit_infos, _mod_fn)

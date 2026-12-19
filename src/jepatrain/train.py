@@ -264,13 +264,17 @@ def compute_ls_pseudo_labels(
     max_fg: float = 0.08,
     cos_thr: float = 0.40,
     max_clusters: int = 16,
+    grid: int = 0,
+    r0: float = 0.0,
+    v_t: float = 0.0,
 ) -> tuple[torch.Tensor, float, float]:
-    """D4 Self-Supervised Low-Rank + Sparse (L+S) latent instance discovery (zero labels, zero fixed slots).
+    """D4/D5 Self-Supervised Low-Rank + Sparse (L+S) latent instance discovery (zero labels, zero fixed slots).
 
     In moving-camera scenes with textured backgrounds, the scene background spans a low-rank subspace `L` of
     the EMA target encoder's tokens `h_raw [B, N, D]`, while discrete objects (moving or stationary) emerge as
     sparse residual outliers `S = hc - L`. Adaptive MAD thresholding isolates sparse foreground tokens, and
-    greedy highest-residual-seeded cosine-prototype clustering on `S` dynamically splits distinct instances
+    greedy highest-residual-seeded cosine-prototype clustering on `S` (with optional spatiotemporal cone
+    constraint `dsp <= r0 + v_t * |dt|` when `grid > 0 and r0 > 0`) dynamically splits distinct instances
     without a fixed slot cap. Returns `(labels [B, N] long, fg_frac, mean_n_clusters)`.
     """
     with torch.no_grad(), torch.autocast(device_type=h_raw.device.type, enabled=False):
@@ -326,6 +330,8 @@ def compute_ls_pseudo_labels(
 
         offset = 0
         n_cls_list = []
+        use_sp = grid > 0 and r0 > 0.0
+        G_cell = grid * grid if use_sp else 1
         for b in range(B):
             m = int(counts[b].item())
             if m < 2:
@@ -338,6 +344,16 @@ def compute_ls_pseudo_labels(
             offset += m
 
             sim = sf @ sf.T                                           # [m, m]
+            if use_sp:
+                tb = (tok_idx // G_cell).float()
+                rem = tok_idx % G_cell
+                yb = (rem // grid).float()
+                xb = (rem % grid).float()
+                dt = (tb[:, None] - tb[None, :]).abs()
+                dsp = torch.sqrt((yb[:, None] - yb[None, :]).pow(2) + (xb[:, None] - xb[None, :]).pow(2) + 1e-8)
+                sp_ok = dsp <= (r0 + v_t * dt)
+            else:
+                sp_ok = None
             assigned = torch.zeros(m, dtype=torch.long)
             unassigned = torch.ones(m, dtype=torch.bool)
             cid = 0
@@ -346,8 +362,14 @@ def compute_ls_pseudo_labels(
                     break
                 seed = int(ef.masked_fill(~unassigned, -1.0).argmax().item())
                 nbrs = unassigned & (sim[seed] >= cos_thr)
+                if sp_ok is not None:
+                    nbrs = nbrs & sp_ok[seed]
+                if not nbrs.any():
+                    nbrs[seed] = True
                 proto = F.normalize(sf[nbrs].mean(dim=0, keepdim=True), dim=-1)
                 mem = unassigned & ((sf @ proto.T).squeeze(-1) >= cos_thr)
+                if sp_ok is not None:
+                    mem = mem & sp_ok[seed]
                 if not mem.any():
                     mem[seed] = True
                 cid += 1
@@ -697,6 +719,12 @@ def main():
                     help="minimum per-clip foreground token fraction clamp in D4 L+S")
     ap.add_argument("--ls-max-fg", type=float, default=0.08,
                     help="maximum per-clip foreground token fraction clamp in D4 L+S")
+    ap.add_argument("--ls-teacher", default=None,
+                    help="D5 optional frozen label-free teacher weights_*.pt for stationary L+S distillation")
+    ap.add_argument("--ls-r0", type=float, default=0.0,
+                    help="D5 same-slot spatial radius (in tokens) for L+S clustering (0 = disabled)")
+    ap.add_argument("--ls-vt", type=float, default=0.0,
+                    help="D5 per-slot motion slack (tokens/slot) for L+S clustering")
     ap.add_argument("--rollout-prob", type=float, default=0.0,
                     help="fraction of prefix steps that also unroll multi-step continuous latent rollout loss")
     ap.add_argument("--rollout-steps", type=int, default=3,
@@ -757,6 +785,13 @@ def main():
     pred = Predictor(enc, dim=a.pred_dim, depth=a.pred_depth, heads=a.pred_dim // 32,
                      num_actions=a.num_actions, motor_dim=a.motor_dim).to(dev)
     tgt = copy.deepcopy(enc).requires_grad_(False)
+    ls_teacher = None
+    if a.ls_teacher:
+        t_ck = torch.load(a.ls_teacher, map_location="cpu", weights_only=True)
+        ls_teacher = Encoder(img=a.res, patch=a.patch, dim=a.dim, depth=a.depth, heads=a.dim // 64).to(dev)
+        ls_teacher.load_state_dict(t_ck["tgt"] if "tgt" in t_ck else t_ck["enc"])
+        ls_teacher.eval().requires_grad_(False)
+        print(f"[train] loaded frozen L+S teacher from {a.ls_teacher}", flush=True)
     if a.mask_head == "mlp":
         head = torch.nn.Sequential(torch.nn.Linear(a.dim, a.dim), torch.nn.GELU(), torch.nn.Linear(a.dim, 64)).to(dev)
     elif a.mask_head == "linear":
@@ -1024,9 +1059,15 @@ def main():
                 ls_fg = None
                 ls_ncls = None
                 if a.ls_weight > 0 and step >= a.ls_start:
+                    if ls_teacher is not None:
+                        with torch.no_grad():
+                            h_ls = ls_teacher(x).float()
+                    else:
+                        h_ls = h_raw
                     ls_all, ls_fg, ls_ncls = compute_ls_pseudo_labels(
-                        h_raw, rank=a.ls_rank, z_mad=a.ls_z_mad,
+                        h_ls, rank=a.ls_rank, z_mad=a.ls_z_mad,
                         min_fg=a.ls_min_fg, max_fg=a.ls_max_fg, cos_thr=a.ls_cos_thr,
+                        grid=enc.grid if a.ls_r0 > 0 else 0, r0=a.ls_r0, v_t=a.ls_vt,
                     )
                     ls_lab = torch.gather(ls_all, 1, ctx)
                     e_ls = F.normalize(head(z.float()), dim=-1)

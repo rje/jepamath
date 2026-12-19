@@ -143,6 +143,19 @@ def test_d4_ls_pseudo_labels_and_supcon():
     assert int(c1[0]) == int(c1[-1]) and int(c2[0]) == int(c2[-1])
     assert int(c1[0]) != int(c2[0])
 
+    # Spatiotemporal cone splits two identical-appearance objects located far apart on a 16x16 grid
+    h_clone = torch.bmm(U, V) + 0.05 * torch.randn(B, N, D)  # N=512 = 2 slots x 16x16
+    # Object A at (y=2, x=2..4) and identical Object B at (y=13, x=12..14) across both slots
+    for s in range(2):
+        h_clone[:, s * 256 + 2 * 16 + 2 : s * 256 + 2 * 16 + 5] += obj1
+        h_clone[:, s * 256 + 13 * 16 + 12 : s * 256 + 13 * 16 + 15] += obj1
+    lab_sp, _, ncls_sp = compute_ls_pseudo_labels(
+        h_clone, rank=8, z_mad=3.5, min_fg=0.02, max_fg=0.08, cos_thr=0.25, grid=16, r0=2.2, v_t=0.5,
+    )
+    a_id = int(lab_sp[0, 2 * 16 + 2])
+    b_id = int(lab_sp[0, 13 * 16 + 12])
+    assert a_id > 0 and b_id > 0 and a_id != b_id and ncls_sp >= 2.0
+
     # SupCon loss + gradient flow with clip negatives & fg sampling
     z = torch.randn(B, N, D, requires_grad=True)
     e = F.normalize(z, dim=-1)

@@ -277,25 +277,25 @@ def compute_ls_pseudo_labels(
     constraint `dsp <= r0 + v_t * |dt|` when `grid > 0 and r0 > 0`) dynamically splits distinct instances
     without a fixed slot cap. Returns `(labels [B, N] long, fg_frac, mean_n_clusters)`.
     """
+    import numpy as np
+
     with torch.no_grad(), torch.autocast(device_type=h_raw.device.type, enabled=False):
         B, N, D = h_raw.shape
         dev = h_raw.device
         hc = h_raw.float() - h_raw.float().mean(dim=1, keepdim=True)
         k = min(int(rank), D - 1, N - 1)
-        # Fast randomized subspace iteration (3 power iters, pure cuBLAS on GPU + tiny [B, q, q] eigh on CPU)
-        # Avoids cuSOLVER batched [B, 384, 384] eigh stall (~650ms -> ~1.5ms on RTX 5090)
+        # Fast GPU Cholesky-QR randomized subspace iteration (2 power iters, 100% GPU cuBLAS, single 16x16 eigh)
         q = min(D, k + 8)
         gen = torch.Generator(device=dev).manual_seed(0)
         Q = torch.randn(B, D, q, device=dev, dtype=torch.float32, generator=gen)
-        eye_q = torch.eye(q, dtype=torch.float32).unsqueeze(0)
-        for _ in range(3):
+        eye_q = torch.eye(q, device=dev, dtype=torch.float32).unsqueeze(0)
+        for _ in range(2):
             Y = torch.bmm(hc, Q)                                      # [B, N, q]
             Z = torch.bmm(hc.transpose(1, 2), Y)                      # [B, D, q]
-            G = torch.bmm(Z.transpose(1, 2), Z).cpu()                 # [B, q, q]
+            G = torch.bmm(Z.transpose(1, 2), Z)                       # [B, q, q]
             scale = G.diagonal(dim1=-2, dim2=-1).mean(dim=-1, keepdim=True).unsqueeze(-1).clamp(min=1e-6)
-            ev_g, U_g = torch.linalg.eigh(G / scale + 1e-6 * eye_q)
-            inv_sqrt = torch.bmm(U_g * ev_g.clamp(min=1e-6).rsqrt().unsqueeze(1), U_g.transpose(1, 2))
-            Q = torch.bmm(Z / scale.sqrt().to(dev), inv_sqrt.to(dev)) # [B, D, q]
+            L = torch.linalg.cholesky(G / scale + 1e-5 * eye_q)
+            Q = torch.linalg.solve_triangular(L, (Z / scale.sqrt()).transpose(1, 2), upper=False).transpose(1, 2)
         B_mat = torch.bmm(hc, Q)                                      # [B, N, q]
         C_small = torch.bmm(B_mat.transpose(1, 2), B_mat).cpu()       # [B, q, q]
         _, eig_s = torch.linalg.eigh(C_small)                         # ascending
@@ -311,83 +311,76 @@ def compute_ls_pseudo_labels(
         thr = thr_mad.clamp(min=thr_lo, max=thr_hi)
         fg = err >= thr                                               # [B, N]
 
-        # Move only sparse foreground vectors (<= max_fg * N per clip) to CPU in one sync for fast clustering
+        # Pack ONLY sparse foreground tokens in a single GPU->CPU sync; cluster in lightweight 1D NumPy
         S_norm = F.normalize(S, dim=-1)
-        fg_cpu = fg.cpu()
-        err_cpu = err.cpu()
-        # Gather max M across batch in a single GPU->CPU transfer
-        counts = fg_cpu.sum(dim=1)
-        max_m = int(counts.max().item())
-        labels_cpu = torch.zeros((B, N), dtype=torch.long)
-        if max_m < 2:
-            return labels_cpu.to(dev), 0.0, 0.0
+        counts_np = fg.sum(dim=1).cpu().numpy()
+        labels_np = np.zeros((B, N), dtype=np.int64)
+        if int(counts_np.max()) < 2:
+            return torch.from_numpy(labels_np).to(dev), 0.0, 0.0
 
-        # Pack sparse foreground indices to avoid moving full [B, N, D] to CPU
         flat_fg = fg.reshape(-1)
-        sf_all = S_norm.reshape(-1, D)[flat_fg].cpu()
-        ef_all = err.reshape(-1)[flat_fg].cpu()
-        idx_all = torch.nonzero(fg_cpu, as_tuple=False)               # [total_fg, 2] -> (b, n)
+        sf_all = S_norm.reshape(-1, D)[flat_fg].cpu().numpy()
+        ef_all = err.reshape(-1)[flat_fg].cpu().numpy()
+        tok_all = torch.nonzero(fg, as_tuple=False)[:, 1].cpu().numpy()
 
         offset = 0
         n_cls_list = []
         use_sp = grid > 0 and r0 > 0.0
         G_cell = grid * grid if use_sp else 1
         for b in range(B):
-            m = int(counts[b].item())
+            m = int(counts_np[b])
             if m < 2:
                 offset += m
                 n_cls_list.append(0)
                 continue
             sf = sf_all[offset : offset + m]                          # [m, D]
             ef = ef_all[offset : offset + m]                          # [m]
-            tok_idx = idx_all[offset : offset + m, 1]                 # [m]
+            tok_idx = tok_all[offset : offset + m]                    # [m]
             offset += m
 
-            sim = sf @ sf.T                                           # [m, m]
             if use_sp:
-                tb = (tok_idx // G_cell).float()
+                tb = (tok_idx // G_cell).astype(np.float32)
                 rem = tok_idx % G_cell
-                yb = (rem // grid).float()
-                xb = (rem % grid).float()
-                dt = (tb[:, None] - tb[None, :]).abs()
-                dsp = torch.sqrt((yb[:, None] - yb[None, :]).pow(2) + (xb[:, None] - xb[None, :]).pow(2) + 1e-8)
-                sp_ok = dsp <= (r0 + v_t * dt)
-            else:
-                sp_ok = None
-            assigned = torch.zeros(m, dtype=torch.long)
-            unassigned = torch.ones(m, dtype=torch.bool)
+                yb = (rem // grid).astype(np.float32)
+                xb = (rem % grid).astype(np.float32)
+            assigned = np.zeros(m, dtype=np.int64)
+            unassigned = np.ones(m, dtype=bool)
             cid = 0
             for _ in range(max_clusters):
                 if not unassigned.any():
                     break
-                seed = int(ef.masked_fill(~unassigned, -1.0).argmax().item())
-                nbrs = unassigned & (sim[seed] >= cos_thr)
-                if sp_ok is not None:
-                    nbrs = nbrs & sp_ok[seed]
+                seed = int(np.argmax(np.where(unassigned, ef, -1.0)))
+                nbrs = unassigned & ((sf @ sf[seed]) >= cos_thr)
+                if use_sp:
+                    sp_ok = np.hypot(yb - yb[seed], xb - xb[seed]) <= (r0 + v_t * np.abs(tb - tb[seed]))
+                    nbrs = nbrs & sp_ok
                 if not nbrs.any():
                     nbrs[seed] = True
-                proto = F.normalize(sf[nbrs].mean(dim=0, keepdim=True), dim=-1)
-                mem = unassigned & ((sf @ proto.T).squeeze(-1) >= cos_thr)
-                if sp_ok is not None:
-                    mem = mem & sp_ok[seed]
+                proto = sf[nbrs].mean(axis=0)
+                pn = float(np.linalg.norm(proto))
+                if pn > 1e-8:
+                    proto = proto / pn
+                mem = unassigned & ((sf @ proto) >= cos_thr)
+                if use_sp:
+                    mem = mem & sp_ok
                 if not mem.any():
                     mem[seed] = True
                 cid += 1
                 assigned[mem] = cid
-                unassigned = unassigned & ~mem
+                unassigned &= ~mem
             if cid > 0:
-                cnts = torch.bincount(assigned, minlength=cid + 1)
+                cnts = np.bincount(assigned, minlength=cid + 1)
                 valid = cnts >= 2
                 valid[0] = False
-                n_cls_list.append(int(valid.sum().item()))
-                assigned = torch.where(valid[assigned], assigned, torch.zeros_like(assigned))
+                n_cls_list.append(int(valid.sum()))
+                assigned = np.where(valid[assigned], assigned, 0)
             else:
                 n_cls_list.append(0)
-            labels_cpu[b, tok_idx] = assigned
+            labels_np[b, tok_idx] = assigned
 
-        fg_frac = float((labels_cpu > 0).float().mean().item())
+        fg_frac = float((labels_np > 0).mean())
         mean_ncls = float(sum(n_cls_list) / max(1, len(n_cls_list)))
-        return labels_cpu.to(dev), fg_frac, mean_ncls
+        return torch.from_numpy(labels_np).to(dev), fg_frac, mean_ncls
 
 
 def compute_pool_loss(p: torch.Tensor, ht: torch.Tensor, B: int, S_t: int, pg: int, grid: int, dist) -> torch.Tensor:

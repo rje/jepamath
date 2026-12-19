@@ -12,7 +12,13 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
 from jepatrain.model import Encoder, LatentSlotHead, Predictor  # noqa: E402
-from jepatrain.train import compute_residual_pseudo_labels, sigreg_cov_loss, slot_masks_to_pseudo_labels, supcon  # noqa: E402
+from jepatrain.train import (  # noqa: E402
+    compute_ls_pseudo_labels,
+    compute_residual_pseudo_labels,
+    sigreg_cov_loss,
+    slot_masks_to_pseudo_labels,
+    supcon,
+)
 
 
 def test_motor_predictor_zero_init_and_gradient_flow():
@@ -108,3 +114,39 @@ def test_d3_latent_slot_head_and_pseudo_labels():
     recon_loss.backward()
     assert z.grad is not None and float(z.grad.abs().max()) > 0.0
     assert sh.trans_mlp[1].weight.grad is not None
+
+
+def test_d4_ls_pseudo_labels_and_supcon():
+    torch.manual_seed(3)
+    B, N, D = 2, 512, 64
+    # Strong rank-8 background subspace spanning dims 0..15 + tiny noise
+    U = torch.randn(B, N, 8)
+    V = torch.zeros(B, 8, D)
+    V[:, :, :16] = torch.randn(B, 8, 16) * 2.0
+    h = torch.bmm(U, V) + 0.05 * torch.randn(B, N, D)
+    # Plant two compact orthogonal objects (10 tokens each) in dims orthogonal to the rank-8 background
+    obj1 = torch.zeros(D); obj1[16:24] = 3.0
+    obj2 = torch.zeros(D); obj2[24:32] = 3.0
+    h[:, 10:20] = h[:, 10:20] + obj1
+    h[:, 100:110] = h[:, 100:110] + obj2
+
+    lab, fg_frac, mean_ncls = compute_ls_pseudo_labels(
+        h, rank=8, z_mad=4.0, min_fg=0.02, max_fg=0.08, cos_thr=0.40
+    )
+    assert lab.shape == (B, N)
+    assert 0.02 <= fg_frac <= 0.08
+    assert mean_ncls >= 2.0
+    # Both planted objects should be detected with distinct non-zero cluster IDs
+    c1 = lab[0, 10:20]
+    c2 = lab[0, 100:110]
+    assert (c1 > 0).all() and (c2 > 0).all()
+    assert int(c1[0]) == int(c1[-1]) and int(c2[0]) == int(c2[-1])
+    assert int(c1[0]) != int(c2[0])
+
+    # SupCon loss + gradient flow with clip negatives & fg sampling
+    z = torch.randn(B, N, D, requires_grad=True)
+    e = F.normalize(z, dim=-1)
+    loss = supcon(e, lab, tau=0.1, k=128, slot=None, negatives="clean", sample_mode="fg")
+    assert loss is not None and torch.isfinite(loss)
+    loss.backward()
+    assert z.grad is not None and float(z.grad.abs().max()) > 0.0

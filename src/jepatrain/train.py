@@ -256,6 +256,103 @@ def slot_masks_to_pseudo_labels(
         return lab.flatten(1), fg_frac
 
 
+def compute_ls_pseudo_labels(
+    h_raw: torch.Tensor,
+    rank: int = 8,
+    z_mad: float = 4.0,
+    min_fg: float = 0.02,
+    max_fg: float = 0.08,
+    cos_thr: float = 0.40,
+    max_clusters: int = 16,
+) -> tuple[torch.Tensor, float, float]:
+    """D4 Self-Supervised Low-Rank + Sparse (L+S) latent instance discovery (zero labels, zero fixed slots).
+
+    In moving-camera scenes with textured backgrounds, the scene background spans a low-rank subspace `L` of
+    the EMA target encoder's tokens `h_raw [B, N, D]`, while discrete objects (moving or stationary) emerge as
+    sparse residual outliers `S = hc - L`. Adaptive MAD thresholding isolates sparse foreground tokens, and
+    greedy highest-residual-seeded cosine-prototype clustering on `S` dynamically splits distinct instances
+    without a fixed slot cap. Returns `(labels [B, N] long, fg_frac, mean_n_clusters)`.
+    """
+    with torch.no_grad():
+        B, N, D = h_raw.shape
+        dev = h_raw.device
+        hc = h_raw.float() - h_raw.float().mean(dim=1, keepdim=True)
+        k = min(int(rank), D - 1, N - 1)
+        cov = torch.bmm(hc.transpose(1, 2), hc)                       # [B, D, D]
+        _, eigvecs = torch.linalg.eigh(cov)                           # ascending eigenvalues
+        Vk = eigvecs[:, :, -k:]                                       # [B, D, k]
+        S = hc - torch.bmm(torch.bmm(hc, Vk), Vk.transpose(1, 2))    # [B, N, D]
+        err = S.norm(dim=-1)                                          # [B, N]
+
+        med = err.median(dim=1, keepdim=True).values
+        mad = (err - med).abs().median(dim=1, keepdim=True).values.clamp(min=1e-6)
+        thr_mad = med + z_mad * mad
+        thr_lo = torch.quantile(err, 1.0 - max_fg, dim=1, keepdim=True)
+        thr_hi = torch.quantile(err, 1.0 - min_fg, dim=1, keepdim=True)
+        thr = thr_mad.clamp(min=thr_lo, max=thr_hi)
+        fg = err >= thr                                               # [B, N]
+
+        # Move only sparse foreground vectors (<= max_fg * N per clip) to CPU in one sync for fast clustering
+        S_norm = F.normalize(S, dim=-1)
+        fg_cpu = fg.cpu()
+        err_cpu = err.cpu()
+        # Gather max M across batch in a single GPU->CPU transfer
+        counts = fg_cpu.sum(dim=1)
+        max_m = int(counts.max().item())
+        labels_cpu = torch.zeros((B, N), dtype=torch.long)
+        if max_m < 2:
+            return labels_cpu.to(dev), 0.0, 0.0
+
+        # Pack sparse foreground indices to avoid moving full [B, N, D] to CPU
+        flat_fg = fg.reshape(-1)
+        sf_all = S_norm.reshape(-1, D)[flat_fg].cpu()
+        ef_all = err.reshape(-1)[flat_fg].cpu()
+        idx_all = torch.nonzero(fg_cpu, as_tuple=False)               # [total_fg, 2] -> (b, n)
+
+        offset = 0
+        n_cls_list = []
+        for b in range(B):
+            m = int(counts[b].item())
+            if m < 2:
+                offset += m
+                n_cls_list.append(0)
+                continue
+            sf = sf_all[offset : offset + m]                          # [m, D]
+            ef = ef_all[offset : offset + m]                          # [m]
+            tok_idx = idx_all[offset : offset + m, 1]                 # [m]
+            offset += m
+
+            sim = sf @ sf.T                                           # [m, m]
+            assigned = torch.zeros(m, dtype=torch.long)
+            unassigned = torch.ones(m, dtype=torch.bool)
+            cid = 0
+            for _ in range(max_clusters):
+                if not unassigned.any():
+                    break
+                seed = int(ef.masked_fill(~unassigned, -1.0).argmax().item())
+                nbrs = unassigned & (sim[seed] >= cos_thr)
+                proto = F.normalize(sf[nbrs].mean(dim=0, keepdim=True), dim=-1)
+                mem = unassigned & ((sf @ proto.T).squeeze(-1) >= cos_thr)
+                if not mem.any():
+                    mem[seed] = True
+                cid += 1
+                assigned[mem] = cid
+                unassigned = unassigned & ~mem
+            if cid > 0:
+                cnts = torch.bincount(assigned, minlength=cid + 1)
+                valid = cnts >= 2
+                valid[0] = False
+                n_cls_list.append(int(valid.sum().item()))
+                assigned = torch.where(valid[assigned], assigned, torch.zeros_like(assigned))
+            else:
+                n_cls_list.append(0)
+            labels_cpu[b, tok_idx] = assigned
+
+        fg_frac = float((labels_cpu > 0).float().mean().item())
+        mean_ncls = float(sum(n_cls_list) / max(1, len(n_cls_list)))
+        return labels_cpu.to(dev), fg_frac, mean_ncls
+
+
 def compute_pool_loss(p: torch.Tensor, ht: torch.Tensor, B: int, S_t: int, pg: int, grid: int, dist) -> torch.Tensor:
     pp, hp = (v.view(B, S_t, -1, v.shape[-1]).mean(2) for v in (p, ht))
     pool_loss = dist(pp - hp).mean()
@@ -571,6 +668,20 @@ def main():
                     help="D3 self-distillation SupCon weight using compact slot assignments (0 = disabled)")
     ap.add_argument("--slot-supcon-start", type=int, default=5000,
                     help="step to start D3 slot-guided SupCon self-distillation after slots stabilize")
+    ap.add_argument("--ls-weight", type=float, default=0.0,
+                    help="D4 Low-Rank + Sparse (L+S) EMA-subspace self-distillation SupCon weight (0 = disabled)")
+    ap.add_argument("--ls-start", type=int, default=5000,
+                    help="step to start D4 L+S self-distillation after low-rank background stabilizes")
+    ap.add_argument("--ls-rank", type=int, default=8,
+                    help="low-rank background subspace rank k for D4 L+S decomposition")
+    ap.add_argument("--ls-z-mad", type=float, default=4.0,
+                    help="robust MAD multiplier for adaptive sparse foreground detection in D4 L+S")
+    ap.add_argument("--ls-cos-thr", type=float, default=0.40,
+                    help="cosine similarity threshold on sparse residual S for dynamic instance clustering in D4")
+    ap.add_argument("--ls-min-fg", type=float, default=0.02,
+                    help="minimum per-clip foreground token fraction clamp in D4 L+S")
+    ap.add_argument("--ls-max-fg", type=float, default=0.08,
+                    help="maximum per-clip foreground token fraction clamp in D4 L+S")
     ap.add_argument("--rollout-prob", type=float, default=0.0,
                     help="fraction of prefix steps that also unroll multi-step continuous latent rollout loss")
     ap.add_argument("--rollout-steps", type=int, default=3,
@@ -637,7 +748,7 @@ def main():
         head = torch.nn.Linear(a.dim, 64).to(dev)
     else:
         head = torch.nn.Identity()
-    has_head = (bool(a.mask_weight) or bool(a.resid_distill_weight) or bool(a.slot_supcon_weight)) and a.mask_head != "none"
+    has_head = (bool(a.mask_weight) or bool(a.resid_distill_weight) or bool(a.slot_supcon_weight) or bool(a.ls_weight)) and a.mask_head != "none"
     slot_head = (
         LatentSlotHead(a.dim, enc.grid, num_slots=a.num_slots, slot_dim=a.slot_dim, motor_dim=a.motor_dim).to(dev)
         if a.slot_weight > 0 else None
@@ -820,8 +931,8 @@ def main():
             x = (clips.permute(0, 4, 1, 2, 3).float() / 255 - mean) / std
             with torch.autocast("cuda", dtype=torch.bfloat16):
                 with torch.no_grad():
-                    h = tgt(x).float()
-                    h = F.layer_norm(h, (h.size(-1),))
+                    h_raw = tgt(x).float()
+                    h = F.layer_norm(h_raw, (h_raw.size(-1),))
                     ht = torch.gather(h, 1, tg[..., None].expand(-1, -1, h.shape[-1]))
                 z = enc(x, keep=ctx)
                 p = pred(z, ctx, tg, act=act, motor=motor).float()
@@ -894,6 +1005,21 @@ def main():
                                               slot=ctx // G_s, negatives="slot", sample_mode="fg")
                         if slot_sc_loss is not None:
                             loss = loss + a.slot_supcon_weight * slot_sc_loss
+                ls_loss = None
+                ls_fg = None
+                ls_ncls = None
+                if a.ls_weight > 0 and step >= a.ls_start:
+                    ls_all, ls_fg, ls_ncls = compute_ls_pseudo_labels(
+                        h_raw, rank=a.ls_rank, z_mad=a.ls_z_mad,
+                        min_fg=a.ls_min_fg, max_fg=a.ls_max_fg, cos_thr=a.ls_cos_thr,
+                    )
+                    ls_lab = torch.gather(ls_all, 1, ctx)
+                    e_ls = F.normalize(head(z.float()), dim=-1)
+                    ls_loss = supcon(e_ls, ls_lab, a.mask_tau, a.mask_tokens,
+                                     slot=None, negatives="clean", sample_mode="fg")
+                    if ls_loss is not None:
+                        ls_ramp = min(1.0, (step - a.ls_start + 1) / 1000.0)
+                        loss = loss + (a.ls_weight * ls_ramp) * ls_loss
             if not torch.isfinite(loss):
                 raise FloatingPointError(f"non-finite loss at step {step}")
             opt.zero_grad(set_to_none=True)
@@ -918,6 +1044,12 @@ def main():
             extra += (("slot_fg", float(slot_fg)),)
         if slot_sc_loss is not None:
             extra += (("slot_sc_loss", float(slot_sc_loss)),)
+        if ls_fg is not None:
+            extra += (("ls_fg", float(ls_fg)),)
+        if ls_ncls is not None:
+            extra += (("ls_ncls", float(ls_ncls)),)
+        if ls_loss is not None:
+            extra += (("ls_loss", float(ls_loss)),)
         if roll_loss is not None:
             extra += (("roll_loss", float(roll_loss)),)
         if changed_frac is not None:

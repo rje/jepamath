@@ -273,12 +273,12 @@ def compute_ls_pseudo_labels(
     greedy highest-residual-seeded cosine-prototype clustering on `S` dynamically splits distinct instances
     without a fixed slot cap. Returns `(labels [B, N] long, fg_frac, mean_n_clusters)`.
     """
-    with torch.no_grad():
+    with torch.no_grad(), torch.autocast(device_type=h_raw.device.type, enabled=False):
         B, N, D = h_raw.shape
         dev = h_raw.device
         hc = h_raw.float() - h_raw.float().mean(dim=1, keepdim=True)
         k = min(int(rank), D - 1, N - 1)
-        cov = torch.bmm(hc.transpose(1, 2), hc)                       # [B, D, D]
+        cov = torch.bmm(hc.transpose(1, 2), hc).float()               # [B, D, D]
         _, eigvecs = torch.linalg.eigh(cov)                           # ascending eigenvalues
         Vk = eigvecs[:, :, -k:]                                       # [B, D, k]
         S = hc - torch.bmm(torch.bmm(hc, Vk), Vk.transpose(1, 2))    # [B, N, D]

@@ -278,9 +278,24 @@ def compute_ls_pseudo_labels(
         dev = h_raw.device
         hc = h_raw.float() - h_raw.float().mean(dim=1, keepdim=True)
         k = min(int(rank), D - 1, N - 1)
-        cov = torch.bmm(hc.transpose(1, 2), hc).float()               # [B, D, D]
-        _, eigvecs = torch.linalg.eigh(cov)                           # ascending eigenvalues
-        Vk = eigvecs[:, :, -k:]                                       # [B, D, k]
+        # Fast randomized subspace iteration (3 power iters, pure cuBLAS on GPU + tiny [B, q, q] eigh on CPU)
+        # Avoids cuSOLVER batched [B, 384, 384] eigh stall (~650ms -> ~1.5ms on RTX 5090)
+        q = min(D, k + 8)
+        gen = torch.Generator(device=dev).manual_seed(0)
+        Q = torch.randn(B, D, q, device=dev, dtype=torch.float32, generator=gen)
+        eye_q = torch.eye(q, dtype=torch.float32).unsqueeze(0)
+        for _ in range(3):
+            Y = torch.bmm(hc, Q)                                      # [B, N, q]
+            Z = torch.bmm(hc.transpose(1, 2), Y)                      # [B, D, q]
+            G = torch.bmm(Z.transpose(1, 2), Z).cpu()                 # [B, q, q]
+            scale = G.diagonal(dim1=-2, dim2=-1).mean(dim=-1, keepdim=True).unsqueeze(-1).clamp(min=1e-6)
+            ev_g, U_g = torch.linalg.eigh(G / scale + 1e-6 * eye_q)
+            inv_sqrt = torch.bmm(U_g * ev_g.clamp(min=1e-6).rsqrt().unsqueeze(1), U_g.transpose(1, 2))
+            Q = torch.bmm(Z / scale.sqrt().to(dev), inv_sqrt.to(dev)) # [B, D, q]
+        B_mat = torch.bmm(hc, Q)                                      # [B, N, q]
+        C_small = torch.bmm(B_mat.transpose(1, 2), B_mat).cpu()       # [B, q, q]
+        _, eig_s = torch.linalg.eigh(C_small)                         # ascending
+        Vk = torch.bmm(Q, eig_s[:, :, -k:].to(dev))                   # [B, D, k]
         S = hc - torch.bmm(torch.bmm(hc, Vk), Vk.transpose(1, 2))    # [B, N, D]
         err = S.norm(dim=-1)                                          # [B, N]
 

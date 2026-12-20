@@ -842,6 +842,10 @@ def main():
     print(f"[train] encoder+predictor {n_params / 1e6:.1f}M params, tokens/clip {enc.slots * enc.tokens_per_slot}", flush=True)
 
     # start the loader workers before the held-out set is in memory, so forked workers don't carry it
+    n_cpus = os.cpu_count() or a.workers
+    n_workers = min(a.workers, n_cpus)
+    if n_workers < a.workers:
+        print(f"[train] clamping DataLoader workers {a.workers} -> {n_workers} (os.cpu_count()={n_cpus})", flush=True)
     with open(a.heldout + ".ids.json") as f:
         exclude = set(json.load(f))
     def make_loader(data, ctx=None):
@@ -853,13 +857,13 @@ def main():
                                                          return_seq=bool(a.rollout_prob > 0),
                                                          return_motor=bool(a.motor_dim > 0),
                                                          motor_shape=(enc.slots, a.motor_dim)),
-                                           batch_size=a.batch, num_workers=a.workers, pin_memory=True,
+                                           batch_size=a.batch, num_workers=n_workers, pin_memory=True,
                                            persistent_workers=True, prefetch_factor=4, multiprocessing_context=ctx)
     early = a.early_data is not None and step < a.early_steps
     if a.placement_data:
         from .placement import PlacementBatches, placement_mask
         batches = PlacementBatches(a.placement_data, a.data, a.placement_arm, step, a.steps, a.batch)
-        loader = torch.utils.data.DataLoader(batches, batch_size=None, num_workers=a.workers, pin_memory=True)
+        loader = torch.utils.data.DataLoader(batches, batch_size=None, num_workers=n_workers, pin_memory=True)
     else:
         loader = make_loader(a.early_data if early else a.data)
     it = iter(loader)
@@ -1080,35 +1084,36 @@ def main():
                 torch._foreach_mul_(list(tgt.parameters()), m)
                 torch._foreach_add_(list(tgt.parameters()), list(enc.parameters()), alpha=1 - m)
         step += 1
-        extra = ((f"pool_{kind}", float(pool_loss)),) if a.pool_weight else ()
+        _f = lambda x: float(x.detach()) if torch.is_tensor(x) else float(x)
+        extra = ((f"pool_{kind}", _f(pool_loss)),) if a.pool_weight else ()
         if sigreg_main is not None:
-            extra += (("sigreg_main", float(sigreg_main)),)
+            extra += (("sigreg_main", _f(sigreg_main)),)
         if resid_fg is not None:
-            extra += (("resid_fg", float(resid_fg)),)
+            extra += (("resid_fg", _f(resid_fg)),)
         if resid_loss is not None:
-            extra += (("resid_loss", float(resid_loss)),)
+            extra += (("resid_loss", _f(resid_loss)),)
         if slot_loss is not None:
-            extra += (("slot_loss", float(slot_loss)),)
+            extra += (("slot_loss", _f(slot_loss)),)
         if slot_fg is not None:
-            extra += (("slot_fg", float(slot_fg)),)
+            extra += (("slot_fg", _f(slot_fg)),)
         if slot_sc_loss is not None:
-            extra += (("slot_sc_loss", float(slot_sc_loss)),)
+            extra += (("slot_sc_loss", _f(slot_sc_loss)),)
         if ls_fg is not None:
-            extra += (("ls_fg", float(ls_fg)),)
+            extra += (("ls_fg", _f(ls_fg)),)
         if ls_ncls is not None:
-            extra += (("ls_ncls", float(ls_ncls)),)
+            extra += (("ls_ncls", _f(ls_ncls)),)
         if ls_loss is not None:
-            extra += (("ls_loss", float(ls_loss)),)
+            extra += (("ls_loss", _f(ls_loss)),)
         if roll_loss is not None:
-            extra += (("roll_loss", float(roll_loss)),)
+            extra += (("roll_loss", _f(roll_loss)),)
         if changed_frac is not None:
             extra += (("changed_frac", changed_frac),)
         if a.mask_weight:
             extra += (("mask_skipped", float(mask_loss is None)),)
             if mask_loss is not None:
-                extra += ((f"mask_loss_{kind}", float(mask_loss)),)
-        for k, v in ((f"loss_{kind}", float(tok_loss)), *extra, ("gnorm", float(gn)),
-                     ("tgt_std", float(h.std(0).mean())), ("pred_std", float(p.std(0).mean()))):
+                extra += ((f"mask_loss_{kind}", _f(mask_loss)),)
+        for k, v in ((f"loss_{kind}", _f(tok_loss)), *extra, ("gnorm", _f(gn)),
+                     ("tgt_std", _f(h.std(0).mean())), ("pred_std", _f(p.std(0).mean()))):
             acc.setdefault(k, []).append(v)
         if step % a.log_every == 0:
             now = time.monotonic()

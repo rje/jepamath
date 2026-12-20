@@ -40,7 +40,10 @@ finish() {
 phase env
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
 python -c "import torch, sys; print('python', sys.version.split()[0], 'torch', torch.__version__, 'cuda', torch.version.cuda, 'gpus', torch.cuda.device_count())"
-nproc; free -g | head -2; df -h "$WORK" | tail -1
+nproc; free -g | head -2; df -h "$WORK" | tail -1; df -h /dev/shm | tail -1
+python -c "import os; print('cpu_count', os.cpu_count())"
+
+python -c "import boto3" 2>/dev/null || pip install -q boto3 || finish 90
 
 phase restore
 python -m cloudrun.transfer down --prefix "${CLOUDRUN_ROOT:+$CLOUDRUN_ROOT/}runs/$CLOUDRUN_JOB/run" --local "$RUN_DIR" --allow-empty || finish 92
@@ -69,7 +72,21 @@ phase run
 cd "$WORK/code"
 echo "commit ${CLOUDRUN_COMMIT:-?}"
 echo "+ $CLOUDRUN_COMMAND"
-bash -c "$CLOUDRUN_COMMAND" < /dev/null
+CHILD_PID=""
+_on_term() {
+  echo "CLOUDRUN_SIGNAL SIGTERM"
+  if [ -n "$CHILD_PID" ]; then
+    kill -TERM "$CHILD_PID" 2>/dev/null || true
+    wait "$CHILD_PID" 2>/dev/null || true
+  fi
+  finish 143
+}
+trap _on_term TERM
+bash -c "$CLOUDRUN_COMMAND" < /dev/null &
+CHILD_PID=$!
+wait "$CHILD_PID"
 RC=$?
+CHILD_PID=""
+trap - TERM
 phase done
 finish "$RC"

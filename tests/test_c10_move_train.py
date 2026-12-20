@@ -220,3 +220,12 @@ def test_d7_ls_margin_ignore_and_clean_slot_negatives():
     assert float(z2.grad[0, 3].abs().max()) == 0.0   # ignored (-1) gets zero grad even across clips
     assert float(z2.grad[1, 3].abs().max()) == 0.0
     assert float(z2.grad[0, 2].abs().max()) > 0.0
+
+    # Same zero-grad check for D8 mode: slot=None (clip negatives) with -1 ignored margin tokens
+    z3 = torch.randn(1, 5, 16, requires_grad=True)
+    loss3 = supcon(F.normalize(z3, dim=-1), lab, tau=0.2, k=16, slot=None, negatives="clean", sample_mode="fg")
+    assert loss3 is not None and torch.isfinite(loss3)
+    loss3.backward()
+    assert float(z3.grad[0, 3].abs().max()) == 0.0   # ignored (-1) gets zero grad in clip mode
+    assert float(z3.grad[0, 2].abs().max()) > 0.0    # confident BG gets grad
+    assert float(z3.grad[0, 4].abs().max()) > 0.0    # cross-slot diff-ID FG cluster gets grad in clip mode

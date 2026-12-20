@@ -735,6 +735,8 @@ def main():
                     help="D7 mark unlabelled L+S tokens with err >= median as -1 (ignored, not BG negatives)")
     ap.add_argument("--ls-negatives", choices=("clip", "slot", "clean"), default="clip",
                     help="D7 negative-sampling mode for L+S SupCon ('slot' = same-slot only, 'clean' = batch clean)")
+    ap.add_argument("--ls-max-clusters", type=int, default=16,
+                    help="D8 maximum dynamic L+S clusters per clip")
     ap.add_argument("--rollout-prob", type=float, default=0.0,
                     help="fraction of prefix steps that also unroll multi-step continuous latent rollout loss")
     ap.add_argument("--rollout-steps", type=int, default=3,
@@ -1081,6 +1083,7 @@ def main():
                     ls_all, ls_fg, ls_ncls = compute_ls_pseudo_labels(
                         h_ls, rank=a.ls_rank, z_mad=a.ls_z_mad,
                         min_fg=a.ls_min_fg, max_fg=a.ls_max_fg, cos_thr=a.ls_cos_thr,
+                        max_clusters=a.ls_max_clusters,
                         grid=enc.grid if a.ls_r0 > 0 else 0, r0=a.ls_r0, v_t=a.ls_vt,
                         ignore_margin=a.ls_margin_ignore,
                     )

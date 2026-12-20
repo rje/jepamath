@@ -267,6 +267,7 @@ def compute_ls_pseudo_labels(
     grid: int = 0,
     r0: float = 0.0,
     v_t: float = 0.0,
+    ignore_margin: bool = False,
 ) -> tuple[torch.Tensor, float, float]:
     """D4/D5 Self-Supervised Low-Rank + Sparse (L+S) latent instance discovery (zero labels, zero fixed slots).
 
@@ -377,6 +378,11 @@ def compute_ls_pseudo_labels(
             else:
                 n_cls_list.append(0)
             labels_np[b, tok_idx] = assigned
+
+        if ignore_margin:
+            err_np = err.cpu().numpy()
+            med_np = med.cpu().numpy()
+            labels_np = np.where((labels_np == 0) & (err_np >= med_np), -1, labels_np)
 
         fg_frac = float((labels_np > 0).mean())
         mean_ncls = float(sum(n_cls_list) / max(1, len(n_cls_list)))
@@ -561,8 +567,13 @@ def supcon(e: torch.Tensor, lab: torch.Tensor, tau: float, k: int,
                 if len(bg_i) >= n_bg:
                     bg_i = bg_i[torch.randperm(len(bg_i), device=e.device, generator=gen)[:n_bg]]
                 else:
-                    # Fallback if a clip has > k//2 fg tokens and very few bg tokens
-                    extra = torch.randperm(N, device=e.device, generator=gen)[: n_bg - len(bg_i)]
+                    # Fallback if a clip has > k//2 fg tokens and very few bg tokens: prefer non-ignored (>= 0) tokens
+                    need = n_bg - len(bg_i)
+                    pool = torch.nonzero(lab[b] >= 0, as_tuple=False).squeeze(-1)
+                    if len(pool) >= need:
+                        extra = pool[torch.randperm(len(pool), device=e.device, generator=gen)[:need]]
+                    else:
+                        extra = torch.randperm(N, device=e.device, generator=gen)[:need]
                     bg_i = torch.cat([bg_i, extra])
                 idxs.append(torch.cat([fg_i, bg_i]))
             idx = torch.stack(idxs)
@@ -581,11 +592,13 @@ def supcon(e: torch.Tensor, lab: torch.Tensor, tau: float, k: int,
     eye = torch.eye(e.shape[1], dtype=torch.bool, device=e.device)
     pos = (lab[:, :, None] == lab[:, None, :]) & (lab[:, :, None] > 0) & ~eye
     n_pos = pos.sum(-1)
-    anchor = n_pos > 0
+    valid_neg = (lab[:, None, :] >= 0) & ~pos & ~eye
+    keep = (pos | valid_neg) if slot is None else (pos | ((slot[:, :, None] == slot[:, None, :]) & valid_neg))
+    has_neg = (keep & ~pos).any(dim=-1)
+    anchor = (n_pos > 0) & has_neg
     if not anchor.any():
         return None
     sim = (e @ e.transpose(1, 2)).float() / tau                      # [B, k, k]
-    keep = ~eye if slot is None else pos | ((slot[:, :, None] == slot[:, None, :]) & ~pos & ~eye)
     sim = sim.masked_fill(~keep, float("-inf"))
     logp = sim - torch.logsumexp(sim, -1, keepdim=True)
     per = -(logp.masked_fill(~pos, 0.0)).sum(-1) / n_pos.clamp(min=1)
@@ -600,9 +613,9 @@ def _supcon_clean(e: torch.Tensor, lab: torch.Tensor, slot: torch.Tensor, tau: f
     same = clip[:, None] == clip[None, :]
     eye = torch.eye(B * k, dtype=torch.bool, device=e.device)
     pos = same & (lab[:, None] == lab[None, :]) & (lab[:, None] > 0) & ~eye
-    neg = ~same | ((slot[:, None] == slot[None, :]) & (lab[None, :] > 0) & (lab[:, None] != lab[None, :]))
+    neg = (~same & (lab[None, :] >= 0)) | ((slot[:, None] == slot[None, :]) & (lab[None, :] > 0) & (lab[:, None] != lab[None, :]))
     n_pos = pos.sum(-1)
-    anchor = n_pos > 0
+    anchor = (n_pos > 0) & neg.any(dim=-1)
     if not anchor.any():
         return None
     sim = ((e @ e.T).float() / tau).masked_fill(~(pos | neg), float("-inf"))
@@ -718,6 +731,10 @@ def main():
                     help="D5 same-slot spatial radius (in tokens) for L+S clustering (0 = disabled)")
     ap.add_argument("--ls-vt", type=float, default=0.0,
                     help="D5 per-slot motion slack (tokens/slot) for L+S clustering")
+    ap.add_argument("--ls-margin-ignore", action="store_true",
+                    help="D7 mark unlabelled L+S tokens with err >= median as -1 (ignored, not BG negatives)")
+    ap.add_argument("--ls-negatives", choices=("clip", "slot", "clean"), default="clip",
+                    help="D7 negative-sampling mode for L+S SupCon ('slot' = same-slot only, 'clean' = batch clean)")
     ap.add_argument("--rollout-prob", type=float, default=0.0,
                     help="fraction of prefix steps that also unroll multi-step continuous latent rollout loss")
     ap.add_argument("--rollout-steps", type=int, default=3,
@@ -1065,11 +1082,15 @@ def main():
                         h_ls, rank=a.ls_rank, z_mad=a.ls_z_mad,
                         min_fg=a.ls_min_fg, max_fg=a.ls_max_fg, cos_thr=a.ls_cos_thr,
                         grid=enc.grid if a.ls_r0 > 0 else 0, r0=a.ls_r0, v_t=a.ls_vt,
+                        ignore_margin=a.ls_margin_ignore,
                     )
                     ls_lab = torch.gather(ls_all, 1, ctx)
                     e_ls = F.normalize(head(z.float()), dim=-1)
+                    ls_slot = ctx // enc.tokens_per_slot if a.ls_negatives != "clip" else None
                     ls_loss = supcon(e_ls, ls_lab, a.mask_tau, a.mask_tokens,
-                                     slot=None, negatives="clean", sample_mode="fg")
+                                     slot=ls_slot,
+                                     negatives="slot" if a.ls_negatives == "slot" else "clean",
+                                     sample_mode="fg")
                     if ls_loss is not None:
                         ls_ramp = min(1.0, (step - a.ls_start + 1) / 1000.0)
                         loss = loss + (a.ls_weight * ls_ramp) * ls_loss

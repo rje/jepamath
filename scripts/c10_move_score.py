@@ -114,7 +114,8 @@ def predict_post_box_feats(
     if getattr(pred, "motor_dim", 0) > 0 and motor is not None:
         mot_t = torch.from_numpy(motor).to(device=device, dtype=torch.float32)
 
-    with torch.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=device.startswith("cuda")):
+    dev_t = torch.device(device).type
+    with torch.amp.autocast(device_type=dev_t, dtype=torch.bfloat16, enabled=(dev_t in ("cuda", "tpu"))):
         z = enc(xm[:, :, :ctx])
         P = pred(z, ctx_idx, tgt_idx, motor=mot_t).float()  # [n, (slots - n_ctx_s)*G, D]
 
@@ -167,7 +168,13 @@ def main():
     ap.add_argument("--zero-motor", action="store_true", help="ablate motor telemetry at eval time (pass zeros)")
     a = ap.parse_args()
     if not a.device:
-        a.device = "cuda" if torch.cuda.is_available() else "cpu"
+        if torch.cuda.is_available():
+            a.device = "cuda"
+        elif hasattr(torch, "accelerator") and torch.accelerator.is_available():
+            acc = torch.accelerator.current_accelerator()
+            a.device = acc.type if (acc is not None and acc.type != "cpu") else "cpu"
+        else:
+            a.device = "cpu"
 
     if not a.audit_only and not (len(a.run) == len(a.weights) == len(a.name)):
         raise SystemExit("--run/--weights/--name must pair up")

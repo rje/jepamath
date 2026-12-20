@@ -29,6 +29,7 @@ from jepaeval.guard import ComputeGuard
 from jepaeval.vjepa import IMAGENET_MEAN, IMAGENET_STD
 
 from .data import PossibleClips, heldout_res, parse_mix_specs
+from .device import autocast_ctx, max_memory_gb, resolve_device
 from .evaluate import TrainedSurprise, evaluate_all
 from .model import Encoder, LatentSlotHead, Predictor
 
@@ -63,7 +64,7 @@ def tube_mask(rng: random.Random, grid: int, n_blocks: int, scale: float) -> tor
 
 
 def sample_masks(rng: random.Random, slots: int, grid: int, p_prefix: float,
-                 p_slot0: float = 0.0, p_slot6: float = 0.0):
+                 p_slot0: float = 0.0, p_slot6: float = 0.0, static_shapes: bool = False):
     G, N = grid * grid, slots * grid * grid
     u = rng.random()
     if u < p_prefix:
@@ -80,6 +81,17 @@ def sample_masks(rng: random.Random, slots: int, grid: int, p_prefix: float,
         m = tube_mask(rng, grid, nb, sc)
         if 0.1 * G <= (~m).sum() and m.sum() > 0:
             break
+    if static_shapes:
+        target_k = max(1, min(G - 1, round((0.65 if kind == "short" else 0.80) * G)))
+        cur_k = int(m.sum().item())
+        if cur_k < target_k:
+            false_idx = torch.nonzero(~m, as_tuple=False).squeeze(-1).tolist()
+            for i in rng.sample(false_idx, target_k - cur_k):
+                m[i] = True
+        elif cur_k > target_k:
+            true_idx = torch.nonzero(m, as_tuple=False).squeeze(-1).tolist()
+            for i in rng.sample(true_idx, cur_k - target_k):
+                m[i] = False
     tgt = m.repeat(slots)
     idx = torch.arange(N)
     return kind, idx[~tgt], idx[tgt]
@@ -268,6 +280,7 @@ def compute_ls_pseudo_labels(
     r0: float = 0.0,
     v_t: float = 0.0,
     ignore_margin: bool = False,
+    static_pack: bool | None = None,
 ) -> tuple[torch.Tensor, float, float]:
     """D4/D5 Self-Supervised Low-Rank + Sparse (L+S) latent instance discovery (zero labels, zero fixed slots).
 
@@ -283,20 +296,32 @@ def compute_ls_pseudo_labels(
     with torch.no_grad(), torch.autocast(device_type=h_raw.device.type, enabled=False):
         B, N, D = h_raw.shape
         dev = h_raw.device
+        use_tpu = dev.type == "tpu"
+        if static_pack is None:
+            static_pack = use_tpu
         hc = h_raw.float() - h_raw.float().mean(dim=1, keepdim=True)
         k = min(int(rank), D - 1, N - 1)
-        # Fast GPU Cholesky-QR randomized subspace iteration (2 power iters, 100% GPU cuBLAS, single 16x16 eigh)
+        # Fast Cholesky-QR randomized subspace iteration (2 power iters, tiny qxq eigh)
         q = min(D, k + 8)
-        gen = torch.Generator(device=dev).manual_seed(0)
-        Q = torch.randn(B, D, q, device=dev, dtype=torch.float32, generator=gen)
-        eye_q = torch.eye(q, device=dev, dtype=torch.float32).unsqueeze(0)
+        gen = torch.Generator(device="cpu").manual_seed(0)
+        Q = torch.randn(B, D, q, dtype=torch.float32, generator=gen).to(dev)
+        eye_q = torch.eye(q, device="cpu" if use_tpu else dev, dtype=torch.float32).unsqueeze(0)
         for _ in range(2):
             Y = torch.bmm(hc, Q)                                      # [B, N, q]
             Z = torch.bmm(hc.transpose(1, 2), Y)                      # [B, D, q]
             G = torch.bmm(Z.transpose(1, 2), Z)                       # [B, q, q]
-            scale = G.diagonal(dim1=-2, dim2=-1).mean(dim=-1, keepdim=True).unsqueeze(-1).clamp(min=1e-6)
-            L = torch.linalg.cholesky(G / scale + 1e-5 * eye_q)
-            Q = torch.linalg.solve_triangular(L, (Z / scale.sqrt()).transpose(1, 2), upper=False).transpose(1, 2)
+            if use_tpu:
+                G_c = G.cpu()
+                Z_c = Z.cpu()
+                scale_c = G_c.diagonal(dim1=-2, dim2=-1).mean(dim=-1, keepdim=True).unsqueeze(-1).clamp(min=1e-6)
+                L_c = torch.linalg.cholesky(G_c / scale_c + 1e-5 * eye_q)
+                Q = torch.linalg.solve_triangular(
+                    L_c, (Z_c / scale_c.sqrt()).transpose(1, 2), upper=False
+                ).transpose(1, 2).to(dev)
+            else:
+                scale = G.diagonal(dim1=-2, dim2=-1).mean(dim=-1, keepdim=True).unsqueeze(-1).clamp(min=1e-6)
+                L = torch.linalg.cholesky(G / scale + 1e-5 * eye_q)
+                Q = torch.linalg.solve_triangular(L, (Z / scale.sqrt()).transpose(1, 2), upper=False).transpose(1, 2)
         B_mat = torch.bmm(hc, Q)                                      # [B, N, q]
         C_small = torch.bmm(B_mat.transpose(1, 2), B_mat).cpu()       # [B, q, q]
         _, eig_s = torch.linalg.eigh(C_small)                         # ascending
@@ -310,19 +335,41 @@ def compute_ls_pseudo_labels(
         thr_lo = torch.quantile(err, 1.0 - max_fg, dim=1, keepdim=True)
         thr_hi = torch.quantile(err, 1.0 - min_fg, dim=1, keepdim=True)
         thr = thr_mad.clamp(min=thr_lo, max=thr_hi)
-        fg = err >= thr                                               # [B, N]
-
-        # Pack ONLY sparse foreground tokens in a single GPU->CPU sync; cluster in lightweight 1D NumPy
         S_norm = F.normalize(S, dim=-1)
-        counts_np = fg.sum(dim=1).cpu().numpy()
         labels_np = np.zeros((B, N), dtype=np.int64)
-        if int(counts_np.max()) < 2:
-            return torch.from_numpy(labels_np).to(dev), 0.0, 0.0
 
-        flat_fg = fg.reshape(-1)
-        sf_all = S_norm.reshape(-1, D)[flat_fg].cpu().numpy()
-        ef_all = err.reshape(-1)[flat_fg].cpu().numpy()
-        tok_all = torch.nonzero(fg, as_tuple=False)[:, 1].cpu().numpy()
+        if static_pack:
+            # Static-shape top-k gather avoids dynamic boolean indexing / nonzero on TorchTPU.
+            top_k = min(N, max(2, int(math.ceil(max_fg * N)) + 4))
+            top_err, top_idx = torch.topk(err, top_k, dim=1)
+            top_S = torch.gather(S_norm, 1, top_idx.unsqueeze(-1).expand(-1, -1, D))
+            top_S_np = top_S.cpu().numpy()
+            top_err_np = top_err.cpu().numpy()
+            top_idx_np = top_idx.cpu().numpy()
+            thr_np = thr.cpu().numpy()
+            per_b_sf, per_b_ef, per_b_tok = [], [], []
+            counts_np = np.zeros(B, dtype=np.int64)
+            for b in range(B):
+                keep = top_err_np[b] >= thr_np[b, 0]
+                per_b_sf.append(top_S_np[b, keep])
+                per_b_ef.append(top_err_np[b, keep])
+                per_b_tok.append(top_idx_np[b, keep])
+                counts_np[b] = int(keep.sum())
+            if int(counts_np.max()) < 2:
+                return torch.from_numpy(labels_np).to(dev), 0.0, 0.0
+            sf_all = np.concatenate(per_b_sf, axis=0)
+            ef_all = np.concatenate(per_b_ef, axis=0)
+            tok_all = np.concatenate(per_b_tok, axis=0)
+        else:
+            fg = err >= thr                                           # [B, N]
+            # Pack ONLY sparse foreground tokens in a single GPU->CPU sync; cluster in lightweight 1D NumPy
+            counts_np = fg.sum(dim=1).cpu().numpy()
+            if int(counts_np.max()) < 2:
+                return torch.from_numpy(labels_np).to(dev), 0.0, 0.0
+            flat_fg = fg.reshape(-1)
+            sf_all = S_norm.reshape(-1, D)[flat_fg].cpu().numpy()
+            ef_all = err.reshape(-1)[flat_fg].cpu().numpy()
+            tok_all = torch.nonzero(fg, as_tuple=False)[:, 1].cpu().numpy()
 
         offset = 0
         n_cls_list = []
@@ -558,27 +605,32 @@ def supcon(e: torch.Tensor, lab: torch.Tensor, tau: float, k: int,
         if sample_mode == "fg":
             idxs = []
             max_fg = k // 2
+            lab_s = lab.detach().cpu() if e.device.type == "tpu" else lab
+            s_dev = lab_s.device
+            s_gen = gen if (gen is None or gen.device == s_dev) else None
             for b in range(B):
-                fg_i = torch.nonzero(lab[b] > 0, as_tuple=False).squeeze(-1)
-                bg_i = torch.nonzero(lab[b] == 0, as_tuple=False).squeeze(-1)
+                fg_i = torch.nonzero(lab_s[b] > 0, as_tuple=False).squeeze(-1)
+                bg_i = torch.nonzero(lab_s[b] == 0, as_tuple=False).squeeze(-1)
                 if len(fg_i) > max_fg:
-                    fg_i = fg_i[torch.randperm(len(fg_i), device=e.device, generator=gen)[:max_fg]]
+                    fg_i = fg_i[torch.randperm(len(fg_i), device=s_dev, generator=s_gen)[:max_fg]]
                 n_bg = k - len(fg_i)
                 if len(bg_i) >= n_bg:
-                    bg_i = bg_i[torch.randperm(len(bg_i), device=e.device, generator=gen)[:n_bg]]
+                    bg_i = bg_i[torch.randperm(len(bg_i), device=s_dev, generator=s_gen)[:n_bg]]
                 else:
                     # Fallback if a clip has > k//2 fg tokens and very few bg tokens: prefer non-ignored (>= 0) tokens
                     need = n_bg - len(bg_i)
-                    pool = torch.nonzero(lab[b] >= 0, as_tuple=False).squeeze(-1)
+                    pool = torch.nonzero(lab_s[b] >= 0, as_tuple=False).squeeze(-1)
                     if len(pool) >= need:
-                        extra = pool[torch.randperm(len(pool), device=e.device, generator=gen)[:need]]
+                        extra = pool[torch.randperm(len(pool), device=s_dev, generator=s_gen)[:need]]
                     else:
-                        extra = torch.randperm(N, device=e.device, generator=gen)[:need]
+                        extra = torch.randperm(N, device=s_dev, generator=s_gen)[:need]
                     bg_i = torch.cat([bg_i, extra])
                 idxs.append(torch.cat([fg_i, bg_i]))
-            idx = torch.stack(idxs)
+            idx = torch.stack(idxs).to(e.device)
         elif sample_mode == "uniform":
-            idx = torch.stack([torch.randperm(N, device=e.device, generator=gen)[:k] for _ in range(B)])
+            s_dev = torch.device("cpu") if e.device.type == "tpu" else e.device
+            s_gen = gen if (gen is None or gen.device == s_dev) else None
+            idx = torch.stack([torch.randperm(N, device=s_dev, generator=s_gen)[:k] for _ in range(B)]).to(e.device)
         else:
             raise ValueError(f"sample_mode must be 'uniform' or 'fg', got {sample_mode!r}")
         e = torch.gather(e, 1, idx[..., None].expand(-1, -1, e.shape[-1]))
@@ -602,7 +654,7 @@ def supcon(e: torch.Tensor, lab: torch.Tensor, tau: float, k: int,
     sim = sim.masked_fill(~keep, float("-inf"))
     logp = sim - torch.logsumexp(sim, -1, keepdim=True)
     per = -(logp.masked_fill(~pos, 0.0)).sum(-1) / n_pos.clamp(min=1)
-    return per[anchor].mean()
+    return torch.where(anchor, per, torch.zeros_like(per)).sum() / anchor.sum().clamp(min=1)
 
 
 def _supcon_clean(e: torch.Tensor, lab: torch.Tensor, slot: torch.Tensor, tau: float) -> torch.Tensor | None:
@@ -621,7 +673,7 @@ def _supcon_clean(e: torch.Tensor, lab: torch.Tensor, slot: torch.Tensor, tau: f
     sim = ((e @ e.T).float() / tau).masked_fill(~(pos | neg), float("-inf"))
     logp = sim - torch.logsumexp(sim, -1, keepdim=True)
     per = -(logp.masked_fill(~pos, 0.0)).sum(-1) / n_pos.clamp(min=1)
-    return per[anchor].mean()
+    return torch.where(anchor, per, torch.zeros_like(per)).sum() / anchor.sum().clamp(min=1)
 
 
 def main():
@@ -750,6 +802,12 @@ def main():
     ap.add_argument("--power-ceiling", type=float, default=200.0)
     ap.add_argument("--temp-ceiling", type=float, default=83.0)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--device", default="auto", choices=("auto", "cuda", "tpu", "cpu"),
+                    help="compute device ('auto' picks cuda -> TorchTPU 'tpu' -> cpu)")
+    ap.add_argument("--compile", default="none", choices=("none", "default", "tpu", "inductor"),
+                    help="optional torch.compile backend for training forward modules")
+    ap.add_argument("--static-masks", action="store_true",
+                    help="pad/trim tube masks to fixed token counts (auto-enabled on TPU with --compile)")
     ap.add_argument("--ckpt-every", type=int, default=500, help="full-state checkpoint ckpt_<step>.pt cadence")
     ap.add_argument("--keep-ckpts", type=int, default=2, help="local ckpt_*.pt files kept (newest)")
     ap.add_argument("--resume", action="store_true", help="resume from the newest ckpt_*.pt in --out (must exist)")
@@ -790,8 +848,15 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     torch.manual_seed(a.seed)
     rng = random.Random(a.seed)
-    dev = "cuda"
-    guard = ComputeGuard(duty=a.duty, temp_ceiling_c=a.temp_ceiling, power_ceiling_w=a.power_ceiling)
+    dev = resolve_device(a.device)
+    dev_type = dev.type
+    use_cuda = dev_type == "cuda"
+    use_tpu = dev_type == "tpu"
+    static_masks = bool(a.static_masks or (use_tpu and a.compile != "none"))
+    if use_tpu and a.compile != "none" and not a.static_masks:
+        print(f"[train] auto-enabling --static-masks for TPU compile backend={a.compile}", flush=True)
+    print(f"[train] device={dev} compile={a.compile} static_masks={static_masks}", flush=True)
+    guard = ComputeGuard(duty=a.duty, temp_ceiling_c=a.temp_ceiling, power_ceiling_w=a.power_ceiling, device=dev)
 
     enc = Encoder(img=a.res, patch=a.patch, dim=a.dim, depth=a.depth, heads=a.dim // 64).to(dev)
     pred = Predictor(enc, dim=a.pred_dim, depth=a.pred_depth, heads=a.pred_dim // 32,
@@ -830,7 +895,7 @@ def main():
     if a.resume and ck_path is None:
         raise FileNotFoundError(f"--resume: no ckpt_*.pt in {a.out}")
     if (a.resume or a.auto_resume) and ck_path is not None:
-        ck = torch.load(ck_path, map_location=dev, weights_only=False)
+        ck = torch.load(ck_path, map_location="cpu" if use_tpu else dev, weights_only=False)
         enc.load_state_dict(ck["enc"]); pred.load_state_dict(ck["pred"]); tgt.load_state_dict(ck["tgt"])
         opt.load_state_dict(ck["opt"]); step = ck["step"]; rng.setstate(ck["rng"])
         if has_head:
@@ -839,7 +904,7 @@ def main():
             slot_head.load_state_dict(ck["slot_head"])
         print(f"[train] resumed from {ck_path} at step {step}", flush=True)
     elif a.init_ckpt:
-        ck = torch.load(a.init_ckpt, map_location=dev, weights_only=False)
+        ck = torch.load(a.init_ckpt, map_location="cpu" if use_tpu else dev, weights_only=False)
         enc.load_state_dict(ck["enc"]); tgt.load_state_dict(ck["tgt"])
         if a.num_actions > 0 and "act_embed.weight" not in ck["pred"]:
             incompat = pred.load_state_dict(ck["pred"], strict=False)
@@ -855,6 +920,19 @@ def main():
             else:
                 print("[train] initialising fresh projection head for --resid-distill-weight", flush=True)
         print(f"[train] initialised from {a.init_ckpt} (its step {ck['step']}); fresh optimizer, step 0", flush=True)
+    def _maybe_compile(mod):
+        if mod is None or a.compile == "none":
+            return mod
+        if a.compile == "default":
+            return torch.compile(mod)
+        return torch.compile(mod, backend=a.compile)
+
+    enc_fn = _maybe_compile(enc)
+    pred_fn = _maybe_compile(pred)
+    tgt_fn = _maybe_compile(tgt)
+    ls_teacher_fn = _maybe_compile(ls_teacher)
+    _use_foreach = True
+
     with open(os.path.join(a.out, "args.json"), "w") as f:
         json.dump(vars(a), f, indent=1)
     n_params = sum(p.numel() for p in params)
@@ -876,13 +954,13 @@ def main():
                                                          return_seq=bool(a.rollout_prob > 0),
                                                          return_motor=bool(a.motor_dim > 0),
                                                          motor_shape=(enc.slots, a.motor_dim)),
-                                           batch_size=a.batch, num_workers=n_workers, pin_memory=True,
+                                           batch_size=a.batch, num_workers=n_workers, pin_memory=use_cuda,
                                            persistent_workers=True, prefetch_factor=4, multiprocessing_context=ctx)
     early = a.early_data is not None and step < a.early_steps
     if a.placement_data:
         from .placement import PlacementBatches, placement_mask
         batches = PlacementBatches(a.placement_data, a.data, a.placement_arm, step, a.steps, a.batch)
-        loader = torch.utils.data.DataLoader(batches, batch_size=None, num_workers=n_workers, pin_memory=True)
+        loader = torch.utils.data.DataLoader(batches, batch_size=None, num_workers=n_workers, pin_memory=use_cuda)
     else:
         loader = make_loader(a.early_data if early else a.data)
     it = iter(loader)
@@ -895,7 +973,7 @@ def main():
         raise ValueError(f"held-out set is {heldout_res(triples)} px but --res is {a.res}")
     mean = torch.tensor(IMAGENET_MEAN, device=dev).view(1, 3, 1, 1, 1)
     std = torch.tensor(IMAGENET_STD, device=dev).view(1, 3, 1, 1, 1)
-    sj = TrainedSurprise(enc, tgt, pred, guard)
+    sj = TrainedSurprise(enc, tgt, pred, guard, device=str(dev))
     logf = open(os.path.join(a.out, "log.jsonl"), "a")
     acc = {}
     t_last = time.monotonic()
@@ -962,17 +1040,17 @@ def main():
         act = is_seq = motor = None
         if isinstance(batch, (tuple, list)):
             idx = 0
-            clips = batch[idx].to(dev, non_blocking=True); idx += 1
+            clips = batch[idx].to(dev, non_blocking=use_cuda); idx += 1
             if a.mask_weight:
-                tokseg = batch[idx].to(dev, non_blocking=True); idx += 1
+                tokseg = batch[idx].to(dev, non_blocking=use_cuda); idx += 1
             if a.num_actions > 0:
-                act = batch[idx].to(dev, non_blocking=True); idx += 1
+                act = batch[idx].to(dev, non_blocking=use_cuda); idx += 1
             if a.rollout_prob > 0:
-                is_seq = batch[idx].to(dev, non_blocking=True); idx += 1
+                is_seq = batch[idx].to(dev, non_blocking=use_cuda); idx += 1
             if a.motor_dim > 0:
-                motor = batch[idx].to(dev, non_blocking=True); idx += 1
+                motor = batch[idx].to(dev, non_blocking=use_cuda); idx += 1
         else:
-            clips = batch.to(dev, non_blocking=True)
+            clips = batch.to(dev, non_blocking=use_cuda)
         if a.mask_weight:
             if tuple(tokseg.shape[1:]) != (enc.slots, enc.grid, enc.grid):
                 raise ValueError(f"tokseg {tuple(tokseg.shape)} does not match the encoder's tokens "
@@ -988,20 +1066,21 @@ def main():
         if a.placement_data:
             kind, ctx, tg = placement_mask(batches.cutoffs[step], a.seed, step, enc.slots, enc.grid)
         else:
-            kind, ctx, tg = sample_masks(rng, enc.slots, enc.grid, a.p_prefix, a.p_slot0, a.p_slot6)
+            kind, ctx, tg = sample_masks(rng, enc.slots, enc.grid, a.p_prefix, a.p_slot0, a.p_slot6,
+                                         static_shapes=static_masks)
         B = clips.shape[0]
         ctx, tg = ctx.to(dev).unsqueeze(0).expand(B, -1), tg.to(dev).unsqueeze(0).expand(B, -1)
         for g in opt.param_groups:
             g["lr"] = lr_at(step)
         with guard:
             x = (clips.permute(0, 4, 1, 2, 3).float() / 255 - mean) / std
-            with torch.autocast("cuda", dtype=torch.bfloat16):
+            with autocast_ctx(dev, dtype=torch.bfloat16, enabled=(dev_type in ("cuda", "tpu"))):
                 with torch.no_grad():
-                    h_raw = tgt(x).float()
+                    h_raw = tgt_fn(x).float()
                     h = F.layer_norm(h_raw, (h_raw.size(-1),))
                     ht = torch.gather(h, 1, tg[..., None].expand(-1, -1, h.shape[-1]))
-                z = enc(x, keep=ctx)
-                p = pred(z, ctx, tg, act=act, motor=motor).float()
+                z = enc_fn(x, keep=ctx)
+                p = pred_fn(z, ctx, tg, act=act, motor=motor).float()
                 dist = (lambda d: d.abs()) if a.loss == "l1" else (lambda d: d.pow(2))
                 if a.change_weight and kind == "prefix":
                     ch = change_mask(clips, int(ctx.shape[1]) // enc.tokens_per_slot * enc.tubelet, enc.tubelet,
@@ -1075,9 +1154,9 @@ def main():
                 ls_fg = None
                 ls_ncls = None
                 if a.ls_weight > 0 and step >= a.ls_start:
-                    if ls_teacher is not None:
+                    if ls_teacher_fn is not None:
                         with torch.no_grad():
-                            h_ls = ls_teacher(x).float()
+                            h_ls = ls_teacher_fn(x).float()
                     else:
                         h_ls = h_raw
                     ls_all, ls_fg, ls_ncls = compute_ls_pseudo_labels(
@@ -1097,7 +1176,7 @@ def main():
                     if ls_loss is not None:
                         ls_ramp = min(1.0, (step - a.ls_start + 1) / 1000.0)
                         loss = loss + (a.ls_weight * ls_ramp) * ls_loss
-            if not torch.isfinite(loss):
+            if (not use_tpu or step < 5 or step % a.log_every == 0) and not torch.isfinite(loss):
                 raise FloatingPointError(f"non-finite loss at step {step}")
             opt.zero_grad(set_to_none=True)
             loss.backward()
@@ -1105,10 +1184,21 @@ def main():
             opt.step()
             m = a.ema[0] + (a.ema[1] - a.ema[0]) * step / a.steps
             with torch.no_grad():
-                torch._foreach_mul_(list(tgt.parameters()), m)
-                torch._foreach_add_(list(tgt.parameters()), list(enc.parameters()), alpha=1 - m)
+                if _use_foreach:
+                    try:
+                        torch._foreach_mul_(list(tgt.parameters()), m)
+                        torch._foreach_add_(list(tgt.parameters()), list(enc.parameters()), alpha=1 - m)
+                    except (RuntimeError, NotImplementedError):
+                        _use_foreach = False
+                        for pt, pe in zip(tgt.parameters(), enc.parameters()):
+                            pt.mul_(m).add_(pe, alpha=1 - m)
+                else:
+                    for pt, pe in zip(tgt.parameters(), enc.parameters()):
+                        pt.mul_(m).add_(pe, alpha=1 - m)
         step += 1
-        _f = lambda x: float(x.detach()) if torch.is_tensor(x) else float(x)
+        _f = (lambda x: x.detach().float() if torch.is_tensor(x) else float(x)) if use_tpu else (
+            lambda x: float(x.detach()) if torch.is_tensor(x) else float(x)
+        )
         extra = ((f"pool_{kind}", _f(pool_loss)),) if a.pool_weight else ()
         if sigreg_main is not None:
             extra += (("sigreg_main", _f(sigreg_main)),)
@@ -1141,9 +1231,13 @@ def main():
             acc.setdefault(k, []).append(v)
         if step % a.log_every == 0:
             now = time.monotonic()
+            def _mean_val(vals):
+                if all(torch.is_tensor(x) for x in vals):
+                    return float(torch.stack(vals).mean().cpu().item())
+                return sum(float(x.cpu().item()) if torch.is_tensor(x) else float(x) for x in vals) / len(vals)
             rec = {"step": step, "lr": lr_at(step), "clips_per_s": round(a.log_every * B / (now - t_last), 1),
-                   **{k: sum(v) / len(v) for k, v in acc.items()}, "guard": guard.summary(),
-                   "max_mem_gb": round(torch.cuda.max_memory_allocated() / 1e9, 1)}
+                   **{k: _mean_val(v) for k, v in acc.items()}, "guard": guard.summary(),
+                   "max_mem_gb": max_memory_gb(dev)}
             t_last, acc = now, {}
             logf.write(json.dumps(rec) + "\n"); logf.flush()
             print(f"[train] {json.dumps(rec)}", flush=True)  # every log: cloudrun reads progress from stdout

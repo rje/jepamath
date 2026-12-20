@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -48,7 +49,8 @@ def _acquire_gpu_lock():
 
 class ComputeGuard:
     def __init__(self, duty: float = 0.5, temp_ceiling_c: float = 83.0, temp_resume_drop_c: float = 10.0,
-                 power_ceiling_w: float = 200.0, check_s: float = 10.0, log=None):
+                 power_ceiling_w: float = 200.0, check_s: float = 10.0, log=None,
+                 device: str | torch.device = "cuda"):
         if not 0 < duty <= 1:
             raise ValueError("duty must be in (0, 1]")
         self.duty = duty
@@ -56,6 +58,8 @@ class ComputeGuard:
         self.temp_resume = temp_ceiling_c - temp_resume_drop_c
         self.power_ceiling = power_ceiling_w
         self.check_s = check_s
+        self.device_type = torch.device(device).type
+        self._has_nvidia_smi = (self.device_type == "cuda") and bool(shutil.which("nvidia-smi"))
         self._last_check = 0.0
         self._t0 = 0.0
         self.busy_s = 0.0
@@ -63,16 +67,27 @@ class ComputeGuard:
         self.max_temp = 0.0
         self.max_power = 0.0
         self.log = log or (lambda m: print(m, file=sys.stderr, flush=True))
-        _acquire_gpu_lock()
+        if self.device_type in ("cuda", "tpu"):
+            _acquire_gpu_lock()
+
+    def _sync(self):
+        if self.device_type == "cuda":
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+        elif self.device_type == "tpu":
+            if hasattr(torch, "accelerator") and torch.accelerator.is_available():
+                torch.accelerator.synchronize()
 
     def __enter__(self):
         self._check()
-        torch.cuda.synchronize()
+        if self.duty < 1.0 or self.device_type == "cuda":
+            self._sync()
         self._t0 = time.monotonic()
         return self
 
     def __exit__(self, *exc):
-        torch.cuda.synchronize()
+        if self.duty < 1.0 or self.device_type == "cuda":
+            self._sync()
         busy = time.monotonic() - self._t0
         self.busy_s += busy
         rest = busy * (1.0 / self.duty - 1.0)
@@ -82,6 +97,8 @@ class ComputeGuard:
         return False
 
     def _check(self):
+        if not self._has_nvidia_smi:
+            return
         now = time.monotonic()
         if now - self._last_check < self.check_s:
             return

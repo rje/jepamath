@@ -89,7 +89,8 @@ class _SurpriseBase:
     def _setup(self, device, precision, guard, window_batch):
         self.autocast = _check_precision(precision)
         self.device = device
-        self.guard = guard or ComputeGuard()
+        self._dev_type = torch.device(device).type
+        self.guard = guard or ComputeGuard(device=device)
         self.window_batch = window_batch
         self.mean = torch.tensor(IMAGENET_MEAN, device=device).view(1, 3, 1, 1, 1)
         self.std = torch.tensor(IMAGENET_STD, device=device).view(1, 3, 1, 1, 1)
@@ -125,8 +126,10 @@ class _SurpriseBase:
             losses = []
             for k in range(0, pieces.shape[0], self.window_batch):
                 x = pieces[k:k + self.window_batch]
-                with self.guard, torch.autocast("cuda", dtype=self.autocast or torch.float16,
-                                                enabled=self.autocast is not None):
+                with self.guard, torch.amp.autocast(
+                        device_type=self._dev_type,
+                        dtype=self.autocast or (torch.float16 if self._dev_type == "cuda" else torch.bfloat16),
+                        enabled=(self.autocast is not None and self._dev_type in ("cuda", "tpu", "cpu"))):
                     losses.append(self._batch(x, c).float().mean(1).cpu())
             out.append(torch.cat(losses))
         return torch.stack(out)
@@ -144,8 +147,10 @@ class _SurpriseBase:
             raise ValueError(f"this model takes exactly {self.max_window}-frame clips, got {T}")
         if T % self.tubelet or ctx % self.tubelet or not 0 < ctx < T:
             raise ValueError(f"bad clip/context: T={T} ctx={ctx}")
-        with self.guard, torch.autocast("cuda", dtype=self.autocast or torch.float16,
-                                        enabled=self.autocast is not None):
+        with self.guard, torch.amp.autocast(
+                device_type=self._dev_type,
+                dtype=self.autocast or (torch.float16 if self._dev_type == "cuda" else torch.bfloat16),
+                enabled=(self.autocast is not None and self._dev_type in ("cuda", "tpu", "cpu"))):
             p, t = self._pred_tgt(video.unsqueeze(0), ctx)
         S = (T - ctx) // self.tubelet
         f = lambda z: z.float()[0].view(S, self.grid * self.grid, -1).mean(1).cpu()
@@ -162,8 +167,10 @@ class _SurpriseBase:
             raise ValueError(f"this model takes exactly {self.max_window}-frame clips, got {T}")
         if T % self.tubelet or ctx % self.tubelet or not 0 < ctx < T:
             raise ValueError(f"bad clip/context: T={T} ctx={ctx}")
-        with self.guard, torch.autocast("cuda", dtype=self.autocast or torch.float16,
-                                        enabled=self.autocast is not None):
+        with self.guard, torch.amp.autocast(
+                device_type=self._dev_type,
+                dtype=self.autocast or (torch.float16 if self._dev_type == "cuda" else torch.bfloat16),
+                enabled=(self.autocast is not None and self._dev_type in ("cuda", "tpu", "cpu"))):
             tok = self._batch(video.unsqueeze(0), ctx).float()[0]
         return tok.view((T - ctx) // self.tubelet, self.grid * self.grid).mean(1).cpu()
 

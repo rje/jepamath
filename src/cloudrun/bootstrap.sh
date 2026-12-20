@@ -38,8 +38,14 @@ finish() {
 }
 
 phase env
-nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
-python -c "import torch, sys; print('python', sys.version.split()[0], 'torch', torch.__version__, 'cuda', torch.version.cuda, 'gpus', torch.cuda.device_count())"
+if command -v nvidia-smi >/dev/null 2>&1; then
+  nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
+elif command -v tpu-info >/dev/null 2>&1; then
+  tpu-info 2>/dev/null || true
+else
+  echo "no nvidia-smi (TPU/CPU runtime)"
+fi
+python -c "import torch, sys; acc = torch.accelerator.current_accelerator().type if hasattr(torch, 'accelerator') and torch.accelerator.is_available() and torch.accelerator.current_accelerator() is not None else 'cpu'; print('python', sys.version.split()[0], 'torch', torch.__version__, 'cuda', torch.version.cuda, 'gpus', torch.cuda.device_count(), 'accel', acc)"
 nproc; free -g | head -2; df -h "$WORK" | tail -1; df -h /dev/shm | tail -1
 python -c "import os; print('cpu_count', os.cpu_count())"
 

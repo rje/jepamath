@@ -44,7 +44,10 @@ class TrainedSurprise(_SurpriseBase):
         f_end = int(np.ceil(t1 * FPS))
         first = next(j for j in range((T - ctx) // tb) if ctx + tb * (j + 1) - 1 >= f_end)
         n_ctx, N = ctx // tb * G, T // tb * G
-        with self.guard, torch.autocast("cuda", dtype=self.autocast or torch.float16, enabled=self.autocast is not None):
+        with self.guard, torch.amp.autocast(
+                device_type=self._dev_type,
+                dtype=self.autocast or (torch.float16 if self._dev_type == "cuda" else torch.bfloat16),
+                enabled=(self.autocast is not None and self._dev_type in ("cuda", "tpu", "cpu"))):
             start = self.enc(x[:, :, :tb]).float().mean(1)
             h = self.tgt(x).float()
             h = F.layer_norm(h, (h.size(-1),))

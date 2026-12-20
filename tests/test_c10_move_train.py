@@ -229,3 +229,57 @@ def test_d7_ls_margin_ignore_and_clean_slot_negatives():
     assert float(z3.grad[0, 3].abs().max()) == 0.0   # ignored (-1) gets zero grad in clip mode
     assert float(z3.grad[0, 2].abs().max()) > 0.0    # confident BG gets grad
     assert float(z3.grad[0, 4].abs().max()) > 0.0    # cross-slot diff-ID FG cluster gets grad in clip mode
+
+
+def test_tpu_static_pack_and_static_masks_and_device_helpers():
+    import random
+    from jepatrain.device import autocast_ctx, max_memory_gb, resolve_device
+    from jepatrain.train import compute_ls_pseudo_labels, sample_masks
+
+    # Device helpers on CPU
+    dev = resolve_device("cpu")
+    assert dev.type == "cpu"
+    assert max_memory_gb("cpu") == 0.0
+    with autocast_ctx("cpu", dtype=torch.bfloat16, enabled=True):
+        out = torch.randn(4, 4) @ torch.randn(4, 4)
+    assert out.shape == (4, 4)
+
+    # static_pack=True matches static_pack=False identically (both standard & ignore_margin=True)
+    torch.manual_seed(11)
+    B, N, D = 2, 512, 64
+    U = torch.randn(B, N, 8)
+    V = torch.zeros(B, 8, D)
+    V[:, :, :16] = torch.randn(B, 8, 16) * 2.0
+    h = torch.bmm(U, V) + 0.05 * torch.randn(B, N, D)
+    obj1 = torch.zeros(D); obj1[16:24] = 3.0
+    obj2 = torch.zeros(D); obj2[24:32] = 3.0
+    h[:, 10:20] += obj1
+    h[:, 100:110] += obj2
+
+    for ign in (False, True):
+        l0, f0, c0 = compute_ls_pseudo_labels(
+            h, rank=8, z_mad=3.5, min_fg=0.02, max_fg=0.08, cos_thr=0.40,
+            grid=16, r0=2.2, v_t=0.5, ignore_margin=ign, static_pack=False,
+        )
+        l1, f1, c1 = compute_ls_pseudo_labels(
+            h, rank=8, z_mad=3.5, min_fg=0.02, max_fg=0.08, cos_thr=0.40,
+            grid=16, r0=2.2, v_t=0.5, ignore_margin=ign, static_pack=True,
+        )
+        assert torch.equal(l0, l1)
+        assert abs(f0 - f1) < 1e-12
+        assert abs(c0 - c1) < 1e-12
+
+    # sample_masks(..., static_shapes=True) fixes token counts for short and long tube masks
+    slots, grid = 8, 16
+    G = grid * grid
+    rng = random.Random(42)
+    short_counts, long_counts = set(), set()
+    for _ in range(100):
+        kind, ctx, tg = sample_masks(rng, slots, grid, p_prefix=0.0, static_shapes=True)
+        assert len(ctx) + len(tg) == slots * G
+        if kind == "short":
+            short_counts.add(len(tg))
+        elif kind == "long":
+            long_counts.add(len(tg))
+    assert short_counts == {slots * round(0.65 * G)}
+    assert long_counts == {slots * round(0.80 * G)}

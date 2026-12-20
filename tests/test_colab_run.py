@@ -198,3 +198,53 @@ def test_colab_run_dry_run_waterfall_leaves_no_temp_file(tmp_path, monkeypatch, 
     out = capsys.readouterr().out
     assert "--gpu H100" in out and "--gpu L4" in out and "[fallback]" in out
     assert list(tmp_path.glob("*_colab.py")) == []
+
+
+def test_parse_accelerator_list_and_tpu_waterfall():
+    mod = _load_colab_run()
+    assert mod.parse_accelerator_list(tpu="v5e1") == [("tpu", "V5E1")]
+    assert mod.parse_accelerator_list(tpu="v6e1, v5e1, v6e1") == [("tpu", "V6E1"), ("tpu", "V5E1")]
+    assert mod.parse_accelerator_list(accelerators="v6e1, v5e1, l4") == [
+        ("tpu", "V6E1"), ("tpu", "V5E1"), ("gpu", "L4"),
+    ]
+    assert mod.parse_accelerator_list() == [
+        ("gpu", "H100"), ("gpu", "G4"), ("gpu", "A100"), ("gpu", "L4"),
+    ]
+    with pytest.raises(ValueError, match="at most one"):
+        mod.parse_accelerator_list(gpu="L4", tpu="V5E1")
+    with pytest.raises(ValueError, match="Unsupported TPU"):
+        mod.parse_accelerator_list(tpu="V4")
+    with pytest.raises(ValueError, match="Unsupported accelerator"):
+        mod.parse_accelerator_list(accelerators="V5E1,V100")
+
+    assert mod.is_allocation_failure("Allocation request for V6E1 timed out.", False) is True
+    assert mod.is_allocation_failure("Allocation request for V6E1 timed out.", True) is False
+
+    seen_cmds, stopped = [], []
+
+    def fake_runner(cmd):
+        seen_cmds.append(cmd)
+        if "--tpu" in cmd and cmd[cmd.index("--tpu") + 1] == "V6E1":
+            return 1, False, "[colab] Allocation request for V6E1 timed out."
+        return 0, True, "[colab] Session READY\nok\n"
+
+    rc = mod.run_waterfall(
+        job_name="tpu-demo",
+        gpus=[("tpu", "V6E1"), ("tpu", "V5E1"), ("gpu", "L4")],
+        auth=None,
+        high_mem=True,
+        env_flags=[],
+        script_path="/tmp/fake.py",
+        vast_fallback=False,
+        project_path="/tmp/p.toml",
+        active_session=[None],
+        runner=fake_runner,
+        stopper=lambda s, a: stopped.append(s),
+    )
+    assert rc == 0
+    assert len(seen_cmds) == 2
+    # TPU attempts pass --tpu and omit --high-mem
+    assert "--tpu" in seen_cmds[0] and "--gpu" not in seen_cmds[0] and "--high-mem" not in seen_cmds[0]
+    assert "--tpu" in seen_cmds[1] and seen_cmds[1][seen_cmds[1].index("--tpu") + 1] == "V5E1"
+    assert "--high-mem" not in seen_cmds[1]
+    assert len(stopped) == 2

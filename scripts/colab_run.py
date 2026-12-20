@@ -54,12 +54,13 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 from cloudrun import b2, config, creds  # noqa: E402
 
 VALID_GPUS = ("T4", "L4", "G4", "A100", "H100")
+VALID_TPUS = ("V5E1", "V6E1")
 DEFAULT_WATERFALL = ("H100", "G4", "A100", "L4")
 SESSION_READY_MARKER = "[colab] Session READY"
 
 _USAGE_RE = re.compile(r"Current balance:\s*([0-9]+(?:\.[0-9]+)?)\s*compute units", re.I)
 _ALLOC_ERR_RE = re.compile(
-    r"(HTTP\s*(?:412|502|503|504)|TooManyAssignments|capacity|temporarily unavailable|Service Unavailable)",
+    r"(HTTP\s*(?:412|502|503|504)|TooManyAssignments|capacity|temporarily unavailable|Service Unavailable|timed out)",
     re.I,
 )
 
@@ -91,6 +92,44 @@ def parse_gpu_list(gpu: str | None, gpus: str | None) -> list[str]:
         if x not in seen:
             seen.add(x)
             out.append(x)
+    return out
+
+
+def parse_accelerator_list(
+    gpu: str | None = None,
+    gpus: str | None = None,
+    tpu: str | None = None,
+    accelerators: str | None = None,
+) -> list[tuple[str, str]]:
+    """Resolve `--gpu` / `--gpus` / `--tpu` / `--accelerators` into `[(kind, name), ...]`."""
+    chosen = sum(1 for x in (gpu, gpus, tpu, accelerators) if x)
+    if chosen > 1:
+        raise ValueError("Specify at most one of --gpu, --gpus, --tpu, or --accelerators")
+    if tpu:
+        raw = [x.strip().upper() for x in tpu.split(",") if x.strip()]
+        bad = [x for x in raw if x not in VALID_TPUS]
+        if bad:
+            raise ValueError(f"Unsupported TPU(s): {bad}; valid: {VALID_TPUS}")
+        items = [("tpu", x) for x in raw]
+    elif accelerators:
+        raw = [x.strip().upper() for x in accelerators.split(",") if x.strip()]
+        items = []
+        for x in raw:
+            if x in VALID_GPUS:
+                items.append(("gpu", x))
+            elif x in VALID_TPUS:
+                items.append(("tpu", x))
+            else:
+                raise ValueError(f"Unsupported accelerator: {x!r}; valid GPUs={VALID_GPUS}, TPUs={VALID_TPUS}")
+    else:
+        items = [("gpu", g) for g in parse_gpu_list(gpu, gpus)]
+    if not items:
+        raise ValueError("Accelerator list is empty")
+    seen, out = set(), []
+    for pair in items:
+        if pair not in seen:
+            seen.add(pair)
+            out.append(pair)
     return out
 
 
@@ -316,7 +355,12 @@ def _force_stop_session(session_name: str, auth: str | None = None) -> None:
 
 def _run_one_gpu(cmd: list[str]) -> tuple[int, bool, str]:
     """Stream `colab run` output live; return `(returncode, session_ready, captured_tail)`."""
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1)
+    env = os.environ.copy()
+    env.setdefault("COLAB_CLI_ASSIGN_RETRIES", "0")
+    env.setdefault("COLAB_CLI_REQUEST_TIMEOUT", "60")
+    proc = subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1, env=env
+    )
     session_ready = False
     tail: list[str] = []
     assert proc.stdout is not None
@@ -334,7 +378,7 @@ def _run_one_gpu(cmd: list[str]) -> tuple[int, bool, str]:
 
 def run_waterfall(
     job_name: str,
-    gpus: list[str],
+    gpus: list[str] | list[tuple[str, str]],
     auth: str | None,
     high_mem: bool,
     env_flags: list[str],
@@ -346,20 +390,24 @@ def run_waterfall(
     stopper=_force_stop_session,
     vast_launcher=None,
 ) -> int:
-    """Execute Colab GPU waterfall, stopping strictly on Session READY or success."""
+    """Execute Colab GPU/TPU waterfall, stopping strictly on Session READY or success."""
+    targets: list[tuple[str, str]] = [
+        item if isinstance(item, tuple) else ("gpu", item) for item in gpus
+    ]
     all_alloc_failed = True
     last_rc = 1
-    for i, gpu in enumerate(gpus):
-        session_name = f"jm-{job_name[:16]}-{gpu.lower()}-{int(time.time()) % 100000}"
+    for i, (kind, acc) in enumerate(targets):
+        session_name = f"jm-{job_name[:16]}-{acc.lower()}-{int(time.time()) % 100000}"
         active_session[0] = session_name
+        flag = "--tpu" if kind == "tpu" else "--gpu"
         cmd = ["colab"] + (["--auth", auth] if auth else []) + [
-            "run", "-s", session_name, "--gpu", gpu, "--timeout", "0",
+            "run", "-s", session_name, flag, acc, "--timeout", "0",
         ]
-        if high_mem:
+        if high_mem and kind == "gpu":
             cmd.append("--high-mem")
         cmd = cmd + env_flags + [script_path]
         print(
-            f"[colab_run] [{i + 1}/{len(gpus)}] trying Colab GPU={gpu} (session={session_name}, secrets redacted)...",
+            f"[colab_run] [{i + 1}/{len(targets)}] trying Colab {kind.upper()}={acc} (session={session_name}, secrets redacted)...",
             flush=True,
         )
         rc, session_ready, tail = 1, False, ""
@@ -371,26 +419,27 @@ def run_waterfall(
 
         last_rc = rc
         if rc == 0:
-            print(f"[colab_run] SUCCESS on Colab GPU={gpu} (session={session_name})", flush=True)
+            print(f"[colab_run] SUCCESS on Colab {kind.upper()}={acc} (session={session_name})", flush=True)
             return 0
         if session_ready:
             print(
-                f"[colab_run] ABORT: Colab GPU={gpu} reached Session READY then exited rc={rc}; "
+                f"[colab_run] ABORT: Colab {kind.upper()}={acc} reached Session READY then exited rc={rc}; "
                 "not waterfalling to avoid retrying a runtime/code failure.",
                 flush=True,
             )
             return rc
         if not is_allocation_failure(tail, session_ready):
             print(
-                f"[colab_run] ABORT: Colab GPU={gpu} exited rc={rc} with non-capacity error before Session READY; "
+                f"[colab_run] ABORT: Colab {kind.upper()}={acc} exited rc={rc} with non-capacity error before Session READY; "
                 "not waterfalling.",
                 flush=True,
             )
             return rc
-        print(f"[colab_run] Colab GPU={gpu} unavailable (allocation/capacity error); advancing waterfall...", flush=True)
+        print(f"[colab_run] Colab {kind.upper()}={acc} unavailable (allocation/capacity error); advancing waterfall...", flush=True)
 
     if all_alloc_failed and vast_fallback:
-        print(f"[colab_run] all Colab GPUs {gpus} unavailable; invoking Vast.ai fallback for {job_name}...", flush=True)
+        names = [a for _, a in targets]
+        print(f"[colab_run] all Colab targets {names} unavailable; invoking Vast.ai fallback for {job_name}...", flush=True)
         if vast_launcher is None:
             vcmd = [sys.executable, "-m", "cloudrun", "--project", project_path, "launch", job_name, "--yes"]
             return subprocess.call(vcmd, cwd=ROOT, env={**os.environ, "PYTHONPATH": os.path.join(ROOT, "src")})
@@ -403,10 +452,14 @@ def main():
     ap.add_argument("job_name", help="Job name under cloud/jobs/<job_name>.toml")
     ap.add_argument("--gpu", default=None, choices=VALID_GPUS, help="Single Colab GPU variant")
     ap.add_argument("--gpus", default=None,
-                    help="Comma-separated Colab GPU priority waterfall (default: H100,G4,A100,L4 when neither flag set)")
+                    help="Comma-separated Colab GPU priority waterfall (default: H100,G4,A100,L4 when no selector set)")
+    ap.add_argument("--tpu", default=None,
+                    help="Colab TPU variant or comma-separated TPU waterfall (e.g. V5E1 or V6E1,V5E1)")
+    ap.add_argument("--accelerators", default=None,
+                    help="Mixed comma-separated GPU/TPU waterfall (e.g. V5E1,L4)")
     ap.add_argument("--vast-fallback", action="store_true",
-                    help="If every Colab GPU fails allocation (before Session READY), fall back to `cloudrun launch --yes`")
-    ap.add_argument("--high-mem", action="store_true", help="Pass --high-mem to colab run")
+                    help="If every Colab target fails allocation (before Session READY), fall back to `cloudrun launch --yes`")
+    ap.add_argument("--high-mem", action="store_true", help="Pass --high-mem to colab run (GPUs only)")
     ap.add_argument("--auth", choices=("oauth2", "adc"), default=None, help="Optional colab --auth strategy")
     ap.add_argument("--episode", type=int, default=0, help="Cloudrun episode number for B2 heartbeat/log keys")
     ap.add_argument("--project", default=os.path.join(ROOT, "cloud", "cloudrun.toml"))
@@ -415,10 +468,10 @@ def main():
                     help="Hard remote wall-clock cap in hours (default: job TOML budget.max_hours, capped at 23.0)")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Validate and print plan only (default)")
-    mode.add_argument("--live", action="store_true", help="Provision a Colab GPU VM and run the job live")
+    mode.add_argument("--live", action="store_true", help="Provision a Colab VM and run the job live")
     a = ap.parse_args()
 
-    gpu_list = parse_gpu_list(a.gpu, a.gpus)
+    accel_list = parse_accelerator_list(a.gpu, a.gpus, a.tpu, a.accelerators)
     project = config.load_project(a.project)
     job_path = os.path.join(ROOT, "cloud", "jobs", f"{a.job_name}.toml")
     if not os.path.isfile(job_path):
@@ -427,7 +480,7 @@ def main():
 
     max_hours = min(23.0, a.max_hours if a.max_hours > 0 else float(job.budget.max_hours))
     sha = _git_commit_and_origin_check(ROOT)
-    print(f"JOB {job.name} (ep{a.episode:03d}) @ {sha[:8]} -> Colab waterfall={gpu_list} (high_mem={a.high_mem}, vast_fallback={a.vast_fallback})", flush=True)
+    print(f"JOB {job.name} (ep{a.episode:03d}) @ {sha[:8]} -> Colab waterfall={accel_list} (high_mem={a.high_mem}, vast_fallback={a.vast_fallback})", flush=True)
     print(f"  B2 run prefix: s3://{project.bucket}/{project.key('runs', job.name, 'run')}/", flush=True)
     print(f"  Runner       : shared src/cloudrun/bootstrap.sh (codeload tarball + cloudrun.transfer + cloudrun.sync)", flush=True)
     print(f"  Wall-clock   : hard cap {max_hours:.2f}h | B2 sync every {a.sync_every}s + SIGTERM flush", flush=True)
@@ -442,11 +495,12 @@ def main():
 
     if not a.live:
         print("\nDRY RUN waterfall commands:")
-        for gpu in gpu_list:
+        for kind, acc in accel_list:
+            flag = "--tpu" if kind == "tpu" else "--gpu"
             base_cmd = ["colab"] + (["--auth", a.auth] if a.auth else []) + [
-                "run", "-s", f"jm-{job.name[:16]}-{gpu.lower()}-<ts>", "--gpu", gpu, "--timeout", "0",
+                "run", "-s", f"jm-{job.name[:16]}-{acc.lower()}-<ts>", flag, acc, "--timeout", "0",
             ]
-            if a.high_mem:
+            if a.high_mem and kind == "gpu":
                 base_cmd.append("--high-mem")
             base_cmd += [
                 "--env", "CLOUDRUN_B2_KEY_ID=<from b2_env>",
@@ -492,7 +546,7 @@ def main():
     try:
         rc = run_waterfall(
             job_name=job.name,
-            gpus=gpu_list,
+            gpus=accel_list,
             auth=a.auth,
             high_mem=a.high_mem,
             env_flags=env_flags,
